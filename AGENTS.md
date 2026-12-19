@@ -55,7 +55,7 @@ Each boundary protects a deliberate decision; violating one is not cleanup.
 
 ## Stack and conventions
 
-Stack: `three@0.185.1`, `postprocessing@6.39.3`, Vite 8 (rolldown; `manualChunks` must be
+Stack: `three@0.187.0`, `postprocessing@6.39.6`, Vite 8 (rolldown; `manualChunks` must be
 the function form), and strict TypeScript with `noUncheckedIndexedAccess` and
 `exactOptionalPropertyTypes`. No `any`; use `unknown` plus guards. Use pnpm only. Run
 Wrangler under Node, never Bun, which hangs after its first Cloudflare API call.
@@ -67,9 +67,14 @@ buffers. Shared cached textures belong to the cache. `Engine` disposes modules i
 order and never deep-disposes their internals. The HUD consumes one typed interaction
 subscription; do not add a second state store or event-discovery path.
 
+Use the UI SDK skill and the installed core documentation for shortcut changes. Keep the HUD's native controls.
+When changing Three or N8AO, check the coefficient round trip during build, confirm the
+procedural AO module replaces the upstream table and compare production captures.
+See [state transitions](docs/state-machines.md) before changing emulator promotion.
+
 ## Setup and independent checkouts
 
-Use Node 22+ and the pnpm version in `packageManager`:
+Use Node 22.19+ and the pnpm version in `packageManager`:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -89,7 +94,8 @@ user asks. Never terminate another checkout's listener to free your preferred po
 If the bundled Playwright headless shell is unusable on a host, `MSX_BROWSER_CHANNEL=chrome`
 runs every tool on installed Chrome. CI's bundled build remains the authoritative gate.
 
-CI runs `MSX_SOFTWARE_RENDERER=1 pnpm verify:all` to reproduce SwiftShader locally.
+CI divides the SwiftShader checks into machine and interface jobs. Run
+`MSX_SOFTWARE_RENDERER=1 pnpm verify:all` locally for the complete suite.
 Functional interaction checks retain both CSS viewports and the real rendering pipeline,
 but cap the drawing-buffer DPR at 0.25 and wait for actual animation/contact states.
 Software startup and transitions each have a two-minute deadline. The CI job has a fifteen-minute cap.
@@ -118,6 +124,8 @@ Source inspection cannot judge this project. Use the tool whose trigger matches:
 
 | You changed / suspect… | Run | It tells you |
 |---|---|---|
+| HUD sizing, notices or focus | `node tools/layout-audit.mjs` against preview | Cache-disabled shifts and control movement at three widths |
+| Transfer size or startup | `node tools/bench-load.mjs --paths / --runs 5` against preview | Cold HTTP bytes in both directions, document and scene timings. Add `--game --width 390 --height 844` for WebMSX |
 | Anything visible | `node tools/shoot.mjs` (15 poses; `--pose x,y` for a subset) | Renders + a lit-subject gate that fails the batch if the CRT is dark when it shouldn't be |
 | Interaction logic, power, cartridges, HUD state | `node tools/verify-interactions2.mjs` | Live behavioral checks (online mode requires actual WebMSX promotion) |
 | Keyboard layout or key mapping | `node tools/verify-keymap.mjs` | Every modeled key vs both screen sources (incl. `Ç` and `NumpadEqual`) |

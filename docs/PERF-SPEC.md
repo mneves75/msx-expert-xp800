@@ -74,16 +74,19 @@ portrait idle cost (17.1 ms/frame from the CRT phosphor sim — real, observed,
 
 ## 3. Phase 1 — replace NormalPass+SSAOEffect with n8ao
 
+For the current renderer, see [the 0.4.0 measurements](performance.md).
+The original design notes below describe the versions used in August.
+
 **Verified facts (2026-08-07):**
 
 - `postprocessing` 6.x `SSAOEffect` **requires** a normal buffer; no depth-only
   mode exists in the 6.x line. A depth-only SSAO is planned for v7
   ([pmndrs/postprocessing#573](https://github.com/pmndrs/postprocessing/issues/573)),
-  which is beta; this repo is on 6.39.3.
+  which is beta; the original prototype used 6.39.3.
 - [`n8ao`](https://github.com/N8python/n8ao) reconstructs normals from the
   depth buffer (no normal pass) and ships `N8AOPostPass` for pmndrs
   composers (add after RenderPass). v2.0.0 published 2026-07-12, active repo,
-  487 stars. Peer deps satisfied by this tree: `postprocessing >=6.30.0`
+  487 stars. Peer deps satisfied by the original tree: `postprocessing >=6.30.0`
   (have 6.39.3), `three >=0.137` (have 0.185.1).
 
 **Design:** swap `NormalPass` + `SSAOEffect` for one `N8AOPostPass` placed
