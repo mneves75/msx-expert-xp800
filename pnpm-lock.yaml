@@ -195,9 +195,6 @@ importers:
       '@ui-sdk/core':
         specifier: 0.1.0-beta.26
         version: 0.1.0-beta.26
-      '@ui-sdk/web':
-        specifier: 0.1.0-beta.26
-        version: 0.1.0-beta.26(@ui-sdk/core@0.1.0-beta.26)
       n8ao:
         specifier: 2.1.2
         version: 2.1.2(postprocessing@6.39.6(three@0.187.0))(three@0.187.0)
@@ -966,11 +963,6 @@ packages:
 
   '@ui-sdk/core@0.1.0-beta.26':
     resolution: {integrity: sha512-VP0AQxU2PBtFuVSXFUew4p80KVy0HuQY9rDKTgqO6C3ipRDeVSEsG7gX/nT3pJmm0Lb0ecXF6aJnURHsvcUuqw==}
-
-  '@ui-sdk/web@0.1.0-beta.26':
-    resolution: {integrity: sha512-WM96w0WqTgiIhOnij6vRXypSxcTXPv9daSXoW7TcNim6altojLq9vcJVxHsL/QK87HkORvmN/RJeFq6MnO3CpQ==}
-    peerDependencies:
-      '@ui-sdk/core': ^0.1.0-beta.26
 
   abort-controller@3.0.0:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
@@ -1868,10 +1860,6 @@ snapshots:
     optional: true
 
   '@ui-sdk/core@0.1.0-beta.26': {}
-
-  '@ui-sdk/web@0.1.0-beta.26(@ui-sdk/core@0.1.0-beta.26)':
-    dependencies:
-      '@ui-sdk/core': 0.1.0-beta.26
 
   abort-controller@3.0.0:
     dependencies:
