@@ -92,7 +92,7 @@ runs every tool on installed Chrome. CI's bundled build remains the authoritativ
 CI runs `MSX_SOFTWARE_RENDERER=1 pnpm verify:all` to reproduce SwiftShader locally.
 Functional interaction checks retain both CSS viewports and the real rendering pipeline,
 but cap the drawing-buffer DPR at 0.25 and wait for actual animation/contact states.
-Software transitions have a two-minute deadline; the CI job has a fifteen-minute cap.
+Software startup and transitions each have a two-minute deadline. The CI job has a fifteen-minute cap.
 This mode is not evidence of default-resolution visual quality or frame cost; use the
 capture and profiling commands below for those questions.
 
@@ -170,6 +170,11 @@ HTML's `application-version`, the strict headers and the emulator under the CSP 
 browser; run it against staging after the release and compare asset hashes with the candidate
 before promotion. Staging tags use `v<semver>-betaN`; production tags use `v<semver>`. Deploy
 only with user authorization.
+
+Before a real deploy, follow [the security decision procedure](SECURITY.md#release-decisions).
+Keep the independent report and record for the exact target and source tree.
+The tag binds the decision digest to the verified release. A build waiver
+cannot replace the security decision.
 
 Staging defaults to no public URL. Only the staging release checkout enables
 `workers.dev` for live checks. After production proof run

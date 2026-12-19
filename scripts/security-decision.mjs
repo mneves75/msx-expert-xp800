@@ -1,0 +1,25 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+// The operator supplies the reviewed decision in the invoking checkout.
+// Bind the tag to those exact bytes without publishing the private report.
+const [root, target, commit, tree] = process.argv.slice(2)
+const base = resolve(root, '.scratch/security-gate', commit, target)
+const record = readFileSync(base + '.json')
+const report = readFileSync(base + '.md', 'utf8')
+const gate = JSON.parse(record)
+const age = Date.now() - Date.parse(gate.created_at)
+if (
+  gate.schema !== 1 || gate.unit !== '.' || gate.commit !== commit ||
+  gate.tree !== tree || gate.target !== target ||
+  gate.verdict !== 'pass' || gate.independent_acceptance !== 'pass' ||
+  gate.open_blockers !== 0 || gate.blockers !== '' ||
+  !Array.isArray(gate.waivers) || gate.waivers.length !== 0 ||
+  !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(gate.created_at) ||
+  !Number.isFinite(age) || age < 0 || age > 90 * 86_400_000 ||
+  !report.includes(commit) || !report.includes(target)
+) {
+  throw new Error('Expected an independently accepted, current decision for this release')
+}
+console.log(createHash('sha256').update(record).update('\0').update(report).digest('hex'))

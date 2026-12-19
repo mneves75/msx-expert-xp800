@@ -3,6 +3,7 @@ import { launchBrowser, targetUrl, WEBMSX_URL } from './browser.mjs'
 const OFFLINE = process.argv.includes('--offline') || process.env.MSX_OFFLINE === '1'
 const SOFTWARE = process.env.MSX_SOFTWARE_RENDERER === '1'
 const ANIMATION_TIMEOUT = SOFTWARE ? 120_000 : 30_000
+const READY_TIMEOUT = SOFTWARE ? 120_000 : 60_000
 const browser = await launchBrowser(SOFTWARE ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])
 try {
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
@@ -19,7 +20,7 @@ let blockedCdn = 0
 if (OFFLINE) await page.route(WEBMSX_URL, (route) => { blockedCdn += 1; return route.abort('failed') })
 console.log(`Mode: ${OFFLINE ? 'offline — CDN blocked; fallback required' : 'online — real CDN promotion required'}`)
 await page.goto(targetUrl(), { waitUntil: 'networkidle' })
-await page.waitForFunction(() => window.__msxReady === true, null, { timeout: 60_000 })
+await page.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
 // Functional CI keeps the real GPU pipeline and CSS viewport, at a smaller buffer.
 // Default-resolution visual/performance evidence belongs to shoot.mjs/profile.mjs.
 if (SOFTWARE) {
@@ -489,7 +490,7 @@ await mobilePage.addInitScript(() => {
   }
 })
 await mobilePage.goto(targetUrl(), { waitUntil: 'networkidle' })
-await mobilePage.waitForFunction(() => window.__msxReady === true, null, { timeout: 60_000 })
+await mobilePage.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
 // O teste de suporte a WebGL2 abria um contexto que ficava vivo até o GC; navegadores
 // limitam contextos simultâneos e descartam o mais antigo — que pode ser o da cena.
 const liveContexts = await mobilePage.evaluate(() => ({

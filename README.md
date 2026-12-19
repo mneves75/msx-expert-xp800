@@ -121,6 +121,9 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
 - **Cloudflare Workers Static Assets** is the zero-config path: the included
   [`wrangler.jsonc`](wrangler.jsonc) carries no account-specific values, so
   `pnpm deploy` publishes to whichever Cloudflare account your Wrangler is logged into.
+- **Release checks** require a [local security decision](SECURITY.md#release-decisions)
+  per environment before each real deployment. Use `--check` to inspect a plan and
+  `--dry-run` to exercise the build without publishing.
 - **Staging:** a release goes through `scripts/release.sh staging`, which deploys to the
   separate `msx-expert-xp800-staging` Worker, proves the deployment live with
   `scripts/verify-live.sh staging` and tags `vX.Y.Z-betaN`; `pnpm deploy:staging` only

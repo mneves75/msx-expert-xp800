@@ -32,6 +32,7 @@ mkdir -p "$tmp/bin" "$FAKE_STATE" "$FAKE_WEB"
 export FAKE_NODE_VERSION="v26.10.0" FAKE_PNPM_VERSION="11.27.0" FAKE_FAIL_GATE="" FAKE_BUILD_COMMIT="" FAKE_BUILD_LEAK="" FAKE_LOGIN_FAILS=""
 export VERIFY_LIVE_ATTEMPTS=1 VERIFY_LIVE_DELAY=0
 unset RELEASE_COMMIT
+export REAL_NODE="$(command -v node)"
 
 # ---- Fake programs ----
 cat > "$tmp/bin/pnpm" <<'FAKE'
@@ -55,6 +56,7 @@ FAKE
 # node: `--version`, or Wrangler when the first argument is its entry point.
 cat > "$tmp/bin/node" <<'FAKE'
 #!/bin/bash
+if [ "${1:-}" = scripts/security-decision.mjs ]; then exec "$REAL_NODE" "$@"; fi
 if [ "${1:-}" = "node_modules/wrangler/bin/wrangler.js" ]; then
   shift
   echo "wrangler $*" >> "$FAKE_STATE/calls.log"
@@ -141,7 +143,7 @@ new_repo() {
     git remote add origin "$origin"
     mkdir scripts
     cp "$here/../wrangler.jsonc" .
-    cp "$here/release.sh" "$here/verify-live.sh" scripts/
+    cp "$here/release.sh" "$here/verify-live.sh" "$here/security-decision.mjs" scripts/
     chmod +x scripts/release.sh scripts/verify-live.sh
     printf '{\n  "name": "demo",\n  "version": "1.2.3",\n  "engines": {\n    "node": ">=22"\n  },\n  "packageManager": "pnpm@11.27.0"\n}\n' > package.json
     printf '# Changelog\n\n## [1.2.3] — 2026-01-01\n\n- first\n' > CHANGELOG.md
@@ -156,6 +158,19 @@ new_repo() {
   export FAKE_NODE_VERSION FAKE_PNPM_VERSION FAKE_FAIL_GATE FAKE_BUILD_COMMIT FAKE_BUILD_LEAK FAKE_LOGIN_FAILS
 }
 head_sha() { git -C "$work" rev-parse HEAD; }
+decision() {
+  local commit base tree
+  commit="$(head_sha)"
+  tree="$(git -C "$work" rev-parse 'HEAD^{tree}')"
+  base="$work/.scratch/security-gate/$commit/$1"
+  mkdir -p "$(dirname "$base")"
+  echo "Fixture $1 $commit" > "$base.md"
+  cat > "$base.json" <<JSON
+{"schema":1,"unit":".","target":"${2:-$1}","commit":"$commit","tree":"$tree",
+"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","verdict":"pass","open_blockers":0,
+"blockers":"","independent_acceptance":"pass","waivers":[]}
+JSON
+}
 commit_push() { git -C "$work" add -A && git -C "$work" commit -q -m "$1" && git -C "$work" push -q origin main; }
 web_key() { printf '%s' "${1#*://}" | sed 's|[/?&=]|_|g'; }
 
@@ -264,12 +279,28 @@ expect "production refuses a version that already has its tag" 1 "already exists
 git -C "$work" push -q origin :refs/tags/v1.2.3 && git -C "$work" tag -d v1.2.3 > /dev/null
 expect "production without --yes and without a terminal is refused" 1 "needs --yes" -- production
 
+# ==== Security decisions belong to one commit and environment ====
+new_repo no_security_decision
+sha="$(head_sha)"
+serve "$STAGING_URL" "$sha"
+export MSX_SECURITY_GATE_TREE="$(git -C "$work" rev-parse 'HEAD^{tree}')"
+expect "a tree hash alone cannot authorize a release" 1 "security decision" -- staging
+check "missing security evidence prevents deployment" no_deploy
+unset MSX_SECURITY_GATE_TREE
+decision staging production
+expect "a decision for another target is refused" 1 "security decision" -- staging
+check "a mismatched decision prevents deployment" no_deploy
+
 # ==== A whole staging release ====
 new_repo staging
+decision staging
 sha="$(head_sha)"
 serve "$STAGING_URL" "$sha"
 expect "staging releases a pushed commit" 0 "Released v1.2.3-beta1" -- staging
 check "the tag is pushed after the live proof" test -n "$(remote_tags | grep 'refs/tags/v1.2.3-beta1')"
+tag_body="$(git -C "$work" tag -l v1.2.3-beta1 --format='%(contents)')"
+check "the tag records approval" grep -Fxq 'security gate: PASS' <<< "$tag_body"
+check "the tag identifies the checked decision" grep -Eq '^decision sha256: [0-9a-f]{64}$' <<< "$tag_body"
 json="$(release_json)"
 for field in '"target": "staging"' '"tag": "v1.2.3-beta1"' '"version": "1.2.3"' "\"commit\": \"$sha\"" \
   '"deployedVersionId": "ver-1"' '"previousVersionId": "ver-0"' '"waivers": []' "\"url\": \"$STAGING_URL\""; do
@@ -284,6 +315,7 @@ check "no Wrangler --var is passed (there is no script to read it)" sh -c "! gre
 
 # ==== A waiver ====
 new_repo waive
+decision staging
 sha="$(head_sha)"
 serve "$STAGING_URL" "$sha"
 expect "--waive audit=<reason> is accepted" 0 "WAIVED gate audit: GHSA-test has no patched release" -- staging --waive "audit=GHSA-test has no patched release"
@@ -328,6 +360,7 @@ FAKE_LOGIN_FAILS=""; export FAKE_LOGIN_FAILS
 
 # ==== A failing live proof ====
 new_repo live
+decision staging
 serve "$STAGING_URL" "0000000000000000000000000000000000000000"
 expect "a failing verify-live fails the release" 1 "NOT tagged" -- staging
 check "a failing verify-live leaves no tag" no_tags
@@ -337,6 +370,7 @@ check "a failing verify-live writes no release.json" test -z "$(release_json)"
 
 # ==== A whole production release ====
 new_repo promote
+decision production
 sha="$(head_sha)"
 serve "$STAGING_URL" "$sha"
 serve "$PRODUCTION_URL" "$sha"

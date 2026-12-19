@@ -18,6 +18,8 @@ Notable changes are documented here. The format follows [Keep a Changelog](https
 - Preserve input order when two taps arrive between frames. A physical key and a virtual key can hold the same cap independently.
 - Stop mobile controls from shifting during power-up and file errors. Reflow narrow panels, reset stale modal state and respect reduced motion throughout the HUD.
 - Keep the staging verification route reachable during promotion while leaving previews and scheduled jobs disabled.
+- Validate an independent, target-specific security decision before deployment and record its digest on the release tag.
+- Allow two minutes for software-renderer startup on both browser viewports. Hardware startup retains the one-minute deadline.
 
 ### Security
 

@@ -302,6 +302,9 @@ if [ "$target" = production ] && [ "$yes" -eq 0 ]; then
 fi
 
 # ---- Deploy ----
+decision="$(node scripts/security-decision.mjs "$root" "$target" "$commit" "$(git rev-parse "$commit^{tree}")")" ||
+  die "missing or invalid security decision for $target at $commit"
+[[ "$decision" =~ ^[0-9a-f]{64}$ ]] || die "invalid security decision digest"
 say "Deploy $tag ($short) to $target"
 wrangler_env deploy --tag "$tag" --message "$tag $short" < /dev/null 2>&1 | tee "$evidence/deploy.log"
 deployed="$(live_version)" || die "deployed, but cannot read the new version: $(cat "$wrangler_err")"
@@ -336,17 +339,15 @@ cat "$evidence/verify-live.log"
 # ---- Tag (only after the proof; a pushed tag is never moved) ----
 say "Tag $tag"
 tag_failed=0
-tag_message="$target release $tag ($short)"
-if [ "${MSX_SECURITY_GATE_TREE:-}" = "$(git rev-parse "$commit^{tree}")" ]; then
-  tag_message="$tag_message
+tag_message="$target release $tag ($short)
 
-security gate: PASS"
-fi
+security gate: PASS
+decision sha256: $decision"
 if git -C "$root" tag -a "$tag" "$commit" -m "$tag_message" && git -C "$root" push --quiet origin "refs/tags/$tag"; then
   echo "pushed $tag"
 else
   echo "release: $tag is live and passed its checks, but the tag was not pushed. Finish by hand:" >&2
-  echo "  git tag -a $tag $commit -m '$target release $tag ($short)'; git push origin refs/tags/$tag" >&2
+  echo "  git tag -a $tag $commit -m '$tag_message' && git push origin refs/tags/$tag" >&2
   tag_failed=1
 fi
 

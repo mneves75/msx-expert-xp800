@@ -23,6 +23,28 @@ last verified release and restore the known-good version if necessary. Verify
 headers, emulator integrity and staging shutdown before restoring access.
 Use disk encryption and a screen lock on devices with deployment access.
 
+## Release decisions
+
+Review the release with an independent reviewer. Check dependency advisories,
+secrets, untrusted input, browser policy, deployment scope and rollback before
+approving each target. Keep the report and decision in the **invoking checkout**
+under `.scratch/security-gate/<full-commit>/`. Use `staging` or `production` as the
+basename. The Markdown report must identify the full commit and target.
+
+The matching JSON record uses schema 1 with `unit` set to `.`, the exact
+`target`, `commit` and Git `tree`, and a UTC `created_at` in
+`YYYY-MM-DDTHH:MM:SSZ` format within 90 days. Both `verdict` and
+`independent_acceptance` must be `pass`, with `open_blockers` set to 0,
+`blockers` to an empty string and `waivers` to an empty array. Record the
+reviewer's evidence privately. Recheck advisories and the staging deployment
+before approving production.
+
+[The validator](scripts/security-decision.mjs) checks this operator-supplied
+record before deployment. The annotated tag records the SHA-256 digest of the
+JSON, a zero byte and the Markdown report, in that order. This identifies the
+reviewed files. It cannot authenticate their author. Protect write access to
+the release checkout and retain both files unchanged with the release evidence.
+
 ## Scope
 
 - WebMSX is the only third-party script loaded from another origin. It loads from a commit-pinned
