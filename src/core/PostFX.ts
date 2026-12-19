@@ -304,7 +304,15 @@ async function assemblePostFX(
     toneMapped: false,
   })
 
-  await yieldToMain()
+  let sliceStart = performance.now()
+  const maybeYield = async (): Promise<void> => {
+    if (performance.now() - sliceStart >= 8) {
+      await yieldToMain()
+      sliceStart = performance.now()
+    }
+  }
+
+  await maybeYield()
   const renderPass: PipelinePass = { enabled: true }
   const aoPass = new AoPass(scene, camera, blit)
 
@@ -318,7 +326,7 @@ async function assemblePostFX(
   }
   configureAO(profile)
 
-  await yieldToMain()
+  await maybeYield()
   const bloomPass = new BloomPass(blit, {
     luminanceThreshold: 1.45,
     luminanceSmoothing: 0.22,
@@ -327,7 +335,7 @@ async function assemblePostFX(
     levels: profile.bloomLevels,
   })
 
-  await yieldToMain()
+  await maybeYield()
   const dofPass = new DepthOfFieldPass(camera, blit, {
     focusDistance: DOF_SEED_FOCUS_DISTANCE,
     focusRange: DOF_FOCUS_RANGE,
@@ -343,7 +351,7 @@ async function assemblePostFX(
   const toneMapping: ToneMappingHandle = { mode: 'AGX' }
   const lensAndTonePass: PipelinePass = { enabled: true }
 
-  await yieldToMain()
+  await maybeYield()
   const antialiasPass = new AntialiasPass(
     renderer,
     blit,
