@@ -10,13 +10,6 @@
     />
     <meta name="theme-color" content="#0a0a0b" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <!-- Sem preconnect ao jsDelivr de propósito: o WebMSX só é buscado quando o
-         usuário insere um cartucho (SPEC §9), e o contato antecipado com o terceiro
-         quebraria essa fronteira de privacidade (revisão de segurança, SEC-03). -->
-    <!-- Folha externa, não bloco embutido: é o que permite à CSP dispensar
-         `style-src 'unsafe-inline'`. Mesma origem e no <head>, então continua
-         bloqueando a renderização e não há piscada sem estilo. Ver public/boot.css. -->
-    <link rel="stylesheet" href="/boot.css" />
   </head>
   <body>
     <div id="app"></div>

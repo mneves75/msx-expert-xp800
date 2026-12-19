@@ -92,23 +92,26 @@ function* addValueNoise(f: Field, freq: number, amp: number, rng: () => number):
     weight[x] = smoothT(fx - column[x]!)
   }
   for (let y = 0; y < h; y++) {
-    yield
+    if ((y & 31) === 0) yield
     const fy = (y / h) * freq
     const y0 = Math.floor(fy)
     const y1 = (y0 + 1) % freq
     const ty = smoothT(fy - y0)
+    const lat0 = y0 * freq
+    const lat1 = y1 * freq
+    const row = y * w
     for (let x = 0; x < w; x++) {
       const x0 = column[x]!
       const x1 = x0 + 1 === freq ? 0 : x0 + 1
       const tx = weight[x]!
-      const a = lattice[y0 * freq + x0] ?? 0
-      const b = lattice[y0 * freq + x1] ?? 0
-      const c = lattice[y1 * freq + x0] ?? 0
-      const d = lattice[y1 * freq + x1] ?? 0
+      const a = lattice[lat0 + x0]!
+      const b = lattice[lat0 + x1]!
+      const c = lattice[lat1 + x0]!
+      const d = lattice[lat1 + x1]!
       const top = a + (b - a) * tx
       const bottom = c + (d - c) * tx
-      const i = y * w + x
-      data[i] = (data[i] ?? 0) + (top + (bottom - top) * ty) * amp
+      const i = row + x
+      data[i] = data[i]! + (top + (bottom - top) * ty) * amp
     }
   }
 }
@@ -169,9 +172,10 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
   const f = makeField(size, size)
   const norm = cells / 1.15 // aproxima a distância máxima esperada
   for (let y = 0; y < size; y++) {
-    yield
+    if ((y & 31) === 0) yield
     const v = (y + 0.5) / size
     const cy = Math.min(cells - 1, Math.floor(v * cells))
+    const outRow = y * size
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size
       const cx = Math.min(cells - 1, Math.floor(u * cells))
@@ -185,7 +189,7 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
           if (d2 < best) best = d2
         }
       }
-      f.data[y * size + x] = clamp01(Math.sqrt(best) * norm)
+      f.data[outRow + x] = clamp01(Math.sqrt(best) * norm)
     }
   }
   return f
@@ -215,7 +219,7 @@ function* blurField(f: Field): Generator<void, void> {
   const { w, h, data } = f
   const tmp = new Float32Array(data.length)
   for (let y = 0; y < h; y++) {
-    yield
+    if ((y & 31) === 0) yield
     const row = y * w
     for (let x = 0; x < w; x++) {
       const left = x === 0 ? w - 1 : x - 1
@@ -224,7 +228,7 @@ function* blurField(f: Field): Generator<void, void> {
     }
   }
   for (let y = 0; y < h; y++) {
-    yield
+    if ((y & 31) === 0) yield
     const above = ((y + h - 1) % h) * w
     const below = ((y + 1) % h) * w
     const row = y * w
@@ -288,16 +292,16 @@ function* heightToNormalTexture(
   const { w, h, data } = f
   const rgba = new Uint8Array(w * h * 4)
   for (let y = 0; y < h; y++) {
-    yield
+    if ((y & 31) === 0) yield
     const up = ((y - 1 + h) % h) * w
     const down = ((y + 1) % h) * w
     const row = y * w
     const outRow = (flipRows ? h - 1 - y : y) * w
     for (let x = 0; x < w; x++) {
-      const xl = (x - 1 + w) % w
-      const xr = (x + 1) % w
-      const dx = ((data[row + xr] ?? 0) - (data[row + xl] ?? 0)) * 0.5 * strength
-      const dy = ((data[down + x] ?? 0) - (data[up + x] ?? 0)) * 0.5 * strength
+      const xl = x === 0 ? w - 1 : x - 1
+      const xr = x + 1 === w ? 0 : x + 1
+      const dx = (data[row + xr]! - data[row + xl]!) * 0.5 * strength
+      const dy = (data[down + x]! - data[up + x]!) * 0.5 * strength
       // N = normalize(-dh/du, -dh/dv, 1); v cresce para cima, linha cresce para baixo.
       let nx = -dx
       let ny = dy
@@ -320,11 +324,11 @@ function* grayTexture(f: Field, wrap: THREE.Wrapping, flipRows: boolean): Genera
   const { w, h, data } = f
   const rgba = new Uint8Array(w * h * 4)
   for (let y = 0; y < h; y++) {
-    yield
+    if ((y & 31) === 0) yield
     const row = y * w
     const outRow = (flipRows ? h - 1 - y : y) * w
     for (let x = 0; x < w; x++) {
-      const v = Math.round(clamp01(data[row + x] ?? 0) * 255)
+      const v = Math.round(clamp01(data[row + x]!) * 255)
       const o = (outRow + x) * 4
       rgba[o] = v
       rgba[o + 1] = v
@@ -466,16 +470,22 @@ function* scratchHeightField(size: number, density: number): Generator<void, Fie
     const dy = Math.sin(angle) * length
     // leve arco: um arranhão real quase nunca é perfeitamente reto
     const bow = (rng() - 0.5) * length * 0.06
+    const cpx = x + dx * 0.5 - dy * 0.06 + bow
+    const cpy = y + dy * 0.5 + dx * 0.06 + bow
+    const ex = x + dx
+    const ey = y + dy
+    const margin = width + 4
+    const minX = Math.min(x, cpx, ex) - margin
+    const maxX = Math.max(x, cpx, ex) + margin
+    const minY = Math.min(y, cpy, ey) - margin
+    const maxY = Math.max(y, cpy, ey) + margin
     for (const ox of offsets) {
+      if (maxX + ox < 0 || minX + ox > size) continue
       for (const oy of offsets) {
+        if (maxY + oy < 0 || minY + oy > size) continue
         ctx.beginPath()
         ctx.moveTo(x + ox, y + oy)
-        ctx.quadraticCurveTo(
-          x + ox + dx * 0.5 - dy * 0.06 + bow,
-          y + oy + dy * 0.5 + dx * 0.06 + bow,
-          x + ox + dx,
-          y + oy + dy,
-        )
+        ctx.quadraticCurveTo(cpx + ox, cpy + oy, ex + ox, ey + oy)
         ctx.stroke()
       }
     }

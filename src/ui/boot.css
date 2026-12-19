@@ -1,14 +1,6 @@
 /*
- * Estilos de arranque, servidos como arquivo próprio e não como <style> embutido.
- *
- * Ficam fora do index.html de propósito: um bloco embutido obrigaria a CSP a
- * carregar `style-src 'unsafe-inline'`, e este projeto não tem nenhuma superfície
- * que justifique isso (nenhum innerHTML, nenhum HTML vindo do usuário). Como o
- * arquivo é de mesma origem e entra por <link> no <head>, ele continua bloqueando
- * a renderização — ou seja, nada de piscar sem estilo antes da cena montar.
- *
- * O CSS do HUD vive em `src/ui/hud.css` e é empacotado pelo Vite; só o que precisa
- * existir antes do primeiro quadro está aqui.
+ * Estilos de arranque, empacotados no CSS principal pelo Vite (mesma origem,
+ * sem bloco <style> embutido — mantém a CSP sem `style-src 'unsafe-inline'`).
  */
 :root {
   color-scheme: dark;

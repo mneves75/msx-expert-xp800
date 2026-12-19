@@ -401,12 +401,8 @@ export class RaycastPicker {
     const occluders: THREE.Mesh[] = []
 
     this.scene.traverse((object) => {
-      if (
-        !(object instanceof THREE.Mesh) &&
-        !(object instanceof THREE.Line) &&
-        !(object instanceof THREE.Points) &&
-        !(object instanceof THREE.Sprite)
-      ) {
+      const flags = object as { isMesh?: boolean; isLine?: boolean; isPoints?: boolean; isSprite?: boolean }
+      if (!flags.isMesh && !flags.isLine && !flags.isPoints && !flags.isSprite) {
         return
       }
 
@@ -421,8 +417,8 @@ export class RaycastPicker {
         }
         this.pickObjects.push(object)
         this.candidateByObject.set(object, candidate)
-        if (object instanceof THREE.Mesh) {
-          const geometry = object.geometry
+        if (flags.isMesh) {
+          const geometry = (object as THREE.Mesh).geometry
           if (geometry.boundingBox === null) geometry.computeBoundingBox()
           if (geometry.boundingBox !== null && !geometry.boundingBox.isEmpty()) {
             targetPoints.push(
@@ -435,8 +431,8 @@ export class RaycastPicker {
         return
       }
 
-      if (!(object instanceof THREE.Mesh) || isSeeThrough(object)) return
-      occluders.push(object)
+      if (!flags.isMesh || isSeeThrough(object)) return
+      occluders.push(object as THREE.Mesh)
     })
 
     const addOccluder = (
@@ -455,7 +451,8 @@ export class RaycastPicker {
     }
 
     for (const object of occluders) {
-      if (object instanceof THREE.InstancedMesh || object instanceof THREE.SkinnedMesh) {
+      const occluderFlags = object as { isInstancedMesh?: boolean; isSkinnedMesh?: boolean }
+      if (occluderFlags.isInstancedMesh || occluderFlags.isSkinnedMesh) {
         addOccluder(object, object, null)
         continue
       }
