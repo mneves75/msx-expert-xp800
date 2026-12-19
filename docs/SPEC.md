@@ -293,6 +293,17 @@ before changing materials.*
 - **Keyboard keys are individually pressable** and drive real emulator input.
 - Wireframe and X-ray modes (reference-site parity).
 - View reset.
+- Tapping the glass frames the screen and disables automatic orbit. Recompute
+  this framing on aspect changes even during insertion or with the panel open.
+  A manual camera gesture, another pose or auto-rotation ends the framing.
+- With the compact panel closed and both slots empty, **Jogar Super Cósmico**
+  seats the red cartridge in A and powers on. The directional pad and Space
+  appear for powered cartridges using WebMSX. They share the key bridge with
+  the physical and modeled keyboards. Each finger releases only its own key.
+  A canceled, unactuated tap must never start the game.
+- A lost graphics context suspends input. Offer an explicit reload after five
+  seconds without recovery, immediately on a fatal render error. Never discard
+  the user's in-memory cartridge by automatically reloading.
 - Keyboard shortcuts. All UI copy in **pt-BR**.
 
 Physics: keycap travel with proper damping, cartridge insertion resistance, dust-cover

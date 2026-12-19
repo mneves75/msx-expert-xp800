@@ -12,7 +12,7 @@ the order below. The primary session owns integration and updates this index.
 | 003 | Fix keyboard ownership across repeated physical events | P1 | S | 002 | DONE |
 | 004 | Reset owned GPU state and complete procedural cache keys | P1 | M | — | DONE |
 | 005 | Close deep-review lifecycle and probe gaps | P1 | M | 002–004 | DONE |
-| [006](006-mobile-play.md) | Mobile play and release proof | P1 | L | 005 | IN PROGRESS |
+| [006](006-mobile-play.md) | Mobile play and release proof | P1 | L | 005 | DONE |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED | REJECTED.
 

@@ -1,0 +1,4 @@
+Contact: https://github.com/mneves75/msx-expert-xp800/security/advisories/new
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: pt-BR, en
+Policy: https://github.com/mneves75/msx-expert-xp800/blob/main/SECURITY.md

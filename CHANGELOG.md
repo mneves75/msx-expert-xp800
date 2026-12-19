@@ -4,9 +4,24 @@ Notable changes are documented here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-19
+
 ### Added
 
+- A **Jogar Super Cósmico** shortcut on compact screens, touch arrows and Space, and a CRT view that stays framed through rotation.
+- A recovery dialog for persistent WebGL loss or a failed render. Reloading is always an explicit choice.
+- A machine-readable security contact and a touch-to-pixels check in the real WebMSX game probe.
 - Agent enforcement in `.claude/settings.json`: agents cannot edit a vendored WebMSX script (`wmsx*.js`) or the lockfile, or run npm, Yarn or Bun installs; a deploy or `scripts/release.sh` asks first; a Stop gate runs `pnpm verify:all` when the tree changed. No instruction lines needed correcting.
+
+### Fixed
+
+- Preserve input order when two taps arrive between frames. A physical key and a virtual key can hold the same cap independently.
+- Stop mobile controls from shifting during power-up and file errors. Reflow narrow panels, reset stale modal state and respect reduced motion throughout the HUD.
+- Keep the staging verification route reachable during promotion while leaving previews and scheduled jobs disabled.
+
+### Security
+
+- Patch Vite, source-map-js, sharp, semver, undici and ws in the development dependency graph.
 
 ## [0.2.4] — 2026-10-05
 
@@ -233,7 +248,9 @@ First public release.
 - Cloudflare response headers enforce CSP, HSTS, `nosniff`, frame denial, and immutable caching for hashed assets; CI actions are commit-pinned.
 - Reference photographs without redistribution licenses are excluded from the repository and fetched only for local comparison.
 
-[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.3...v0.3.0
+[0.2.3]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.0-beta7...v0.2.0

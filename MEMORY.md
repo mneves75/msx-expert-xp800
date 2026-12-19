@@ -4,9 +4,12 @@ Curated project decisions and measurements. Read this with the newest
 `memory/YYYY-MM-DD.md`; implementation details belong in code and current rules belong in
 `AGENTS.md`.
 
-## Current deployment
+## Release history
 
-Version **0.2.3** is deployed to production. Staging tag `v0.2.3-beta1` and
+For the live version, read the page's `application-version` and `app-commit` metadata.
+The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
+
+Version **0.2.3** was deployed to production. Staging tag `v0.2.3-beta1` and
 production tag `v0.2.3` identify the same verified application commit,
 `cee63c8e0a10ba779361a96af2da749357cf5654`. Linux CI and both live deployments passed;
 all ten public files match the final build byte for byte. Release evidence is in

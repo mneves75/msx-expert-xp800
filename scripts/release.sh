@@ -336,7 +336,13 @@ cat "$evidence/verify-live.log"
 # ---- Tag (only after the proof; a pushed tag is never moved) ----
 say "Tag $tag"
 tag_failed=0
-if git -C "$root" tag -a "$tag" "$commit" -m "$target release $tag ($short)" && git -C "$root" push --quiet origin "refs/tags/$tag"; then
+tag_message="$target release $tag ($short)"
+if [ "${MSX_SECURITY_GATE_TREE:-}" = "$(git rev-parse "$commit^{tree}")" ]; then
+  tag_message="$tag_message
+
+security gate: PASS"
+fi
+if git -C "$root" tag -a "$tag" "$commit" -m "$tag_message" && git -C "$root" push --quiet origin "refs/tags/$tag"; then
   echo "pushed $tag"
 else
   echo "release: $tag is live and passed its checks, but the tag was not pushed. Finish by hand:" >&2

@@ -10,6 +10,18 @@ backend, authentication, or server-side user-data storage.
 Report vulnerabilities privately through
 [GitHub Security Advisories](https://github.com/mneves75/msx-expert-xp800/security/advisories/new).
 Do not open a public issue. Expect an initial response within seven days.
+The [security contact](public/.well-known/security.txt) points to the same private
+channel. Renew its expiry before the date it lists.
+
+## If a maintainer device or credential is compromised
+
+From a trusted device, revoke affected sessions, keys and deploy tokens at the
+issuer. Rotate the credentials available to that device. Review repository and
+deployment audit logs from the earliest possible exposure, including tag changes
+and staging routes. Preserve redacted evidence, compare served assets with the
+last verified release and restore the known-good version if necessary. Verify
+headers, emulator integrity and staging shutdown before restoring access.
+Use disk encryption and a screen lock on devices with deployment access.
 
 ## Scope
 

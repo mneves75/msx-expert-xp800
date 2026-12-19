@@ -35,6 +35,17 @@ Inspired by [ps1-pi.vercel.app](https://ps1-pi.vercel.app/); built from scratch.
 
 ## Controls
 
+On a phone, tap **Jogar Super Cósmico** with both slots empty. This inserts the
+original game in slot A, powers on the Expert and frames the CRT. Once the title
+has settled, tap **Espaço** to start, use the arrows to collect stars, and tap
+**Espaço** after a collision to restart. The game requires the external WebMSX
+download. With the CDN blocked, eject the cartridge to use the built-in BASIC screen.
+
+Tap **Painel** for power, cartridges and view controls. Tap the tube to frame it
+again after orbiting. **Redefinir vista** restores the desk. If graphics fail, wait
+for recovery before choosing **Recarregar página**. Reloading clears the current
+game and any local ROM held in memory.
+
 | Action | Input |
 |---|---|
 | Orbit / pan / zoom | Drag / right-drag / scroll; touch is supported |
@@ -44,6 +55,7 @@ Inspired by [ps1-pi.vercel.app](https://ps1-pi.vercel.app/); built from scratch.
 | Mobile control panel | Tap outside it, drag the grip down, or use the close button, which stays visible while scrolling |
 | MSX input | Click 3D keys or use the physical keyboard |
 | Joystick | Drag the stick; hold button A for fire/Space |
+| Frame the CRT | Click or tap its glass. The view follows rotation until you move or reset the camera |
 | Wireframe / X-ray | `Alt+W` / `Alt+X` |
 | Reset view / auto-rotate | `Alt+V` / `Alt+G` |
 | Keyboard-only panel access | `Alt+P` focuses the controls (Tab moves between them); `Esc` returns typing to the MSX |
@@ -115,6 +127,11 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
   deploys. Run `tools/verify-prod.mjs` against the staging URL before promoting. The HTML's
   `application-version` and `app-commit` meta tags identify the package version and the
   commit; `scripts/release.sh production` refuses any commit staging is not serving.
+  Staging has no public route by default. The release checkout enables its
+  `workers.dev` URL temporarily, with previews and schedules disabled. After
+  production passes, run `node node_modules/wrangler/bin/wrangler.js triggers deploy --env staging`
+  with the checked-in configuration and verify that both URL flags and all
+  schedules are off. Publish the GitHub releases for the verified tags.
 - **Other hosts:** serve `dist/` with SPA fallback and replicate the security and cache
   headers from [`public/_headers`](public/_headers) (Cloudflare and Netlify read that
   file natively; elsewhere, port the CSP to your host's header mechanism).
@@ -157,6 +174,7 @@ commit-pinned WebMSX hotlink and must stay aligned with that URL and SRI value.
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Working contract, invariants, and verification triggers |
 | [`docs/SPEC.md`](docs/SPEC.md) | Dimensions, materials, calibrations, and behavior |
+| [Mobile play audit](docs/MOBILE-PLAY.md) | Design decisions, limitations and evidence for the touch route |
 | [`FOR_YOU_KNOW.md`](FOR_YOU_KNOW.md) | Architecture and lessons behind the design |
 | [`CHANGELOG.md`](CHANGELOG.md) | Current release summary |
 | [`SECURITY.md`](SECURITY.md) | Supported version and private reporting |

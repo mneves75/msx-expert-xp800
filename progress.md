@@ -5,3 +5,12 @@
 - Fetched origin and fast-forward checked main at 8b0a918. Baseline version 0.2.4.
 - Counted 1,157 functions with cccc 1.8.0. The highest complexity was bootstrap (53).
 - Frozen install succeeded. The initial audit reported 18 advisories in development tools.
+- Matched package advisories against the resolved paths. Patched Vite and five transitive tools through pnpm. Frozen reinstall and the moderate audit passed.
+- Reproduced a 44 px cartridge group overrun with enlarged type at 320 px. Container reflow removed horizontal overflow. Reset stale dialog state at layout transitions.
+- At 390 px, disabled cache, 150 ms latency and 200 kB/s, the initial warm-up moved the panel button 56 px and a read error displaced the power button 35 px. Separated coarse status from the percentage and moved notices out of the panel flow.
+- Reproduced stale readiness after a rendering exception. Chrome verified recovery after brief loss, prolonged loss, and an explicit reload after a fatal error.
+- Replayed the isolated HUD with the same connection and inputs. Both tested widths produced zero layout shift entries. Replaced hover assumptions with capability checks and added a direct touch path to the original cartridge.
+- Reduced-motion now suppresses the whole interface transition. Keyboard panel entry and exit are instant. Touch entry takes 280 ms and dismissal takes 220 ms. Inspected the game and panel in both orientations.
+- The standards and spec reviews found out-of-order input, a canceled tap reaching the emulator, and stale framing. Reproduced all three in Chrome, then replayed the same sequence successfully. The camera now owns screen framing. ROM notices describe file selection without promising that the emulator accepted it.
+- Pruned I11b, which only checked for a DOM node. I11c now always clicks outside the panel and requires both dismissal and focus return. The online probe uses real touch events and checks directional motion in the raster. The keyboard and joystick routes remain covered.
+- Production candidate 0.3.0 uses the existing release entry points. Check live metadata and release tags for the deployed identity. The evidence ledger records pre-release observations separately.

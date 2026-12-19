@@ -1,1 +1,20 @@
-{"baseline":"8b0a918","auditBefore":{"critical":1,"high":8,"moderate":8,"low":1},"checks":[]}
+{
+  "version": "0.3.0",
+  "baseline": "8b0a918",
+  "date": "2026-12-19",
+  "browser": "Installed Chrome via Playwright",
+  "checks": [
+    { "command": "pnpm install --frozen-lockfile", "result": "pass" },
+    { "command": "pnpm audit --audit-level moderate", "before": { "critical": 1, "high": 8, "moderate": 8, "low": 1 }, "after": 0, "result": "pass" },
+    { "command": "pnpm test:release", "passed": 96, "result": "pass" },
+    { "command": "pnpm verify:all", "result": "pass", "scope": "Offline baseline after UI implementation, before pruning I11b" },
+    { "command": "pnpm verify:online", "interactions": 62, "result": "pass", "observed": "Real WebMSX. Touch start, restart and vertical turn, keyboard and 3D joystick." },
+    { "command": "node tools/shoot.mjs", "poses": 15, "result": "pass", "scope": "Fixed camera poses at 1920x1080, inspected against local references" },
+    { "command": "cccc src --top-cognitive 5 --table", "tool": "1.8.0", "functions": 1179, "maximum": 53 },
+    { "scenario": "Isolated HUD with cold cache at 390 and 1440 CSS pixels", "result": "pass", "triggerTravelPx": [56, 0], "noticeDisplacementPx": [35, 0] },
+    { "scenario": "Cancel Space then submit A twice and Enter between frames", "before": ["Space", "KeyA", "Enter", "KeyA"], "after": ["KeyA", "KeyA", "Enter"], "result": "pass" },
+    { "scenario": "Landscape to portrait with sheet open", "distanceMetres": [0.826, 2.044], "result": "pass" }
+  ],
+  "limits": ["Physical phones and a blind photo comparison were not tested.", "The game probe waits two seconds after a stable title. An early exploratory start missed the field."],
+  "liveEvidence": "The release scripts record the exact commit, live checks and deployment ID after each deployment. See the corresponding GitHub release."
+}

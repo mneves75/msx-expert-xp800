@@ -13,6 +13,9 @@ SRI, apenas quando há cartucho para rodar.
 
 ## Interações
 
+- No celular, com os dois compartimentos vazios, toque em Jogar Super Cósmico.
+  Quando o título aparecer, use Espaço para começar ou recomeçar e as setas para virar.
+- Toque no vidro do monitor para enquadrar o jogo. Redefinir vista volta à mesa.
 - Ligar/desligar a máquina; com slots vazios abre o prompt MSX BASIC interno
 - Inserir/ejetar cartuchos nos slots A e B (a rota da tela segue o cartucho)
 - Reset suave empurrando a tampa do compartimento de cartuchos (fiel à máquina real)

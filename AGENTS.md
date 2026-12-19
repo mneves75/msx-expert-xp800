@@ -124,7 +124,7 @@ Source inspection cannot judge this project. Use the tool whose trigger matches:
 | Exposure, lighting, or tone mapping | `node tools/tune-exposure.mjs` and `node tools/tune-case.mjs` | Clean surface RGB and local photo contrast, with the CRT off; screenshots/JSON in `.scratch/calibration/` |
 | The deployed site | `node tools/verify-prod.mjs [url]` | Asserts CSP/HSTS/nosniff/X-Frame-Options on the real response, then that the emulator loads under that CSP, the tube warms, and a cartridge inserts — exiting non-zero on any failure |
 | Frame cost, draw calls, pass cost, CPU hotspots | `node tools/profile.mjs --label <name> [--width N --height N --dpr N]` | rAF frame times (vsync and the app presentation cap off), effective DPR/drawing buffer, host load, per-pass A/B in interleaved rounds, draw-call counters (with/without frozen shadows), CDP CPU profile → `.scratch/profile/<name>.json`. Compare labels before claiming a perf win |
-| The Super Cósmico game ROM, key input into the emulator | `node tools/probe-game.mjs [url]` (the argument beats `MSX_URL`) | Plays the game on the real WebMSX reading canvas pixels: splash → field → autonomous movement → wall death freezes with the field intact → key restart. Needs the CDN |
+| The Super Cósmico game ROM, touch pad or key input | `node tools/probe-game.mjs [url]` (the argument beats `MSX_URL`) | Opens the game via the mobile HUD and checks field, movement, wall death, touch restart and turn, keyboard and 3D joystick against WebMSX pixels. Needs the CDN |
 
 The dev server runs on :5173 (`pnpm dev`). The page exposes `window.__msxReady`,
 `window.__msxCamera(pose)`, and `window.__msx.{interactions,postFX,cameraRig,…}` — the
@@ -170,6 +170,12 @@ HTML's `application-version`, the strict headers and the emulator under the CSP 
 browser; run it against staging after the release and compare asset hashes with the candidate
 before promotion. Staging tags use `v<semver>-betaN`; production tags use `v<semver>`. Deploy
 only with user authorization.
+
+Staging defaults to no public URL. Only the staging release checkout enables
+`workers.dev` for live checks. After production proof run
+`node node_modules/wrangler/bin/wrangler.js triggers deploy --env staging`
+using the unchanged checked-in config. Confirm both URL flags are false and
+the schedule list is empty. Keep `CLAUDE.md` as the single import of this file.
 
 ## Package management
 
