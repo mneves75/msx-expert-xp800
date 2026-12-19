@@ -1,5 +1,28 @@
 # Startup, transfer and frame pacing
 
+## 0.5.0 compared with 0.4.1
+
+Cold desktop preview at 1440×900 (Chrome, 5 cold runs after 1 discarded warm-up):
+
+| Metric | 0.4.1 (`944aac4`) | 0.5.0 | Delta |
+| --- | ---: | ---: | ---: |
+| Combined HTTP wire bytes | 396,481 B | 305,766 B | -90,715 B (-22.9%) |
+| Received / sent bytes | 392,156 / 4,325 B | 303,215 / 2,551 B | -88,941 / -1,774 B |
+| Initial requests | 7 | 4 | -3 |
+| Initial `dist/` Vite gzip (incl. HTML/CSS) | 386.13 kB | 303.44 kB | -82.69 kB |
+| First contentful paint (med) | 36 ms | 40 ms | +4 ms |
+| `__msxReady` (med / p95) | 1,462.7 / 1,477.5 ms | 1,366.7 / 1,400.7 ms | -96.0 / -76.8 ms |
+| `power/on` frame time (mean / p95) | 4.391 / 10.4 ms | 4.401 / 7.4 ms | flat mean, -3.0 ms p95 |
+| Offline `pnpm verify:all` (Chrome) | 49.7 s | 46.3 s | -3.4 s (incl. formal + dist smoke) |
+
+Key changes in 0.5.0:
+- Named Three.js imports in `main.ts`, duck-type checks in `Picker.ts`, and virtual stubs for unused `n8ao` neural denoise/upsample models.
+- Build-time GLSL minification and unused `ShaderLib`/`ShaderChunk` pruning (`tools/pack-shaders.mjs`), validated by the `dist/` production shader smoke check in `tools/verify-all.mjs`.
+- LTC tables packed with 1/2048-quantized 2D-predicted ZigZag LEB128 varints (omitting zero `LTC_MAT_2` ch2; `three` table chunk `30.10 → 14.42 kB gz`).
+- SMAA active rows (`160×96`, R+G) packed with lossless 2D delta + zero-RLE (`6,916 → 6,701 B gz`).
+- `src/ui/boot.css` bundled into the hashed CSS asset; single initial JS bundle won an A/B against 2- and 3-chunk splits (`286.8 kB / 4 reqs` vs `288.3 kB / 5 reqs` and `289.0 kB / 6 reqs` pre-shader-fix).
+- **Vendor floor note:** In the final `dist/` bundle (`298.24 kB gz` / `~242 kB br`), `three@0.187.0` + LTC accounts for `~176 kB gz`, `postprocessing@6.39.6` + `n8ao@2.1.2` + core for `~64 kB gz`, and app code for `~56 kB gz`. Breaking `< 198 kB gz` (50% of 0.4.1) is not possible without replacing or forking `three`/`postprocessing` and risking calibrated photographic parity (worst MAE vs 0.4.1 across 15 poses: `0.35 / 255`, 9/9 texture hashes identical).
+
 ## 0.4.1 compared with 0.4.0
 
 The cold preview at 1440×900 sent 4,325 B and received 392,162 B through

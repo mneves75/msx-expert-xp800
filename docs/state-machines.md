@@ -67,6 +67,19 @@ during active edits, display timing, the ungated configuration, and network
 liveness. The finite search is a safety check of this abstraction. The browser
 checks sample the implementation and do not establish full refinement.
 
+## Verified models (0.5.0)
+
+Run `pnpm verify:formal` (`node tools/state-check.mjs --models`) or `node --test tools/guards.test.mjs` to check every `formal/*.tla` specification with `everystate` 0.4.13. Each model also passed a negative-control mutation confirming its invariant detects the injected bug.
+
+| Model | States generated / distinct | Invariants verified | Code fix uncovered |
+| --- | ---: | --- | --- |
+| `ScreenRoute.tla` | 1,318 / 301 | `PublishedMatches`, `CandidateHasWork`, `Released`, `TerminalOff` | Queue pending slots across async promotion and power cancellation |
+| `EngineLifecycle.tla` | 28 / 10 | `TypeOK`, `SingleRecoveryCallback`, `ReadyImpliesClean`, `TerminalClean`, `NoStaleRecoveryWhenDisposed` | Guard `onContextLost`/`onContextRestored` against `disposed`/`renderFailed`/`!contextLost`; deduplicate recovery `onReady` via `recoveryArmed`; expose `engine.lifecycle` |
+| `InteractionLifecycle.tla` | 738 / 199 | `AppliedRequiresSeated`, `AppliedRequiresReady`, `EmptyClearsRom`, `OffClearsApplied` | Route `loadLocalRom` reload on seated `preto-generico` through generation-checked `applyCartridge` |
+| `InputOwnership.tla` | 34 / 9 | `SuspendedClearsAll`, `SentMatchesOwners` | Guard joystick button A press/release and `syncJoystickKeys` against `inputSuspended` |
+| `HudState.tla` | 41 / 11 | `NoStuckTouchWhenHidden`, `DesktopNoSheet`, `HiddenChromeInert`, `OpenSheetNotInert`, `ClosedMobileInert` | Confirmed sheet/chrome/focus/pad transitions |
+| `AdaptiveQuality.tla` | 208 / 32 | `TypeOK`, `AoOffAtTier2Plus`, `BaseMatchesHighTier`, `ScaleMatchesTier` | Confirmed monotonic tier/DPR cap and deferred AO gating |
+
 ## Other runtime state boundaries
 
 This is a manual inventory of observable transitions. Everystate checks

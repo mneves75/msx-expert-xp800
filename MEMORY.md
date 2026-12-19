@@ -8,6 +8,8 @@ Curated project decisions and measurements. Read this with the newest
 
 For the live version, read the page's `application-version` and `app-commit` metadata.
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
+See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
+formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
 
 Version **0.2.3** was deployed to production. Staging tag `v0.2.3-beta1` and
 production tag `v0.2.3` identify the same verified application commit,
