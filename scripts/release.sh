@@ -229,7 +229,19 @@ PATH="$work/node_modules/.bin:$PATH"
 pnpm install --frozen-lockfile < /dev/null
 
 # Wrangler runs under Node from the checkout's own install, never through a shim that could pick Bun.
-wrangler_env() { node node_modules/wrangler/bin/wrangler.js "$@" --env "$target"; }
+wrangler_env() {
+  if [ "$target" = staging ] && [ "$1" = deploy ]; then
+    # Only the release checkout needs a public URL for verify-live and promotion.
+    # Keep relative asset paths intact. After production, restore the checked-in
+    # routing via `wrangler triggers deploy --env staging`.
+    local config=wrangler.release.jsonc
+    sed '/^[[:space:]]*"staging": {$/,/^[[:space:]]*}/s/^\([[:space:]]*"workers_dev": \)false,/\1true,/' \
+      wrangler.jsonc > "$config"
+    grep -q '^[[:space:]]*"workers_dev": true,' "$config" || die "cannot enable the staging proof route"
+    set -- "$@" --config "$config"
+  fi
+  node node_modules/wrangler/bin/wrangler.js "$@" --env "$target"
+}
 # live_version: the version id serving 100% of the target Worker; fails when it cannot be read.
 live_version() {
   local out

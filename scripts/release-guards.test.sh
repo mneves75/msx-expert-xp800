@@ -67,6 +67,13 @@ if [ "${1:-}" = "node_modules/wrangler/bin/wrangler.js" ]; then
       v="ver-0"; [ -f "$live" ] && v="$(cat "$live")"
       printf '{\n  "id": "d1",\n  "source": "wrangler",\n  "versions": [\n    {\n      "version_id": "%s",\n      "percentage": 100\n    }\n  ],\n  "created_on": "2026-10-04T03:24:29.574306Z"\n}\n' "$v" ;;
     deploy)
+      config=wrangler.jsonc
+      for a in "$@"; do [ "$prev" = --config ] && config="$a"; prev="$a"; done
+      if [ "$env" = staging ]; then
+        grep -q '"workers_dev": true' "$config" && grep -q '"preview_urls": false' "$config" &&
+          grep -q '"crons": \[\]' "$config" && grep -q '"workers_dev": false' wrangler.jsonc &&
+          echo "staging route only" >> "$FAKE_STATE/calls.log"
+      fi
       case " $* " in *" --dry-run "*) echo "--dry-run: nothing uploaded"; exit 0 ;; esac
       n=1; [ -f "$FAKE_STATE/count" ] && n=$(( $(cat "$FAKE_STATE/count") + 1 ))
       echo "$n" > "$FAKE_STATE/count"; echo "ver-$n" > "$live"; echo "Deployed ver-$n" ;;
@@ -133,6 +140,7 @@ new_repo() {
     git checkout -q -b main
     git remote add origin "$origin"
     mkdir scripts
+    cp "$here/../wrangler.jsonc" .
     cp "$here/release.sh" "$here/verify-live.sh" scripts/
     chmod +x scripts/release.sh scripts/verify-live.sh
     printf '{\n  "name": "demo",\n  "version": "1.2.3",\n  "engines": {\n    "node": ">=22"\n  },\n  "packageManager": "pnpm@11.27.0"\n}\n' > package.json
@@ -270,6 +278,7 @@ done
 for gate in 'audit' 'run test:release' 'run verify:all' 'run build'; do check "gate '$gate' ran" log_has "^pnpm $gate"; done
 check "the install is frozen to the lockfile" log_has '^pnpm install --frozen-lockfile'
 check "the deploy is the target's own environment" log_has '^wrangler deploy .*--env staging( |$)'
+check "the staging release opens only the proof route and leaves the default config disabled" log_has "^staging route only$"
 check "the deploy carries the tag and a message" log_has '^wrangler deploy --tag v1.2.3-beta1 --message'
 check "no Wrangler --var is passed (there is no script to read it)" sh -c "! grep -E '^wrangler deploy.* --var' '$FAKE_STATE/calls.log'"
 
