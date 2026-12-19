@@ -170,6 +170,8 @@ const ORIGIN_Y = (SCREEN_H - ACTIVE_H) / 2
 const COLS = 32
 const ROWS = 24
 
+const linearPalette = TMS9918_PALETTE.map(hex => new THREE.Color(hex))
+
 type Mode = 'off' | 'splash' | 'basic' | 'attract'
 /**
  * Instantes em que a abertura muda de aparência. O splash não é animação
@@ -233,6 +235,7 @@ export class ProceduralScreen implements ScreenSource {
     return this.canvasTexture
   }
 
+  readonly frameAverage = new THREE.Color(0)
   private readonly canvasTexture: THREE.CanvasTexture
 
   private readonly ctx: CanvasRenderingContext2D
@@ -816,6 +819,17 @@ export class ProceduralScreen implements ScreenSource {
       rgba[o + 2] = palette[c + 2] ?? 0
       rgba[o + 3] = 255
     }
+    // Sample the spill from the VDP itself. Reading the uploaded canvas back
+    // would wait for the entire 3D command queue on accelerated browsers.
+    this.frameAverage.setRGB(0, 0, 0)
+    for (let y = 0; y < 6; y++) {
+      const row = Math.floor((y + 0.5) * SCREEN_H / 6) * SCREEN_W
+      for (let x = 0; x < 6; x++) {
+        const offset = row + Math.floor((x + 0.5) * SCREEN_W / 6)
+        this.frameAverage.add(linearPalette[indices[offset]!]!)
+      }
+    }
+    this.frameAverage.multiplyScalar(1 / 36)
     this.ctx.putImageData(this.image, 0, 0)
     this.canvasTexture.needsUpdate = true
     this.dirty = false

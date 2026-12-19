@@ -4,6 +4,17 @@ import { readFileSync } from 'node:fs'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
 import { targetUrl } from './browser.mjs'
+import { packSmaa } from './pack-smaa.mjs'
+import { packLights } from './pack-lights.mjs'
+
+test('renderer tables shrink and reject previously unseen layouts', () => {
+  const source = readFileSync(new URL(import.meta.resolve('postprocessing')), 'utf8')
+  assert.ok(packSmaa(source).length < source.length - 50000)
+  assert.throws(() => packSmaa(source.replace('subsampleIndices=vec4(0.0)', 'subsampleIndices=vec4(1.0)')), /SMAA/)
+  const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
+  assert.ok(packLights(lights).length < lights.length / 2)
+  assert.throws(() => packLights(lights.replace('const LTC_MAT_1', 'const UNKNOWN')), /area light/i)
+})
 
 const headerText = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
 const headers = Object.fromEntries([...headerText.matchAll(/^  ([\w-]+): (.+)$/gm)]

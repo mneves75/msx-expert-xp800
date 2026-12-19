@@ -6,6 +6,17 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-19
+
+### Changed
+
+- Pack Three's half-precision area light coefficients, omit unused SMAA subsamples and strip shader comments in production.
+- Report p99 and frames over the 60 Hz budget alongside average frame times.
+
+### Fixed
+
+- Derive reflected light from the procedural palette or WebMSX canvas before rendering, removing the CRT's WebGL readback stalls.
+
 ## [0.4.0] — 2026-12-19
 
 ### Added
@@ -272,7 +283,8 @@ First public release.
 - Cloudflare response headers enforce CSP, HSTS, `nosniff`, frame denial, and immutable caching for hashed assets; CI actions are commit-pinned.
 - Reference photographs without redistribution licenses are excluded from the repository and fetched only for local comparison.
 
-[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/mneves75/msx-expert-xp800/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.2...v0.2.3

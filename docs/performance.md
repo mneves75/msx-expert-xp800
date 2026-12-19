@@ -1,4 +1,42 @@
-# Startup and transfer experiments for 0.4.0
+# Startup, transfer and frame pacing
+
+## 0.4.1 compared with 0.4.0
+
+The cold preview at 1440×900 sent 4,325 B and received 392,162 B through
+scene readiness in five Chrome runs. Combined HTTP traffic fell from
+488,968 B to 396,487 B (19%). The 50% target remains open. For a full cold
+game, even the pinned WebMSX download exceeds half the earlier 1,164,625 B
+production total. Keep that request in the game benchmark.
+
+- Three's light tables use its own half-float values. The build checks all
+  32,768 entries for exact half-float recovery and absolute error below
+  0.001 against Float32. The light chunk dropped from 77.07 to 30.10 kB gzip.
+- SMAA 1x uses subsample zero. Keep the first 80 rows plus 16 guard rows,
+  clear the unused atlas area and preserve all UVs. The shader digest guards
+  this assumption. The postprocessing chunk fell from 264.62 to 223.44 kB gzip.
+- Remove line comments from tagged shader strings at build time. Across
+  15 camera captures the illumination checks passed. Hero mean stayed at
+  115.3 and p99 moved from 202 to 201. This permits small lighting differences.
+
+BASIC now samples a 6×6 grid directly from its palette indices when it
+draws. WebMSX exposes a canvas and still needs a small 2D read every sixth
+CRT frame. Both paths sample before phosphor decay. Reading the procedural
+canvas back had merely moved the stall from WebGL to Canvas 2D.
+
+In successive 1,500-frame Chrome runs at 1440×900, high quality locked,
+presentation cap and vsync disabled, v0.4.0 production vs candidate preview,
+frames over 17 ms fell from 77 to 32. The worst interval fell from 152.6 to
+26.6 ms. Median p99 across three 500-frame windows fell from 95.3 to 22.4 ms.
+Mean interval rose from 6.03 to 7.03 ms. A separate 235-frame candidate
+profile under load measured 15.28 ms mean and 33.4 ms p95. Startup also
+varied (1,840 ms local median vs 1,530 ms previously). These runs support a
+reduction in large readback stalls, with no general throughput claim.
+
+Use `node tools/profile.mjs --label active --width 1440 --height 900 --frames 1505 --lock-tier 0`
+for a full-window p99 and count above 16.67 ms. Check the CPU profile for
+readbacks, and compare multiple runs under similar host load.
+
+## 0.4.0 compared with 0.3.0
 
 Compare a production build on loopback with 0.3.0 at `2f91c3e`. Use the same Chrome
 channel and viewport, fresh contexts, one discarded warm-up and five cold samples.

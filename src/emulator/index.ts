@@ -639,7 +639,8 @@ export class ScreenPipeline implements ScreenSource {
   private renderCrt(renderer: THREE.WebGLRenderer, dt: number): void {
     if (this.processingFailed) return
     try {
-      this.crt.render(renderer, dt)
+      const average = this.routed.kind === 'procedural' ? this.routed.procedural.frameAverage : undefined
+      this.crt.render(renderer, dt, average)
     } catch (error) {
       if (this.routed.handleRuntimeFailure(error)) {
         this.crt.setSource(this.routed.texture, this.routed.width, this.routed.height)

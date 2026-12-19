@@ -116,34 +116,6 @@ void main() {
 }
 `
 
-/**
- * Passe 3 — média do quadro, num alvo de 1×1.
- *
- * A tela é uma fonte de luz de verdade na cena (SPEC §6, "screen light"), e a
- * cor dessa luz é a cor do que está na tela: um campo azul do MSX derrama azul,
- * uma tela de texto branco derrama branco. Sem esta leitura, o emissor fica
- * preso numa cor de fósforo fixa e o queixo da moldura acaba mais vermelho que
- * azul debaixo de um raster azul — que foi exatamente o que a revisão mediu.
- *
- * 6×6 amostras bastam: é a *cor média* de um quadro de 272×240 que interessa,
- * não a sua estrutura. Guardado em raiz quadrada porque o alvo é de 8 bits.
- */
-const AVERAGE_FRAGMENT = /* glsl */ `
-precision highp float;
-varying vec2 vUv;
-uniform sampler2D tSource;
-void main() {
-  vec3 acc = vec3( 0.0 );
-  for ( int y = 0; y < 6; y++ ) {
-    for ( int x = 0; x < 6; x++ ) {
-      vec2 uv = ( vec2( float( x ), float( y ) ) + 0.5 ) / 6.0;
-      acc += texture2D( tSource, uv ).rgb;
-    }
-  }
-  gl_FragColor = vec4( sqrt( max( acc / 36.0, 0.0 ) ), 1.0 );
-}
-`
-
 const TUBE_FRAGMENT = /* glsl */ `
 precision highp float;
 
@@ -462,12 +434,9 @@ export class CrtProcessor {
   private phosphorFront: THREE.WebGLRenderTarget
   private phosphorBack: THREE.WebGLRenderTarget
   private readonly tubeTarget: THREE.WebGLRenderTarget
-  private readonly averageTarget: THREE.WebGLRenderTarget
-  private readonly averageMaterial: THREE.ShaderMaterial
-  private readonly averageUniforms: { tSource: { value: THREE.Texture | null } }
-  private readonly averagePixels = new Uint8Array(4)
-  private readonly averageColour = { r: 0, g: 0, b: 0 }
-  private averagePending = false
+  private readonly sample = document.createElement('canvas')
+  private readonly averageColour = new THREE.Color(0)
+  private readonly pixel = new THREE.Color()
   private elapsed = 0
   private frame = 0
   private outputWidth: number
@@ -524,28 +493,7 @@ export class CrtProcessor {
       toneMapped: false,
     })
 
-    // Alvo de 1×1 em bytes: é lido de volta para a CPU, e half-float exigiria
-    // conversão manual de meia precisão sem ganho nenhum para uma cor de luz.
-    this.averageTarget = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.UnsignedByteType,
-      format: THREE.RGBAFormat,
-      depthBuffer: false,
-      stencilBuffer: false,
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
-      generateMipmaps: false,
-    })
-    this.averageTarget.texture.name = 'crt-media'
-    this.averageUniforms = { tSource: { value: this.phosphorFront.texture } }
-    this.averageMaterial = new THREE.ShaderMaterial({
-      name: 'crt-media',
-      uniforms: this.averageUniforms,
-      vertexShader: FULLSCREEN_VERTEX,
-      fragmentShader: AVERAGE_FRAGMENT,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    })
+    this.sample.width = this.sample.height = 6
 
     this.tubeMaterial = new THREE.ShaderMaterial({
       name: 'crt-tubo',
@@ -620,46 +568,25 @@ export class CrtProcessor {
     this.primed = false
   }
 
-  /**
-   * Cor média do quadro (linear, 0..1), atualizada a cada ~6 frames.
-   *
-   * É o que a tela derrama na cena: o consumidor multiplica isso pela potência
-   * do emissor. Vale `{0,0,0}` até a primeira leitura voltar — a luz então sobe
-   * junto com a rampa de aquecimento, o que é o comportamento certo.
-   */
   public get frameAverage(): { readonly r: number; readonly g: number; readonly b: number } {
     return this.averageColour
   }
 
-  /**
-   * Leitura assíncrona do alvo de 1×1. `readRenderTargetPixelsAsync` usa um PBO
-   * no WebGL2, então não trava o pipeline; a versão síncrona custaria um flush
-   * por chamada. Se o navegador não expuser a variante assíncrona, a cor
-   * simplesmente não atualiza — a cena continua, só sem rastrear conteúdo.
-   */
-  private requestAverage(renderer: THREE.WebGLRenderer): void {
-    if (this.averagePending) return
-    const read: unknown = (renderer as { readRenderTargetPixelsAsync?: unknown })
-      .readRenderTargetPixelsAsync
-    if (typeof read !== 'function') return
-    this.averagePending = true
-    void renderer
-      .readRenderTargetPixelsAsync(this.averageTarget, 0, 0, 1, 1, this.averagePixels)
-      .then(() => {
-        // Desfaz a raiz quadrada do passe de média.
-        const r = (this.averagePixels[0] ?? 0) / 255
-        const g = (this.averagePixels[1] ?? 0) / 255
-        const b = (this.averagePixels[2] ?? 0) / 255
-        this.averageColour.r = r * r
-        this.averageColour.g = g * g
-        this.averageColour.b = b * b
-      })
-      .catch(() => {
-        /* alvo destruído no meio da leitura: nada a fazer. */
-      })
-      .finally(() => {
-        this.averagePending = false
-      })
+  // WebMSX exposes only its canvas. Sample before submitting the CRT passes.
+  private sampleSpill(): void {
+    const image: unknown = this.phosphorUniforms.tSource.value?.image
+    if (!(image instanceof HTMLCanvasElement) || !image.width || !image.height) return
+    const ctx = this.sample.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(image, 0, 0, 6, 6)
+    const { data } = ctx.getImageData(0, 0, 6, 6)
+    this.averageColour.setRGB(0, 0, 0)
+    for (let i = 0; i < data.length; i += 4) {
+      this.pixel.setRGB(data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255, THREE.SRGBColorSpace)
+      this.averageColour.add(this.pixel)
+    }
+    this.averageColour.multiplyScalar(1 / 36)
   }
 
   /** Rampa de aquecimento 0→1, dirigida pela sequência de energia. */
@@ -700,7 +627,7 @@ export class CrtProcessor {
    * com o mesmo `dt` do laço — a persistência depende do tempo decorrido de
    * verdade, não da contagem de frames.
    */
-  public render(renderer: THREE.WebGLRenderer, dt: number): void {
+  public render(renderer: THREE.WebGLRenderer, dt: number, sourceAverage?: THREE.Color): void {
     if (this.disposed) return
     const step = Math.min(Math.max(dt, 1 / 480), 1 / 15)
     this.elapsed += step
@@ -722,7 +649,8 @@ export class CrtProcessor {
     const previousTarget = renderer.getRenderTarget()
     const previousCubeFace = renderer.getActiveCubeFace()
     const previousMipLevel = renderer.getActiveMipmapLevel()
-    const sampleAverage = this.frame % 6 === 0
+    if (sourceAverage) this.averageColour.copy(sourceAverage)
+    else if (this.frame % 6 === 0) this.sampleSpill()
 
     try {
       // Passe 1 — fósforo, na resolução nativa.
@@ -736,15 +664,6 @@ export class CrtProcessor {
       renderer.setRenderTarget(this.tubeTarget)
       renderer.render(this.scene, this.camera)
 
-      // Passe 3 — média do quadro, a cada 6 frames. É 1 pixel: o custo é a
-      // sincronização da leitura, e por isso ela é assíncrona e nunca reentrante.
-      if (sampleAverage) {
-        this.averageUniforms.tSource.value = this.phosphorFront.texture
-        this.quad.material = this.averageMaterial
-        renderer.setRenderTarget(this.averageTarget)
-        renderer.render(this.scene, this.camera)
-      }
-
       // Ping-pong: o que acabou de sair vira o resíduo da próxima volta.
       const swap = this.phosphorFront
       this.phosphorFront = this.phosphorBack
@@ -755,7 +674,6 @@ export class CrtProcessor {
       // alvo interno do tubo.
       renderer.setRenderTarget(previousTarget, previousCubeFace, previousMipLevel)
     }
-    if (sampleAverage) this.requestAverage(renderer)
   }
 
   public dispose(): void {
@@ -765,11 +683,9 @@ export class CrtProcessor {
     this.geometry.dispose()
     this.phosphorMaterial.dispose()
     this.tubeMaterial.dispose()
-    this.averageMaterial.dispose()
     this.phosphorFront.dispose()
     this.phosphorBack.dispose()
     this.tubeTarget.dispose()
-    this.averageTarget.dispose()
   }
 }
 
