@@ -65,7 +65,7 @@ The product UI is intentionally Brazilian Portuguese.
 
 ## Development
 
-Requirements: Node 22 or newer and pnpm 11. Run Wrangler under Node, never Bun.
+Requirements: Node 22.19 or newer and pnpm 12.30.1. Run Wrangler under Node, never Bun.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -85,6 +85,12 @@ pnpm deploy       # manual build + production Worker: no gates, no live proof, n
 ```
 
 ## Verification
+
+[Performance measurements](docs/performance.md) cover cold startup, transfer and CI.
+The [layout audit](docs/layout-audit.md) includes movements after input.
+The [regression inventory](docs/properties.md) lists generated checks and their limits.
+The [state map](docs/state-machines.md) describes the cartridge model and how to run
+Everystate or TLC.
 
 The managed verification commands start and stop their own server. For focused checks,
 start `pnpm dev`, then choose the tool that answers the question being tested:

@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import { packLights } from './tools/pack-lights.mjs'
 import { defineConfig } from 'vite'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -23,7 +25,22 @@ function appCommit(): string {
 }
 
 export default defineConfig({
+  optimizeDeps: { exclude: ['n8ao'] },
   plugins: [{
+    name: 'procedural-ao-noise',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (id === './BlueNoise.js' && importer?.includes('/n8ao/src/')) {
+        return fileURLToPath(new URL('./src/textures/aoNoise.ts', import.meta.url))
+      }
+    },
+  }, {
+    name: 'pack-area-lights',
+    apply: 'build',
+    transform(source, id) {
+      if (id.endsWith('/lights/RectAreaLightTexturesLib.js')) return packLights(source)
+    },
+  }, {
     name: 'build-version',
     transformIndexHtml: () => [
       { tag: 'meta', attrs: { name: 'application-version', content: version }, injectTo: 'head' },
@@ -33,6 +50,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     assetsInlineLimit: 0,
+    license: { fileName: 'licenses.md' },
     rollupOptions: {
       output: {
         /**

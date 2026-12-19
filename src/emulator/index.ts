@@ -31,10 +31,6 @@ function abortError(): DOMException {
   return new DOMException('Inicialização da tela cancelada.', 'AbortError')
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
-
 function isSignalAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
 }
@@ -118,33 +114,25 @@ export interface ScreenPipelineOptions extends ScreenRouteOptions {
   readonly crt?: CrtProcessorOptions
 }
 
-/**
- * Fonte roteada: mantém o renderer procedural sempre à mão e promove o WebMSX a
- * fonte ativa se ele subir. Toda a interface `ScreenSource` é repassada para
- * quem estiver no comando.
- */
+type Slot = 'A' | 'B'
+
+// A sala fica dormente após a última ejeção. Só uma tentativa pode usá-la
+// por vez, inclusive enquanto o cancelamento anterior termina.
+type Route =
+  | { phase: 'procedural'; bridge: WebMsxBridge | null }
+  | { phase: 'loading'; bridge: WebMsxBridge; controller: AbortController }
+  | { phase: 'webmsx'; bridge: WebMsxBridge }
+  | { phase: 'failed'; reason: WebMsxFailure }
+  | { phase: 'disposed' }
+
 class RoutedScreenSource implements ScreenSource {
   public readonly procedural: ProceduralScreen
-  public webmsx: WebMsxBridge | null = null
-  public fallbackReason: WebMsxFailure | null = null
-
   private readonly innerOptions: WebMsxBridgeOptions
-
-  private active: ScreenSource
-  private firstUsable = false
-  private starting = false
+  private route: Route = { phase: 'procedural', bridge: null }
   private powered = false
-  private disposed = false
-  private webMsxUnavailable = false
-  private runtimeDemoted = false
   private graceTimer: number | null = null
-  private routeController: AbortController | null = null
-  /**
-   * Ponte que não é a ativa: uma tentativa em voo ou a Room dormente depois do último
-   * cartucho ejetado. Desligada, mas nunca descartada à toa — o wmsx.js só roda uma vez.
-   */
-  private candidateBridge: WebMsxBridge | null = null
-  private readonly desiredCartridges = new Map<'A' | 'B', string>()
+  private readonly pendingSlots = new Set<Slot>()
+  private readonly desiredCartridges = new Map<Slot, string>()
   private resolveReady: ((kind: 'webmsx' | 'procedural') => void) | null = null
 
   public readonly ready: Promise<'webmsx' | 'procedural'>
@@ -166,7 +154,6 @@ class RoutedScreenSource implements ScreenSource {
       },
     }
     this.procedural = new ProceduralScreen()
-    this.active = this.procedural
     this.ready = new Promise((resolve) => {
       this.resolveReady = resolve
     })
@@ -179,6 +166,14 @@ class RoutedScreenSource implements ScreenSource {
    */
   public setLocalRom(bytes: Uint8Array | null): void {
     this.localRom = bytes
+  }
+
+  private get active(): ScreenSource {
+    return this.route.phase === 'webmsx' ? this.route.bridge : this.procedural
+  }
+
+  public get fallbackReason(): WebMsxFailure | null {
+    return this.route.phase === 'failed' ? this.route.reason : null
   }
 
   public get kind(): 'webmsx' | 'procedural' {
@@ -198,64 +193,35 @@ class RoutedScreenSource implements ScreenSource {
   }
 
   public async start(signal?: AbortSignal): Promise<void> {
-    if (this.disposed) throw new Error('A fonte de tela já foi descartada.')
+    if (this.route.phase === 'disposed') throw new Error('A fonte de tela já foi descartada.')
     if (signal?.aborted === true) throw abortError()
     this.powered = true
-
-    // Religar depois de desligar não repete a decisão de rota nem a rede.
-    if (this.firstUsable) {
+    if (this.resolveReady === null) {
       await this.active.start(signal)
-      if (
-        this.active === this.procedural &&
-        this.options.prefer !== 'procedural' &&
-        !this.webMsxUnavailable &&
-        !this.starting &&
-        this.webMsxHasWorkToDo()
-      ) {
-        this.launchWebMsxAttempt(signal, false)
-      }
-      return
-    }
-    if (this.starting) {
+      this.launchWebMsxAttempt(signal)
+    } else if (this.route.phase === 'loading' || this.launchWebMsxAttempt(signal)) {
       await raceWithAbort(this.ready, signal)
-      return
+    } else {
+      await this.activateProcedural(signal)
     }
-    if (
-      this.options.prefer === 'procedural' ||
-      this.webMsxUnavailable ||
-      !this.webMsxHasWorkToDo()
-    ) {
-      this.starting = true
-      await this.procedural.start(signal)
-      this.settleFirstUsable('procedural')
-      this.starting = false
-      return
-    }
-
-    this.launchWebMsxAttempt(signal, true)
-    await raceWithAbort(this.ready, signal)
   }
 
-  private launchWebMsxAttempt(
-    signal: AbortSignal | undefined,
-    useGracePeriod: boolean,
-  ): void {
+  private launchWebMsxAttempt(signal?: AbortSignal): boolean {
     if (
-      this.disposed ||
+      this.route.phase !== 'procedural' ||
       !this.powered ||
-      this.starting ||
-      this.webMsxUnavailable ||
       this.options.prefer === 'procedural' ||
       !this.webMsxHasWorkToDo()
-    ) {
-      return
-    }
-    this.starting = true
+    ) return false
+
     const controller = new AbortController()
     const detachAbort = forwardAbort(signal, controller)
-    this.routeController = controller
+    const bridge = this.route.bridge ?? new WebMsxBridge(this.innerOptions)
+    const attempt = { phase: 'loading', bridge, controller } as const
+    this.route = attempt
+    for (const slot of this.desiredCartridges.keys()) this.pendingSlots.add(slot)
 
-    if (useGracePeriod) {
+    if (this.resolveReady !== null) {
       // Ao fim da carência, `ready` resolve e o chamador já tem uma fonte visível.
       // O WebMSX continua subindo em paralelo e pode promover a rota mais tarde.
       const grace = this.options.gracePeriodMs ?? 500
@@ -265,41 +231,34 @@ class RoutedScreenSource implements ScreenSource {
       }, grace)
     }
 
-    const bridge = this.candidateBridge ?? new WebMsxBridge(this.innerOptions)
-    this.candidateBridge = bridge
     void bridge
       .start(controller.signal)
       .then(() => this.promoteToWebMsx(bridge, controller.signal))
       .catch((error: unknown) => this.handleStartupFailure(bridge, error, controller.signal))
       .finally(() => {
         detachAbort()
-        if (this.routeController === controller) this.routeController = null
-        this.starting = false
-        // Um liga-desliga muito rápido — ou um ejeta-reinsere — pode ocorrer antes
-        // desta finalização, enquanto `starting` ainda estava de pé e portanto o
-        // pedido de promoção foi ignorado. Retome aqui.
-        //
-        // A mesma ponte (cancelada e mantida desligada) ou nenhuma contam como
-        // retomáveis. Sem isso, ejetar e reinserir em seguida perdia a promoção
-        // para sempre e a tela ficava no BASIC com cartucho no slot.
-        if (
-          this.powered &&
-          this.firstUsable &&
-          this.active === this.procedural &&
-          !this.webMsxUnavailable &&
-          (this.candidateBridge === bridge || this.candidateBridge === null) &&
-          this.webMsxHasWorkToDo()
-        ) {
-          this.launchWebMsxAttempt(undefined, false)
-        }
+        if (this.route !== attempt) return
+        // Um liga-desliga ou ejeta-reinsere pode ter pedido outra tentativa
+        // enquanto a ponte terminava de cancelar esta.
+        this.route = { phase: 'procedural', bridge }
+        if (this.resolveReady === null || !signal?.aborted) this.launchWebMsxAttempt()
       })
+    return true
+  }
+
+  private cancelPromotion(): void {
+    this.clearGrace()
+    if (this.route.phase !== 'loading') return
+    // Uma ROM pode já ter chegado à sala antes de o cancelamento ser
+    // observado. Reconciliar também se ela sair com a ponte dormente.
+    for (const slot of this.desiredCartridges.keys()) this.pendingSlots.add(slot)
+    this.route.controller.abort()
+    this.route.bridge.stop()
   }
 
   public stop(): void {
     this.powered = false
-    this.clearGrace()
-    this.routeController?.abort()
-    this.candidateBridge?.stop()
+    this.cancelPromotion()
     this.active.stop()
   }
 
@@ -319,6 +278,7 @@ class RoutedScreenSource implements ScreenSource {
     }
     const previous = this.desiredCartridges.get(slot)
     this.desiredCartridges.set(slot, romId)
+    if (this.route.phase === 'loading') this.pendingSlots.add(slot)
     try {
       await this.active.insertCartridge(slot, romId)
     } catch (error) {
@@ -326,37 +286,20 @@ class RoutedScreenSource implements ScreenSource {
       else this.desiredCartridges.set(slot, previous)
       throw error
     }
-    // Agora existe cartucho: o WebMSX passa a ter o que rodar. A procedural segue
-    // visível enquanto ele sobe, e `promoteToWebMsx` reaplica os slots desejados
-    // antes de trocar — o mesmo caminho da carência inicial.
-    if (
-      this.options.webMsxNeedsCartridge === true &&
-      this.active === this.procedural &&
-      !this.webMsxUnavailable &&
-      this.options.prefer !== 'procedural' &&
-      !this.starting
-    ) {
-      this.launchWebMsxAttempt(undefined, false)
-    }
+    this.launchWebMsxAttempt()
   }
 
   public ejectCartridge(slot: 'A' | 'B'): void {
     if (!this.powered) return
     this.desiredCartridges.delete(slot)
     this.active.ejectCartridge(slot)
+    if (this.route.phase === 'loading') this.pendingSlots.add(slot)
     // Tirou o último cartucho: sem ele o C-BIOS volta a "No cartridge found", que é
     // justamente o beco sem saída que esta rota existe para evitar.
     if (this.options.webMsxNeedsCartridge !== true || this.desiredCartridges.size > 0) return
 
-    // Uma tentativa em voo precisa morrer aqui. Ejetar durante a carga do WebMSX
-    // deixava `active` ainda procedural — a promoção seguia adiante, reaplicava um
-    // mapa de cartuchos já vazio e acendia o C-BIOS sem cartucho assim mesmo.
-    this.clearGrace()
-    this.routeController?.abort()
-    // O abort já mata a tentativa; parar (e não descartar) preserva a Room one-shot.
-    this.candidateBridge?.stop()
-
-    if (this.active.kind === 'webmsx') {
+    this.cancelPromotion()
+    if (this.route.phase === 'webmsx') {
       void this.returnToProcedural().catch((error: unknown) => {
         console.warn('[MSX] falha ao voltar para o emulador interno após ejetar.', error)
       })
@@ -376,20 +319,12 @@ class RoutedScreenSource implements ScreenSource {
    * a reavaliar o wmsx.js a cada ciclo: medidos +1,5–2 MB de heap retidos por ejeção.
    */
   private async returnToProcedural(): Promise<void> {
-    if (this.disposed || !this.powered) return
-    this.clearGrace()
-    this.routeController?.abort()
-    const retiring = this.webmsx
-    this.webmsx = null
-    this.active = this.procedural
-    if (retiring !== null) {
-      retiring.stop()
-      if (this.candidateBridge === null) this.candidateBridge = retiring
-      else retiring.dispose()
-    }
+    if (this.route.phase !== 'webmsx') return
+    const bridge = this.route.bridge
+    bridge.stop()
+    this.route = { phase: 'procedural', bridge }
     await this.syncProceduralCartridges()
-    if (this.disposed || !this.powered) return
-    this.active = this.procedural
+    if (!this.powered || this.active !== this.procedural) return
     this.options.onSourceChanged?.(this.procedural)
   }
 
@@ -402,15 +337,11 @@ class RoutedScreenSource implements ScreenSource {
   }
 
   public dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.powered = false
-    this.clearGrace()
-    this.routeController?.abort()
-    this.active.stop()
-    this.candidateBridge?.dispose()
-    this.candidateBridge = null
-    this.webmsx?.dispose()
+    if (this.route.phase === 'disposed') return
+    this.stop()
+    if ('bridge' in this.route) this.route.bridge?.dispose()
+    this.route = { phase: 'disposed' }
+    this.pendingSlots.clear()
     this.procedural.dispose()
   }
 
@@ -419,24 +350,13 @@ class RoutedScreenSource implements ScreenSource {
    * alimentado pelo fallback. Retorna `true` quando houve demotion.
    */
   public handleRuntimeFailure(error: unknown): boolean {
-    if (
-      this.disposed ||
-      this.runtimeDemoted ||
-      this.active.kind !== 'webmsx'
-    ) {
-      return false
-    }
-    this.runtimeDemoted = true
-    this.webMsxUnavailable = true
-    this.fallbackReason =
-      error instanceof DOMException && error.name === 'SecurityError'
-        ? 'canvas-contaminado'
-        : 'erro-interno'
-
-    const failed = this.webmsx
-    this.webmsx = null
-    this.active = this.procedural
-    failed?.dispose()
+    if (this.route.phase !== 'webmsx') return false
+    const { bridge } = this.route
+    const reason = error instanceof DOMException && error.name === 'SecurityError'
+      ? 'canvas-contaminado'
+      : 'erro-interno'
+    this.route = { phase: 'failed', reason }
+    bridge.dispose()
 
     if (this.powered) {
       void this.syncProceduralCartridges().catch((fallbackError: unknown) => {
@@ -446,7 +366,7 @@ class RoutedScreenSource implements ScreenSource {
     }
     this.options.onNotice?.('O emulador externo falhou — alternando para o emulador interno.')
     console.warn('[MSX] WebMSX falhou durante a execução; usando o renderer procedural.', error)
-    if (!this.firstUsable) this.settleFirstUsable('procedural')
+    this.settleFirstUsable('procedural')
     return true
   }
 
@@ -457,63 +377,33 @@ class RoutedScreenSource implements ScreenSource {
   }
 
   private settleFirstUsable(kind: 'webmsx' | 'procedural'): void {
-    if (this.firstUsable) return
-    this.firstUsable = true
     this.resolveReady?.(kind)
     this.resolveReady = null
   }
 
   private async activateProcedural(signal?: AbortSignal): Promise<void> {
-    if (this.disposed || !this.powered || isSignalAborted(signal)) return
-    if (!this.firstUsable || this.active !== this.procedural) {
-      await this.procedural.start(signal)
-    }
-    if (this.disposed || !this.powered || isSignalAborted(signal)) return
-    this.active = this.procedural
-    this.settleFirstUsable('procedural')
+    if (this.resolveReady === null || !this.powered || isSignalAborted(signal)) return
+    await this.procedural.start(signal)
+    if (this.powered && !isSignalAborted(signal)) this.settleFirstUsable('procedural')
   }
 
   private async promoteToWebMsx(
     bridge: WebMsxBridge,
     signal: AbortSignal,
   ): Promise<void> {
-    if (this.disposed || this.runtimeDemoted) {
-      bridge.dispose()
-      if (this.candidateBridge === bridge) this.candidateBridge = null
-      return
-    }
-    if (!this.powered || signal.aborted) {
-      bridge.stop()
-      return
-    }
-    for (const slot of ['A', 'B'] as const) {
+    // Retire o slot antes de aguardar: uma mudança durante a leitura da ROM
+    // o recoloca na fila, mesmo se o outro slot continuar ocupado.
+    for (const slot of this.pendingSlots) {
+      if (signal.aborted) return
+      this.pendingSlots.delete(slot)
       const romId = this.desiredCartridges.get(slot)
-      if (romId !== undefined) await bridge.insertCartridge(slot, romId)
-      if (this.disposed || this.runtimeDemoted) {
-        bridge.dispose()
-        if (this.candidateBridge === bridge) this.candidateBridge = null
-        return
-      }
-      if (!this.powered || signal.aborted) {
-        bridge.stop()
-        return
-      }
+      if (romId === undefined) bridge.ejectCartridge(slot)
+      else await bridge.insertCartridge(slot, romId)
     }
-    // Última verificação antes de trocar: o cartucho pode ter saído enquanto o
-    // WebMSX subia. Promover agora acenderia o C-BIOS com os slots vazios — o beco
-    // sem saída que `webMsxNeedsCartridge` existe para impedir. Aqui não houve
-    // falha: a ponte só é desligada e fica como candidata para a próxima inserção.
-    if (!this.webMsxHasWorkToDo()) {
-      bridge.stop()
-      if (!this.firstUsable) await this.activateProcedural(signal)
-      return
-    }
-
+    if (signal.aborted || !this.webMsxHasWorkToDo()) return
     this.clearGrace()
-    this.webmsx = bridge
-    this.candidateBridge = null
-    if (this.active === this.procedural) this.procedural.stop()
-    this.active = bridge
+    this.procedural.stop()
+    this.route = { phase: 'webmsx', bridge }
     this.options.onSourceChanged?.(bridge)
     this.settleFirstUsable('webmsx')
   }
@@ -524,19 +414,16 @@ class RoutedScreenSource implements ScreenSource {
     signal: AbortSignal,
   ): Promise<void> {
     this.clearGrace()
-    if (isAbortError(error) || signal.aborted || this.disposed || !this.powered) return
-
+    if (signal.aborted || !this.powered) return
     bridge.dispose()
-    if (this.candidateBridge === bridge) this.candidateBridge = null
-    this.webMsxUnavailable = true
-
-    this.fallbackReason =
-      error instanceof WebMsxUnavailableError ? error.reason : 'erro-interno'
+    const reason = error instanceof WebMsxUnavailableError ? error.reason : 'erro-interno'
+    this.route = { phase: 'failed', reason }
+    this.pendingSlots.clear()
     console.warn(
       `[MSX] WebMSX indisponível (${this.fallbackReason}); usando o renderer procedural.`,
       error,
     )
-    this.options.onNotice?.(describeFailure(this.fallbackReason))
+    this.options.onNotice?.(describeFailure(reason))
     await this.activateProcedural()
   }
 
@@ -555,7 +442,7 @@ class RoutedScreenSource implements ScreenSource {
   private async syncProceduralCartridges(): Promise<void> {
     await this.procedural.start()
     for (const slot of ['A', 'B'] as const) {
-      if (this.disposed || !this.powered) return
+      if (!this.powered) return
       this.procedural.ejectCartridge(slot)
       const romId = this.desiredCartridges.get(slot)
       if (romId === undefined) continue

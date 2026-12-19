@@ -115,7 +115,7 @@ export const MSX_KEY_BY_CODE: Readonly<Record<string, string>> = Object.freeze({
 })
 
 export function webMsxKeyForCode(code: string): string | null {
-  return MSX_KEY_BY_CODE[code] ?? null
+  return Object.hasOwn(MSX_KEY_BY_CODE, code) ? MSX_KEY_BY_CODE[code] ?? null : null
 }
 
 /**
@@ -123,5 +123,5 @@ export function webMsxKeyForCode(code: string): string | null {
  * interpretação visual continua em `ProceduralScreen.sendKey()`.
  */
 export function proceduralKeyForCode(code: string): string | null {
-  return MSX_KEY_BY_CODE[code] ?? null
+  return webMsxKeyForCode(code)
 }

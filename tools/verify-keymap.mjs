@@ -1,4 +1,6 @@
 import { isFaviconRequestError, launchBrowser, targetUrl } from './browser.mjs'
+import { verifyRoutes } from './state-check.mjs'
+import { verifyProperties } from './properties.mjs'
 
 const browser = await launchBrowser()
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
@@ -26,12 +28,15 @@ try {
   }
   console.log(`\n${result.passed}/${result.checked} PASS`)
 
+  await verifyRoutes(page)
+  await verifyProperties(page)
+
   if (errors.length > 0) {
     console.error(`Erros no console: ${[...new Set(errors)].join(' | ')}`)
   }
   process.exitCode = result.passed === result.checked && errors.length === 0 ? 0 : 1
 } catch (error) {
-  console.error(`✗ verificação do mapa de teclas falhou: ${String(error)}`)
+  console.error(`✗ verificação do mapa de teclas, rotas ou propriedades falhou: ${String(error)}`)
   process.exitCode = 1
 } finally {
   await browser.close()

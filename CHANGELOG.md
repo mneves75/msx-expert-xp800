@@ -4,6 +4,25 @@ Notable changes are documented here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-19
+
+### Added
+
+- A TLA+ model for cartridge promotion, browser interleavings and generated checks for input, motion, quality and texture caching.
+- A throttled layout audit and HTTP request and response accounting through optional mobile game startup.
+
+### Changed
+
+- Reuse noise interpolation and wrapped field boundaries. Pack the area-light tables losslessly and generate AO sampling noise at runtime.
+- Split CI across two software-rendering jobs. Wait for delivered keystrokes and keep the complete release suite.
+- Update all direct packages and CI actions, adopt UI SDK shortcut metadata, and publish bundled licenses. Require Node 22.19+ and pnpm 12.30.1.
+
+### Fixed
+
+- Reconcile slot changes during emulator startup and cancellation before exposing a cartridge.
+- Keep keycaps within their physical travel and reject inherited names as key codes.
+- Keep notices anchored during panel dismissal and message changes.
+
 ## [0.3.0] — 2026-12-19
 
 ### Added
@@ -251,7 +270,8 @@ First public release.
 - Cloudflare response headers enforce CSP, HSTS, `nosniff`, frame denial, and immutable caching for hashed assets; CI actions are commit-pinned.
 - Reference photographs without redistribution licenses are excluded from the repository and fetched only for local comparison.
 
-[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mneves75/msx-expert-xp800/compare/v0.2.1...v0.2.2

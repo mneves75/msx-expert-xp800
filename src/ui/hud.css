@@ -324,7 +324,7 @@
   position: absolute;
   top: max(0.875rem, env(safe-area-inset-top, 0px));
   right: var(--hud-inset-right);
-  max-width: min(40rem, 50vw);
+  width: min(40rem, 50vw);
   margin: 0;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--hud-line-strong);
@@ -830,24 +830,17 @@
     filter: brightness(1.25);
   }
 
-  .hud:has(.hud__pad:not([hidden])) .hud__toast {
-    top: max(0.75rem, env(safe-area-inset-top, 0px));
-    bottom: auto;
-  }
-
+  /* Keep notices above the sheet even when it opens, closes or the game starts. */
   .hud__toast {
+    top: max(min(4rem, 8svh), env(safe-area-inset-top, 0px));
     left: var(--hud-inset-left);
     margin-inline: auto;
+    width: auto;
     max-width: 40rem;
-    max-height: 22svh;
+    max-height: 16svh;
     overflow: auto;
     pointer-events: auto;
     overscroll-behavior: contain;
-  }
-
-  .hud[data-sheet='closed'] .hud__toast {
-    top: auto;
-    bottom: calc(4.125rem + env(safe-area-inset-bottom, 0px));
   }
 
   .hud__sheet-head {

@@ -31,6 +31,16 @@ export function verifyEmulatorKeymaps(modeledCodes: readonly string[]): KeymapCh
     })
   }
 
+  // A DOM code is an arbitrary string. Inherited properties are never MSX keys.
+  for (const code of [...Object.getOwnPropertyNames(Object.prototype), '', 'KeyAA', 'Digit10']) {
+    checks.push({
+      code: JSON.stringify(code),
+      pass: webMsxKeyForCode(code) === null &&
+        proceduralKeyForCode(code) === null && proceduralCharactersForCode(code) === null,
+      detail: 'código desconhecido deve ser ignorado',
+    })
+  }
+
   for (const [code, expected] of [
     ['Cedilla', 'DEAD'],
     ['NumpadEqual', 'EQUAL'],

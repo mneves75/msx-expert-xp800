@@ -208,6 +208,7 @@ const PROCEDURAL_CHARACTERS_BY_CODE: Readonly<
 export function proceduralCharactersForCode(
   code: string,
 ): readonly [normal: string, shifted: string] | null {
+  if (!Object.hasOwn(PROCEDURAL_CHARACTERS_BY_CODE, code)) return null
   return PROCEDURAL_CHARACTERS_BY_CODE[code] ?? null
 }
 

@@ -84,19 +84,23 @@ function* addValueNoise(f: Field, freq: number, amp: number, rng: () => number):
   for (let i = 0; i < lattice.length; i++) lattice[i] = rng()
 
   const { w, h, data } = f
+  const column = new Uint32Array(w)
+  const weight = new Float64Array(w)
+  for (let x = 0; x < w; x++) {
+    const fx = (x / w) * freq
+    column[x] = Math.floor(fx)
+    weight[x] = smoothT(fx - column[x]!)
+  }
   for (let y = 0; y < h; y++) {
     yield
     const fy = (y / h) * freq
-    const fy0 = Math.floor(fy)
-    const y0 = ((fy0 % freq) + freq) % freq
+    const y0 = Math.floor(fy)
     const y1 = (y0 + 1) % freq
-    const ty = smoothT(fy - fy0)
+    const ty = smoothT(fy - y0)
     for (let x = 0; x < w; x++) {
-      const fx = (x / w) * freq
-      const fx0 = Math.floor(fx)
-      const x0 = ((fx0 % freq) + freq) % freq
-      const x1 = (x0 + 1) % freq
-      const tx = smoothT(fx - fx0)
+      const x0 = column[x]!
+      const x1 = x0 + 1 === freq ? 0 : x0 + 1
+      const tx = weight[x]!
       const a = lattice[y0 * freq + x0] ?? 0
       const b = lattice[y0 * freq + x1] ?? 0
       const c = lattice[y1 * freq + x0] ?? 0
@@ -138,13 +142,27 @@ function* fbmField(
  * células irregulares, não um padrão regular.
  */
 function* worleyField(size: number, cells: number, rng: () => number, jitter = 1): Generator<void, Field> {
-  const px = new Float32Array(cells * cells)
-  const py = new Float32Array(cells * cells)
-  for (let cy = 0; cy < cells; cy++) {
-    for (let cx = 0; cx < cells; cx++) {
-      const i = cy * cells + cx
-      px[i] = (cx + 0.5 + (rng() - 0.5) * jitter) / cells
-      py[i] = (cy + 0.5 + (rng() - 0.5) * jitter) / cells
+  // Tile the one-cell border once. Each pixel can now read three contiguous
+  // triples without wrapping nine indices and distances in the inner loop.
+  const stride = cells + 2
+  const px = new Float64Array(stride * stride)
+  const py = new Float64Array(stride * stride)
+  for (let y = 1; y <= cells; y++) {
+    for (let x = 1; x <= cells; x++) {
+      const i = y * stride + x
+      px[i] = Math.fround((x - 0.5 + (rng() - 0.5) * jitter) / cells)
+      py[i] = Math.fround((y - 0.5 + (rng() - 0.5) * jitter) / cells)
+    }
+  }
+  for (let y = 0; y < stride; y++) {
+    for (let x = 0; x < stride; x++) {
+      const dx = x === 0 ? -1 : x > cells ? 1 : 0
+      const dy = y === 0 ? -1 : y > cells ? 1 : 0
+      if (!dx && !dy) continue
+      const i = y * stride + x
+      const source = i - (dy * stride + dx) * cells
+      px[i] = px[source]! + dx
+      py[i] = py[source]! + dy
     }
   }
 
@@ -158,17 +176,11 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
       const u = (x + 0.5) / size
       const cx = Math.min(cells - 1, Math.floor(u * cells))
       let best = Number.POSITIVE_INFINITY
-      for (let oy = -1; oy <= 1; oy++) {
-        const gy = ((cy + oy) % cells + cells) % cells
-        for (let ox = -1; ox <= 1; ox++) {
-          const gx = ((cx + ox) % cells + cells) % cells
-          const i = gy * cells + gx
-          let dx = (px[i] ?? 0) - u
-          let dy = (py[i] ?? 0) - v
-          if (dx > 0.5) dx -= 1
-          else if (dx < -0.5) dx += 1
-          if (dy > 0.5) dy -= 1
-          else if (dy < -0.5) dy += 1
+      for (let row = cy; row <= cy + 2; row++) {
+        const start = row * stride + cx
+        for (let i = start; i < start + 3; i++) {
+          const dx = px[i]! - u
+          const dy = py[i]! - v
           const d2 = dx * dx + dy * dy
           if (d2 < best) best = d2
         }
@@ -199,26 +211,25 @@ function normalize01(f: Field): void {
 }
 
 /** Desfoque box separável com wrap — suaviza o campo antes do Sobel. */
-function* blurField(f: Field, radius: number): Generator<void, void> {
-  if (radius < 1) return
+function* blurField(f: Field): Generator<void, void> {
   const { w, h, data } = f
   const tmp = new Float32Array(data.length)
-  const n = radius * 2 + 1
   for (let y = 0; y < h; y++) {
     yield
     const row = y * w
     for (let x = 0; x < w; x++) {
-      let s = 0
-      for (let k = -radius; k <= radius; k++) s += data[row + ((x + k + w) % w)] ?? 0
-      tmp[row + x] = s / n
+      const left = x === 0 ? w - 1 : x - 1
+      const right = x + 1 === w ? 0 : x + 1
+      tmp[row + x] = (data[row + left]! + data[row + x]! + data[row + right]!) / 3
     }
   }
   for (let y = 0; y < h; y++) {
     yield
+    const above = ((y + h - 1) % h) * w
+    const below = ((y + 1) % h) * w
+    const row = y * w
     for (let x = 0; x < w; x++) {
-      let s = 0
-      for (let k = -radius; k <= radius; k++) s += tmp[(((y + k + h) % h) * w) + x] ?? 0
-      data[y * w + x] = s / n
+      data[row + x] = (tmp[above + x]! + tmp[row + x]! + tmp[below + x]!) / 3
     }
   }
 }
@@ -411,7 +422,7 @@ function* pebbleHeightField(size: number, seed: number): Generator<void, Field> 
     // smoothstep nas células achata os topos e arredonda os vales → casca de laranja
     f.data[i] = 0.52 * smoothT(c) + 0.30 * smoothT(d) + 0.18 * m
   }
-  yield* blurField(f, 1)
+  yield* blurField(f)
   normalize01(f)
   return f
 }
@@ -585,7 +596,7 @@ function* dustAccumulationSteps(size: number, opts: DustOptions): Generator<void
       f.data[i] = clamp01(Math.pow(c, 2.1 - coverage) * 0.82 + g * 0.28 * c)
     }
     normalize01(f)
-    yield* blurField(f, 1)
+    yield* blurField(f)
     for (let i = 0; i < f.data.length; i++) f.data[i] = lo + (hi - lo) * clamp01(f.data[i] ?? 0)
     return yield* grayTexture(f, THREE.RepeatWrapping, false)
   })
@@ -662,7 +673,7 @@ function* decalMapsFromCanvas(
     height.data[i] = a
     rough.data[i] = 1 - a * gloss
   }
-  if (Math.min(w, h) >= 512) yield* blurField(height, 1)
+  if (Math.min(w, h) >= 512) yield* blurField(height)
 
   const map = new THREE.CanvasTexture(canvas)
   finishTexture(map, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping)

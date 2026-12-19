@@ -21,9 +21,9 @@ import {
   VignetteEffect,
   VignetteTechnique,
 } from 'postprocessing'
-// n8ao@2.0.0 publishes JSDoc but no TypeScript declarations.
+// n8ao@2.1.2 publishes JSDoc but no TypeScript declarations.
 // @ts-expect-error The typed boundary immediately below mirrors its published API.
-import { N8AOPostPass as UntypedN8AOPostPass } from 'n8ao'
+import { N8AOPostPass as UntypedN8AOPostPass } from 'n8ao/src/N8AOPostPass.js'
 
 /**
  * Post-processing chain for the XP-800 scene (SPEC §7).

@@ -1,0 +1,38 @@
+# Regression properties
+
+The inventory covers the Fixed entries through 0.3.0 and the 17 fix commits reachable from
+`2f91c3e`. The checks run in the existing `pnpm verify:all` harness. To isolate the
+generated cases on a running Vite server, run `node tools/verify-keymap.mjs` and
+`node tools/verify-textures.mjs`. The generators enumerate finite inputs in a stable order.
+A failed assertion reports the input needed to replay it.
+
+| Historical defect | Property and input domain |
+| --- | --- |
+| Aliases released too early, modifier stuck after power cycle | BASIC receives every pair of four-bit Shift/Control masks, including repeats. The typed letter reflects the final mask. Stopping from each mask clears every modifier. |
+| Lost, reordered or cancelled taps, competing owners | All 27 three-event bursts of A, Enter and cancelled A fit between scans. Down edges preserve order, alternate with up edges per key and leave no holds. Either physical or virtual Space can release first. Suspension clears both. |
+| Missing or invalid key mappings | Every modeled cap maps to the same matrix name in both sources. Unknown codes, including every inherited Object name, return null. Cedilla and keypad equals have independent expected values. |
+| Diverging key springs, CRT stuck below ready, detent keeping the scene awake | At 13 rates from 5 to 240 Hz, check every frame of press and release. The real keyboard matrix stays within the 2.6 mm stroke and settles. CRT warmth moves monotonically to exact endpoints. Insertion stays in range, fires one seating edge and rests. |
+| Repeated DPR scaling | Every ordered pair of five quality tiers at four starting pixel ratios preserves the original base. Invalid numeric locks leave the tier unchanged. I29 checks actual renderer resizes. |
+| Wrong cached decals, retained intermediate fields | 24 combinations vary ink, seed, dimensions, wear, relief and gloss. Equivalent inputs reuse the same object. Distinct inputs never alias. Releasing fields twice preserves finished maps and leaves zero retained field bytes. Nine image hashes guard pixels. |
+| Stale ROMs across asynchronous promotion | The route check interleaves loads, slot changes, cancellation, restart and disposal from either slot. The live emulator path remains a separate online check. |
+
+The matrices exposed two additional counterexamples. At 55 Hz a cap moved to
+2.603708 mm before settling. The spring now stops at each physical limit and loses its
+outward velocity. A keyboard code of `constructor` returned the Object function through
+prototype lookup. Both matrix and printable-character lookups now require own properties.
+
+## Remaining evidence and limits
+
+- The browser interaction suite exercises reset contact, cancelled gestures, keyboard
+  ownership and shortcut focus, sticky sheet controls, notices, slot refusal, ROM size,
+  shadow refresh, startup failure, WebGL restoration and fallback. These are selected
+  scenarios. Layout and timing checks do not exhaust devices or event schedules.
+- Header and capture guard tests use malformed inputs. Release guard tests exercise
+  environment selection, preview routing and decision validation. Dependency advisories
+  require a current audit. CI deadlines require a software-rendered run.
+- Game restart and real WebMSX reuse require `pnpm verify:online`. GPU disposal, Safari
+  shader fallback, AO warm-up under contention and photographic contrast still need
+  platform-specific measurements. Lighting requires the calibration tools and references.
+
+These are bounded checks. A passing run does not establish a property for arbitrary
+streams, all historical revisions, GPU drivers or browser implementations.
