@@ -138,13 +138,27 @@ function* fbmField(
  * células irregulares, não um padrão regular.
  */
 function* worleyField(size: number, cells: number, rng: () => number, jitter = 1): Generator<void, Field> {
-  const px = new Float32Array(cells * cells)
-  const py = new Float32Array(cells * cells)
-  for (let cy = 0; cy < cells; cy++) {
-    for (let cx = 0; cx < cells; cx++) {
-      const i = cy * cells + cx
-      px[i] = (cx + 0.5 + (rng() - 0.5) * jitter) / cells
-      py[i] = (cy + 0.5 + (rng() - 0.5) * jitter) / cells
+  // Tile the one-cell border once. Each pixel can now read three contiguous
+  // triples without wrapping nine indices and distances in the inner loop.
+  const stride = cells + 2
+  const px = new Float64Array(stride * stride)
+  const py = new Float64Array(stride * stride)
+  for (let y = 1; y <= cells; y++) {
+    for (let x = 1; x <= cells; x++) {
+      const i = y * stride + x
+      px[i] = Math.fround((x - 0.5 + (rng() - 0.5) * jitter) / cells)
+      py[i] = Math.fround((y - 0.5 + (rng() - 0.5) * jitter) / cells)
+    }
+  }
+  for (let y = 0; y < stride; y++) {
+    for (let x = 0; x < stride; x++) {
+      const dx = x === 0 ? -1 : x > cells ? 1 : 0
+      const dy = y === 0 ? -1 : y > cells ? 1 : 0
+      if (!dx && !dy) continue
+      const i = y * stride + x
+      const source = i - (dy * stride + dx) * cells
+      px[i] = px[source]! + dx
+      py[i] = py[source]! + dy
     }
   }
 
@@ -158,17 +172,11 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
       const u = (x + 0.5) / size
       const cx = Math.min(cells - 1, Math.floor(u * cells))
       let best = Number.POSITIVE_INFINITY
-      for (let oy = -1; oy <= 1; oy++) {
-        const gy = ((cy + oy) % cells + cells) % cells
-        for (let ox = -1; ox <= 1; ox++) {
-          const gx = ((cx + ox) % cells + cells) % cells
-          const i = gy * cells + gx
-          let dx = (px[i] ?? 0) - u
-          let dy = (py[i] ?? 0) - v
-          if (dx > 0.5) dx -= 1
-          else if (dx < -0.5) dx += 1
-          if (dy > 0.5) dy -= 1
-          else if (dy < -0.5) dy += 1
+      for (let row = cy; row <= cy + 2; row++) {
+        const start = row * stride + cx
+        for (let i = start; i < start + 3; i++) {
+          const dx = px[i]! - u
+          const dy = py[i]! - v
           const d2 = dx * dx + dy * dy
           if (d2 < best) best = d2
         }
