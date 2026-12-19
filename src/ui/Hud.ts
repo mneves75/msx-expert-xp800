@@ -1,4 +1,5 @@
 import './hud.css'
+import { TouchControls } from './TouchControls'
 import {
   LOCAL_ROM_MAX_BYTES,
   type InteractionsHandle,
@@ -193,7 +194,6 @@ class Hud implements HudHandle {
   private readonly slotValues: Readonly<Record<SlotId, HTMLElement>>
   private readonly displayValue: HTMLElement
   private readonly emulatorValue: HTMLElement
-  private readonly noteNode: HTMLElement
   private readonly toast: HTMLElement
   private readonly announcer: HTMLElement
   private readonly powerButton: HTMLButtonElement
@@ -201,6 +201,7 @@ class Hud implements HudHandle {
   private readonly wireframeButton: HTMLButtonElement
   private readonly xrayButton: HTMLButtonElement
   private readonly autoRotateButton: HTMLButtonElement
+  private readonly touch: TouchControls
   private readonly sheetToggle: HTMLButtonElement
   private readonly sheetToggleState: HTMLElement
   private readonly sheetClose: HTMLButtonElement
@@ -210,7 +211,7 @@ class Hud implements HudHandle {
     this.state = interactions.getState()
     this.mobileQuery =
       typeof window.matchMedia === 'function'
-        ? window.matchMedia('(max-width: 46rem), (max-height: 36rem)')
+        ? window.matchMedia('(max-width: 56rem), (max-height: 42rem)')
         : null
 
     const root = el('div', 'hud')
@@ -278,9 +279,7 @@ class Hud implements HudHandle {
     this.emulatorValue = emulatorRow.value
 
     readouts.append(powerRow.row, slotARow.row, slotBRow.row, displayRow.row, emulatorRow.row)
-    this.noteNode = el('p', 'hud__note')
-    this.noteNode.hidden = true
-    statusGroup.body.append(readouts, this.noteNode)
+    statusGroup.body.appendChild(readouts)
     left.appendChild(statusGroup.section)
 
     // ── Grupo: energia + sistema ──────────────────────────────────────────────
@@ -407,11 +406,13 @@ class Hud implements HudHandle {
     this.sheetToggle.appendChild(el('span', undefined, TXT.sheetOpen))
     this.sheetToggleState = el('span', 'hud__sheet-toggle-state', TXT.powerOff)
     this.sheetToggle.appendChild(this.sheetToggleState)
+    this.touch = new TouchControls(root, interactions)
     root.appendChild(this.sheetToggle)
 
     // Fora do console: ele fica inert (folha fechada, Alt+H) e levaria junto a região
-    // viva e os avisos disparados pela cena. O toast só aparece com a folha fechada.
-    this.toast = el('p', 'hud__toast')
+    // viva e os avisos disparados pela cena.
+    this.toast = el('p', 'hud__toast hud__note')
+    this.toast.id = 'hud-notice'
     this.toast.hidden = true
     root.append(this.toast, this.announcer)
 
@@ -518,6 +519,7 @@ class Hud implements HudHandle {
   }
 
   private readonly onSheetOpen = (): void => {
+    this.element.removeAttribute('data-keyboard')
     this.sheetReturnFocus = null
     this.setSheet(true)
     this.sheetClose.focus()
@@ -569,17 +571,20 @@ class Hud implements HudHandle {
   }
 
   private applySheet(): void {
+    this.updateTouchControls()
     const mobile = this.isMobile
     if (mobile) {
       this.element.dataset['sheet'] = this.sheetOpen ? 'open' : 'closed'
       setAttr(this.console, 'role', 'dialog')
       setAttr(this.console, 'aria-modal', 'true')
       setAttr(this.console, 'aria-labelledby', 'hud-sheet-title')
+      setAttr(this.console, 'aria-describedby', 'hud-notice')
     } else {
       delete this.element.dataset['sheet']
       this.console.removeAttribute('role')
       this.console.removeAttribute('aria-modal')
       this.console.removeAttribute('aria-labelledby')
+      this.console.removeAttribute('aria-describedby')
     }
     // Fora da tela ⇒ fora da ordem de tabulação.
     this.console.toggleAttribute('inert', this.chromeVisible ? mobile && !this.sheetOpen : true)
@@ -604,10 +609,17 @@ class Hud implements HudHandle {
 
   private readonly onBreakpointChange = (): void => {
     if (this.disposed) return
+    this.sheetReturnFocus = null
+    this.sheetOpen = false
+    this.sheetDrag = null
     this.applySheet()
   }
 
   setChromeVisible(visible: boolean): void {
+    if (!visible && this.sheetOpen) {
+      this.sheetReturnFocus = null
+      this.setSheet(false)
+    }
     this.chromeVisible = visible
     if (visible) delete this.element.dataset['chrome']
     else this.element.dataset['chrome'] = 'hidden'
@@ -635,6 +647,7 @@ class Hud implements HudHandle {
     if (event.repeat) return
 
     if (event.key === 'Escape' && this.sheetOpen && this.isMobile) {
+      this.element.setAttribute('data-keyboard', '')
       event.preventDefault()
       this.onSheetClose()
       return
@@ -684,6 +697,7 @@ class Hud implements HudHandle {
           return true
         case 'KeyP':
           this.focusPanel()
+          this.element.setAttribute('data-keyboard', '')
           return true
         default:
           return false
@@ -747,6 +761,10 @@ class Hud implements HudHandle {
     }
   }
 
+  private updateTouchControls(): void {
+    this.touch.update(this.state, this.isMobile && this.chromeVisible && !this.sheetOpen)
+  }
+
   private render(): void {
     if (this.disposed) return
     const { power, slotA, slotB } = this.state
@@ -761,6 +779,7 @@ class Hud implements HudHandle {
       const cartridge = slot === 'A' ? slotA : slotB
       const cell = this.slotValues[slot]
       setText(cell, cartridge?.name ?? TXT.emptySlot)
+      setAttr(cell, 'title', cartridge?.name ?? TXT.emptySlot)
       setAttr(cell, 'data-tone', cartridge === null ? 'off' : 'live')
       const controls = this.slotControls[slot]
       // Ejetar só faz sentido com cartucho dentro; trocar exige ejetar antes.
@@ -791,24 +810,17 @@ class Hud implements HudHandle {
     setAttr(this.xrayButton, 'aria-pressed', this.state.xray ? 'true' : 'false')
     setAttr(this.autoRotateButton, 'aria-pressed', this.state.autoRotate ? 'true' : 'false')
 
-    for (const node of [this.noteNode, this.toast]) {
-      if (this.state.note === null) {
-        node.hidden = true
-        setText(node, '')
-      } else {
-        node.hidden = false
-        setText(node, this.state.note)
-        setAttr(node, 'data-tone', this.state.error === undefined ? 'info' : 'alert')
-      }
-    }
+    const { note, error } = this.state
+    this.toast.hidden = note === null
+    setText(this.toast, note ?? '')
+    setAttr(this.toast, 'data-tone', error === undefined ? 'info' : 'alert')
 
-    setText(this.sheetToggleState, this.powerLabel())
-    setAttr(
-      this.sheetToggle,
-      'aria-label',
-      `${TXT.sheetAriaOpen} — ${this.powerLabel().toLowerCase()}`,
-    )
+    // The switch stays under the finger while the detailed readout warms up.
+    const powerState = power.on ? TXT.powerOn : TXT.powerOff
+    setText(this.sheetToggleState, powerState)
+    setAttr(this.sheetToggle, 'aria-label', `${TXT.sheetAriaOpen} — ${powerState.toLowerCase()}`)
 
+    this.updateTouchControls()
     this.announce()
   }
 
@@ -842,6 +854,7 @@ class Hud implements HudHandle {
     } catch (error) {
       console.error('[HUD] falha ao cancelar a assinatura:', error)
     }
+    this.touch.dispose()
     window.removeEventListener('keydown', this.onKeyDown, { capture: true })
     window.removeEventListener('pointerup', this.onSheetDragEnd)
     window.removeEventListener('pointercancel', this.onSheetDragCancel)

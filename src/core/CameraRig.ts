@@ -156,7 +156,9 @@ export class CameraRig {
   private readonly dragThreshold: number
   private readonly panBounds: THREE.Box3
 
-  private readonly defaultPose: ResolvedCameraPose
+  private readonly defaultPose: ResolvedCameraPose | null
+  private screenBounds: THREE.Box3 | null = null
+  private framedAspect = 0
 
   // Goal (what input drives) and current (what the camera actually shows).
   private goalAzimuth: number
@@ -226,7 +228,7 @@ export class CameraRig {
     this.curDistance = this.goalDistance
     this.curTarget.copy(this.goalTarget)
 
-    this.defaultPose = this.getPose()
+    this.defaultPose = options.initialPose ? this.getPose() : null
 
     this.camera.up.set(0, 1, 0)
     this.applyToCamera()
@@ -242,6 +244,7 @@ export class CameraRig {
    * @param immediate skip damping and land on the pose this instant (screenshot harness).
    */
   setPose(pose: CameraPose, immediate = false): void {
+    this.screenBounds = null
     if (pose.azimuth !== undefined) {
       const wanted = pose.azimuth * DEG
       // Take the short way round so a 359°→1° move does not spin the whole scene.
@@ -278,12 +281,29 @@ export class CameraRig {
     }
   }
 
-  /** Return to the pose the rig was constructed with. */
+  /** Keep the CRT framed through rotations until the user chooses another view. */
+  frameScreen(bounds: THREE.Box3): void {
+    const { aspect, fov } = this.camera
+    const size = bounds.getSize(new THREE.Vector3())
+    const target = bounds.getCenter(new THREE.Vector3())
+    // In landscape the d-pad needs three 44px keys, two gaps and the edge inset.
+    const sideRoom = Math.max(0.24, 164 / Math.max(1, this.domElement.clientWidth))
+    const width = aspect < 1 ? 0.86 : Math.max(0.25, 1 - 2 * sideRoom)
+    const height = aspect < 1 ? 0.5 : 0.74
+    const halfFov = Math.tan(fov * DEG / 2)
+    const distance = Math.max(size.x / (width * aspect), size.y / height) / (2 * halfFov)
+    if (aspect < 1) target.y -= 0.24 * distance * halfFov
+    this.jumpTo({ azimuth: 0, elevation: 2, distance, target })
+    this.screenBounds = bounds
+    this.framedAspect = aspect
+  }
+
   resetPose(immediate = false): void {
-    this.setPose(this.defaultPose, immediate)
+    this.setPose(this.defaultPose ?? defaultPose(), immediate)
   }
 
   setAutoRotate(enabled: boolean): void {
+    if (enabled) this.screenBounds = null
     this.autoRotateEnabled = enabled
     if (!enabled) this.idleTime = 0
   }
@@ -319,6 +339,9 @@ export class CameraRig {
   /** Advance damping and auto-rotate, then write the result to the camera. */
   update(dt: number): void {
     if (this.disposed) return
+    if (this.screenBounds && this.camera.aspect !== this.framedAspect) {
+      this.frameScreen(this.screenBounds)
+    }
     const step = clamp(dt, 0, 0.1)
 
     this.idleTime += step
@@ -460,6 +483,7 @@ export class CameraRig {
     sample.y = e.clientY
 
     if (this.dragMode === 'gesture') {
+      this.screenBounds = null
       this.applyGesture()
       this.notifyInteraction()
       if (e.cancelable) e.preventDefault()
@@ -479,6 +503,7 @@ export class CameraRig {
     this.lastX = e.clientX
     this.lastY = e.clientY
 
+    this.screenBounds = null
     if (this.dragMode === 'pan') this.pan(dx, dy)
     else this.orbit(dx, dy)
 
@@ -510,6 +535,7 @@ export class CameraRig {
 
   private readonly onWheel = (e: WheelEvent): void => {
     if (!this.enabled) return
+    this.screenBounds = null
     e.preventDefault()
     // Normalise line / page deltas to pixels.
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.viewportHeight() : 1

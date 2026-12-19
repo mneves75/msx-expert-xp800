@@ -50,7 +50,13 @@ canvas {
   place-items: center;
   background: #08080a;
   z-index: 10;
-  transition: opacity 700ms ease 120ms;
+  transition: opacity 250ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #boot {
+    transition: none;
+  }
 }
 
 #boot[hidden] {
@@ -71,4 +77,32 @@ canvas {
 .sem-script {
   color: #999;
   padding: 2rem;
+}
+
+#graphics-recovery {
+  width: min(24rem, 90vw);
+  border: 1px solid #515154;
+  border-radius: 6px;
+  background: #090a0c;
+  color: #ecebe7;
+  line-height: 1.5;
+}
+
+#graphics-recovery::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+#graphics-recovery p {
+  margin: 0 0 1rem;
+}
+
+#graphics-recovery button {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 4px;
+  background: #6fb2de;
+  color: #090a0c;
+  font: inherit;
+  cursor: pointer;
 }

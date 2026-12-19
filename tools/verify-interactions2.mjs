@@ -126,6 +126,16 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
     textEntry.dispatchEvent(repeat)
     await until(() => physicalEvents.some(([code, down]) => code === 'Space' && down),
       'Space contact closes')
+    // Keep physical Space held while its 3D cap is tapped and two short
+    // strokes of the same letter finish before the next animation frame.
+    itx.pressKey('Space')
+    itx.releaseKey('Space')
+    for (const key of ['KeyA', 'KeyA', 'Enter']) {
+      itx.pressKey(key)
+      itx.releaseKey(key)
+    }
+    await until(() => physicalEvents.some(([key, down]) => key === 'Enter' && !down),
+      'Enter follows both short strokes')
     textEntry.dispatchEvent(new KeyboardEvent('keyup', {
       code: 'Space', key: ' ', bubbles: true, cancelable: true,
     }))
@@ -296,9 +306,12 @@ check(
 )
 check(
   'I6a',
-  'tecla física captura repetição uma única vez',
+  'tecla física preserva a posse e dois toques rápidos chegam separados',
   out.physicalDefaultsPrevented === true &&
-    JSON.stringify(out.physicalEvents) === JSON.stringify([['Space', true], ['Space', false]]),
+    JSON.stringify(out.physicalEvents.filter(([, down]) => down).map(([key]) => key)) ===
+      JSON.stringify(['Space', 'KeyA', 'KeyA', 'Enter']) &&
+    out.physicalEvents.filter(([key, down]) => key === 'KeyA' && !down).length === 2 &&
+    out.physicalEvents.at(-1)?.[0] === 'Space',
   JSON.stringify(out.physicalEvents),
 )
 check(
@@ -504,7 +517,6 @@ const mobileSheet = await mobilePage.evaluate(() => {
     scrollTop: panel.scrollTop,
     closeVisible: rect.bottom > 0 && rect.top < innerHeight,
     closeTargetable: hit === close || close.contains(hit),
-    backdropExists: document.querySelector('.hud__sheet-backdrop') instanceof HTMLElement,
   }
 })
 check(
@@ -515,9 +527,7 @@ check(
     mobileSheet.closeTargetable === true,
   JSON.stringify(mobileSheet),
 )
-check('I11b', 'painel mobile oferece fundo tocável para fechar', mobileSheet?.backdropExists === true)
-
-if (mobileSheet?.backdropExists === true) await mobilePage.mouse.click(195, 150)
+await mobilePage.mouse.click(195, 150)
 const backdropResult = await mobilePage.evaluate(() => ({
   sheet: document.querySelector('.hud')?.getAttribute('data-sheet'),
   focusReturned: document.activeElement?.matches('.hud__sheet-toggle') === true,
@@ -1086,10 +1096,12 @@ const renderFailure = await page.evaluate(async () => {
   const { engine, postFX } = window.__msx
   postFX.render = () => { throw new Error('__verify_render_failure__') }
   engine.requestRender(1)
-  await new Promise((resolve) => setTimeout(resolve, 150))
-  return { healthy: engine.isHealthy }
+  const deadline = performance.now() + 3000
+  while (engine.isHealthy && performance.now() < deadline) await new Promise(requestAnimationFrame)
+  const reload = document.querySelector('#graphics-recovery[open] button')
+  return !engine.isHealthy && window.__msxReady === false && reload?.checkVisibility() && document.activeElement === reload
 })
-check('I10', 'falha do PostFX fecha o render', renderFailure.healthy === false)
+check('I10', 'falha do PostFX interrompe a cena e oferece recarregar', renderFailure)
 
 const unexpectedErrors = errs.filter((error) => !error.includes('__verify_render_failure__'))
 check(

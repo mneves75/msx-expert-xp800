@@ -47,7 +47,7 @@
   --hud-inset-left: max(var(--hud-gutter), env(safe-area-inset-left, 0px));
   --hud-inset-right: max(var(--hud-gutter), env(safe-area-inset-right, 0px));
   --hud-radius: 4px;
-  --hud-ease: cubic-bezier(0.22, 0.75, 0.24, 1);
+  --hud-ease: cubic-bezier(0.23, 1, 0.32, 1);
 
   position: fixed;
   inset: 0;
@@ -60,7 +60,7 @@
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   opacity: 1;
-  transition: opacity 520ms var(--hud-ease);
+  transition: opacity 250ms var(--hud-ease);
 }
 
 /* Fade-in depois do primeiro frame — o HUD nunca aparece antes da cena. */
@@ -260,6 +260,13 @@
   overflow-wrap: anywhere;
 }
 
+.hud__readouts > dd:is(:nth-of-type(2), :nth-of-type(3)) {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .hud__readouts > dd[data-tone='on'] {
   color: var(--hud-on);
 }
@@ -287,7 +294,18 @@
 }
 
 /* Lâmpada POWER da fascia, reproduzida em miniatura. */
+.hud__readouts > dd:first-of-type {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hud__readout-text {
+  flex: 1;
+}
+
 .hud__lamp {
+  flex-shrink: 0;
   display: inline-block;
   width: 0.4rem;
   height: 0.4rem;
@@ -302,26 +320,28 @@
   box-shadow: 0 0 7px rgba(127, 203, 130, 0.75);
 }
 
-.hud__note {
-  overflow-wrap: anywhere;
-  margin: 0.6rem 0 0;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--hud-line-soft);
-  font-size: 0.6875rem;
+.hud__toast {
+  position: absolute;
+  top: max(0.875rem, env(safe-area-inset-top, 0px));
+  right: var(--hud-inset-right);
+  max-width: min(40rem, 50vw);
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--hud-line-strong);
+  border-radius: var(--hud-radius);
+  background: var(--hud-sheet);
+  color: var(--hud-ink);
+  font-size: 0.75rem;
   line-height: 1.4;
-  color: var(--hud-ink-dim);
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
-.hud__note[data-tone='alert'] {
+.hud__toast[data-tone='alert'] {
   color: var(--hud-alert);
 }
 
-.hud__note[hidden] {
-  display: none;
-}
-
-/* Aviso fora do console: só existe com a folha mobile fechada (ver a media query). */
-.hud__toast {
+.hud[data-chrome='hidden'] .hud__toast {
   display: none;
 }
 
@@ -407,9 +427,28 @@
     color 140ms var(--hud-ease);
 }
 
-.hud__btn:hover:not(:disabled) {
-  background: rgba(233, 231, 226, 0.1);
-  border-color: var(--hud-line-strong);
+.hud :is(button, select, a) {
+  touch-action: manipulation;
+}
+
+.hud button {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hud__btn:hover:not(:disabled) {
+    background: rgba(233, 231, 226, 0.1);
+    border-color: var(--hud-line-strong);
+  }
+
+  .hud__select:hover {
+    border-color: var(--hud-line-strong);
+  }
+
+  .hud__credit a:hover {
+    color: var(--hud-ink);
+  }
 }
 
 .hud__btn:active:not(:disabled) {
@@ -476,7 +515,6 @@
   color: var(--hud-ink-mute);
 }
 
-.hud__btn:hover:not(:disabled) .hud__btn-key,
 .hud__btn[aria-pressed='true'] .hud__btn-key {
   color: inherit;
   opacity: 0.75;
@@ -505,10 +543,6 @@
   font-size: 0.6875rem;
   line-height: 1.2;
   cursor: pointer;
-}
-
-.hud__select:hover {
-  border-color: var(--hud-line-strong);
 }
 
 .hud__select option {
@@ -615,10 +649,6 @@
   text-underline-offset: 2px;
 }
 
-.hud__credit a:hover {
-  color: var(--hud-ink);
-}
-
 /* ─────────────────────────────────────────────────────────────────────────────
    Foco — visível de verdade, em tudo que recebe teclado
    ───────────────────────────────────────────────────────────────────────────── */
@@ -651,7 +681,7 @@
   min-height: 2.75rem;
   padding: 0.5rem 0.95rem;
   border: 1px solid var(--hud-line-strong);
-  border-radius: 999px;
+  border-radius: var(--hud-radius);
   background: var(--hud-sheet);
   backdrop-filter: blur(20px) saturate(0.85);
   -webkit-backdrop-filter: blur(20px) saturate(0.85);
@@ -669,6 +699,8 @@
 }
 
 .hud__sheet-toggle-state {
+  min-width: 10ch;
+  text-align: right;
   font-family: var(--hud-mono);
   font-size: 0.625rem;
   font-weight: 500;
@@ -703,7 +735,7 @@
   min-height: 2.25rem;
   padding: 0.35rem 0.8rem;
   border: 1px solid var(--hud-line);
-  border-radius: 999px;
+  border-radius: var(--hud-radius);
   background: var(--hud-well);
   color: var(--hud-ink);
   font-family: var(--hud-sans);
@@ -712,7 +744,7 @@
   cursor: pointer;
 }
 
-@media (max-width: 46rem), (max-height: 36rem) {
+@media (max-width: 56rem), (max-height: 42rem) {
   .hud {
     --hud-sheet: #090a0c;
   }
@@ -733,34 +765,89 @@
     display: inline-flex;
   }
 
-  /* Acima da linha do botão da folha, nunca sobre ele (WCAG 2.4.11). */
-  .hud__toast {
-    display: block;
+  .hud__sheet-toggle:active,
+  .hud__sheet-close:active {
+    background: #25282c;
+  }
+
+  .hud__play,
+  .hud__pad button {
+    pointer-events: auto;
+    min-height: 44px;
+    border: 1px solid var(--hud-line-strong);
+    border-radius: var(--hud-radius);
+    font: 600 0.8125rem var(--hud-sans);
+    color: var(--hud-ink);
+    background: var(--hud-sheet);
+    cursor: pointer;
+  }
+
+  .hud__play {
+    position: absolute;
+    left: var(--hud-inset-left);
+    bottom: calc(0.875rem + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - var(--hud-inset-left) - var(--hud-inset-right) - 9.5rem);
+    padding: 0.45rem 0.75rem;
+    background: #a32720;
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), inset 0 -3px rgba(0, 0, 0, 0.25);
+    color: white;
+  }
+
+  .hud__pad:not([hidden]) {
+    --key: clamp(44px, 12vw, 54px);
+    display: grid;
     position: absolute;
     left: var(--hud-inset-left);
     right: var(--hud-inset-right);
-    bottom: calc(0.875rem + env(safe-area-inset-bottom, 0px) + 2.75rem + 0.5rem);
-    margin: 0 auto;
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px));
+    grid-template-columns: repeat(3, var(--key)) 1fr auto;
+    grid-template-rows: repeat(3, var(--key));
+    gap: 4px;
+  }
+
+  .hud__pad button {
+    grid-row: 2;
+    font: 600 22px var(--hud-sans);
+    background: #195276;
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.14), inset 0 -3px rgba(0, 0, 0, 0.32);
+    touch-action: none;
+  }
+
+  .hud__pad [data-key='ArrowUp'] { grid-area: 1 / 2; }
+  .hud__pad [data-key='ArrowDown'] { grid-area: 3 / 2; }
+  .hud__pad [data-key='ArrowLeft'] { grid-column: 1; }
+  .hud__pad [data-key='ArrowRight'] { grid-column: 3; }
+  .hud__pad [data-key='Space'] {
+    grid-column: 5;
+    padding-inline: 16px;
+    background: #a32720;
+    font-size: 15px;
+  }
+
+  .hud__pad button:active,
+  .hud__play:active {
+    box-shadow: inset 0 3px rgba(0, 0, 0, 0.35);
+    filter: brightness(1.25);
+  }
+
+  .hud:has(.hud__pad:not([hidden])) .hud__toast {
+    top: max(0.75rem, env(safe-area-inset-top, 0px));
+    bottom: auto;
+  }
+
+  .hud__toast {
+    left: var(--hud-inset-left);
+    margin-inline: auto;
     max-width: 40rem;
-    padding: 0.6rem 0.8rem;
-    border: 1px solid var(--hud-line-strong);
-    border-radius: 10px;
-    background: var(--hud-sheet);
-    color: var(--hud-ink);
-    font-size: 0.75rem;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-    pointer-events: none;
+    max-height: 22svh;
+    overflow: auto;
+    pointer-events: auto;
+    overscroll-behavior: contain;
   }
 
-  .hud__toast[data-tone='alert'] {
-    color: var(--hud-alert);
-  }
-
-  .hud__toast[hidden],
-  .hud[data-sheet='open'] .hud__toast,
-  .hud[data-chrome='hidden'] .hud__toast {
-    display: none;
+  .hud[data-sheet='closed'] .hud__toast {
+    top: auto;
+    bottom: calc(4.125rem + env(safe-area-inset-bottom, 0px));
   }
 
   .hud__sheet-head {
@@ -805,6 +892,8 @@
     /* vh primeiro: navegadores sem svh ignoram a segunda linha. */
     max-height: min(74vh, 34rem);
     max-height: min(74svh, 34rem);
+    container-type: inline-size;
+    scroll-padding-top: 5rem;
     padding: 1rem max(1.05rem, env(safe-area-inset-right, 0px))
       calc(1.15rem + env(safe-area-inset-bottom, 0px)) max(1.05rem, env(safe-area-inset-left, 0px));
     overflow-y: auto;
@@ -817,14 +906,14 @@
     transform: translateY(101%);
     visibility: hidden;
     transition:
-      transform 340ms var(--hud-ease),
-      visibility 340ms;
+      transform 220ms var(--hud-ease),
+      visibility 220ms;
   }
 
   .hud[data-sheet='open'] .hud__console {
     transform: none;
     visibility: visible;
-    transition-property: transform;
+    transition: transform 280ms var(--hud-ease);
   }
 
   .hud[data-sheet='open'] .hud__sheet-toggle {
@@ -866,6 +955,9 @@
   .hud__group-title {
     padding: 0;
     background: none;
+    font-size: 0.6875rem;
+    letter-spacing: 0.14em;
+    color: var(--hud-ink-dim);
   }
 
   /* Dentro do sheet há largura de sobra: os atalhos voltam a uma coluna. */
@@ -891,6 +983,10 @@
     font-size: 0.8125rem;
   }
 
+  .hud__select {
+    font-size: 1rem;
+  }
+
   .hud__row-label {
     min-width: 3.4rem;
     font-size: 0.625rem;
@@ -910,7 +1006,21 @@
 
   .hud__credit,
   .hud__hint {
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .hud__sheet-toggle-state { display: none; }
+  .hud__play {
+    max-width: calc(100% - var(--hud-inset-left) - var(--hud-inset-right) - 5.5rem);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 42rem) {
+  .hud__pad:not([hidden]) {
+    --key: clamp(44px, 6vw, 52px);
+    bottom: max(0.875rem, env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -918,7 +1028,7 @@
  * Telas muito estreitas: os pares rótulo/valor empilham. O valor passa a alinhar à
  * esquerda, sob o rótulo — alinhá-lo à direita numa coluna só solta o texto no vazio.
  */
-@media (max-width: 22rem) {
+@container (max-width: 20rem) {
   .hud__legend,
   .hud__shortcuts,
   .hud__readouts {
@@ -940,7 +1050,7 @@
   }
 
   .hud__slot {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .hud__slot > .hud__row-label {
@@ -964,13 +1074,30 @@
    Preferências do usuário
    ───────────────────────────────────────────────────────────────────────────── */
 
+@container (max-width: 15rem) {
+  .hud__slot > .hud__btn {
+    grid-column: 1 / -1;
+  }
+
+  .hud__btn-label,
+  .hud__hint,
+  .hud__credit {
+    overflow-wrap: anywhere;
+  }
+
+  .hud__btn-key {
+    display: none;
+  }
+}
+
+.hud[data-keyboard] :is(.hud__console, .hud__sheet-toggle, .hud__sheet-backdrop) {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hud,
-  .hud__brand,
-  .hud__console,
-  .hud__btn,
-  .hud__sheet-toggle {
-    transition-duration: 1ms !important;
+  .hud * {
+    transition: none !important;
   }
 }
 

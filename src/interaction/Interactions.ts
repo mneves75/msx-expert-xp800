@@ -123,11 +123,13 @@ export interface InteractionsHandle {
   setAutoRotate(on: boolean): void
   toggleAutoRotate(): void
   resetView(): void
+  focusScreen(): void
 
   /** Tap a key: presses the cap, actuates the switch, releases it. */
   tapKey(code: string): void
-  pressKey(code: string): void
-  releaseKey(code: string): void
+  pressKey(code: string, owner?: string): void
+  releaseKey(code: string, owner?: string, cancelled?: boolean): void
+  setInputSuspended(suspended: boolean): void
 }
 
 /** The scene module `main.ts` registers. Also the handle — same object. */
@@ -151,7 +153,7 @@ const TXT = {
   cartridgeNone: 'Não há cartucho disponível na mesa para este compartimento.',
   slotOccupied: 'O compartimento já está ocupado — ejete o cartucho antes.',
   cartridgeRejected: 'O emulador recusou o cartucho — ele será devolvido à mesa.',
-  romLoaded: 'ROM carregada no cartucho preto — o arquivo fica só no seu navegador.',
+  romSelected: 'ROM selecionada para o cartucho preto. O arquivo fica só no navegador.',
   romInvalid:
     'Arquivo não parece uma ROM de MSX (assinatura "AB" ausente) — nada foi carregado.',
   romTooBig: 'ROM acima de 2 MB — o Expert nunca viu um cartucho desse tamanho.',
@@ -217,6 +219,7 @@ interface OrbitLike {
   readonly autoRotate?: boolean
   notifyInteraction(): void
   resetPose(immediate?: boolean): void
+  frameScreen(bounds: THREE.Box3): void
   setAutoRotate(enabled: boolean): void
 }
 
@@ -302,13 +305,10 @@ interface MaterialSnapshot {
 interface KeyRig {
   readonly travel: KeycapTravel
   actuated: boolean
-  /** True while a real finger (or physical key) is holding it down. */
-  held: boolean
-  /** This stroke has already asserted its contact — do not assert it twice. */
-  spent: boolean
-  /** Released before the cap reached the contact point: assert it anyway. */
-  forced: boolean
-  /** Earliest `performance.now()` at which contact may break. */
+  /** Several input sources can hold the same cap, including Enter and NumpadEnter. */
+  readonly owners: Set<string>
+  tapTimer: number | null
+  /** Earliest `performance.now()` at which the next contact edge may occur. */
   holdUntil: number
 }
 
@@ -425,6 +425,8 @@ class Interactions implements InteractionsModule {
   private powerSwitchRest = 0
   private readonly slots = new Map<SlotId, SlotRig>()
   private readonly keyRigs = new Map<string, KeyRig>()
+  private readonly pendingKeys: string[] = []
+  private inputSuspended = false
   private readonly cables: TubeCable[] = []
   private metrics: CartridgeMetrics = { ...DEFAULT_METRICS }
 
@@ -500,7 +502,7 @@ class Interactions implements InteractionsModule {
     // `AppContext` extends `ModuleContext` with the camera rig, but the contract in
     // types.ts does not promise it — so it is probed, not required.
     const rig = (ctx as { cameraRig?: unknown }).cameraRig
-    this.orbit = hasMethods(rig, ['notifyInteraction', 'resetPose', 'setAutoRotate'])
+    this.orbit = hasMethods(rig, ['notifyInteraction', 'resetPose', 'frameScreen', 'setAutoRotate'])
       ? (rig as unknown as OrbitLike)
       : null
     this.autoRotate = this.orbit?.autoRotate ?? true
@@ -995,6 +997,9 @@ class Interactions implements InteractionsModule {
       case 'cartridge-a':
       case 'cartridge-b':
         if (!dragged) this.clickCartridge(hit)
+        break
+      case 'crt-screen':
+        if (!dragged) this.focusScreen()
         break
       case 'voltage-selector':
         if (!dragged) this.setVoltage(!this.voltage240)
@@ -1571,7 +1576,7 @@ class Interactions implements InteractionsModule {
 
     const needsEmulator = screen === null || screen.kind !== 'webmsx'
     this.setNote(
-      `“${fileName}” — ${needsEmulator ? TXT.romNeedsEmulator : TXT.romLoaded}`,
+      `“${fileName}” — ${needsEmulator ? TXT.romNeedsEmulator : TXT.romSelected}`,
       false,
     )
     this.publish()
@@ -1760,72 +1765,78 @@ class Interactions implements InteractionsModule {
 
   // ── Keyboard ───────────────────────────────────────────────────────────────
 
-  pressKey(code: string): void {
+  pressKey(code: string, owner = '3d'): void {
+    if (this.inputSuspended) return
     const rig = this.keyRigs.get(code) ?? {
       travel: new KeycapTravel(),
       actuated: false,
-      held: false,
-      spent: false,
-      forced: false,
+      owners: new Set<string>(),
+      tapTimer: null,
       holdUntil: 0,
     }
-    if (rig.held) return
-    rig.held = true
-    rig.spent = false
-    rig.forced = false
+    const held = rig.owners.size > 0
+    rig.owners.add(owner)
+    if (held) return
+    this.pendingKeys.push(code)
     rig.travel.press()
     this.keyRigs.set(code, rig)
     this.keyboard?.pressKey(code)
     this.orbit?.notifyInteraction()
   }
 
-  releaseKey(code: string): void {
+  releaseKey(code: string, owner = '3d', cancelled = false): void {
     const rig = this.keyRigs.get(code)
-    if (rig === undefined || !rig.held) return
-    rig.held = false
+    if (!rig?.owners.delete(owner) || rig.owners.size > 0) return
+    if (cancelled) {
+      const last = this.pendingKeys.lastIndexOf(code)
+      if (last !== -1) this.pendingKeys.splice(last, 1)
+    }
     rig.travel.release()
     this.keyboard?.releaseKey(code)
-
-    // A stroke shorter than the ~10 ms the cap needs to reach the contact point would
-    // otherwise be swallowed by the travel gate. Physics decides how a keypress *feels*;
-    // it does not get to decide whether the user's input happened. The contact is
-    // asserted on the next frame instead of right here, so it is held for a real
-    // interval rather than opening and closing inside one tick.
-    if (!rig.actuated && !rig.spent) rig.forced = true
   }
 
   tapKey(code: string): void {
-    this.pressKey(code)
-    this.later(() => {
-      this.releaseKey(code)
+    // A second scripted tap ends the first stroke, without releasing other sources.
+    this.releaseKey(code, 'tap')
+    this.pressKey(code, 'tap')
+    const rig = this.keyRigs.get(code)
+    if (!rig) return
+    const timer = this.later(() => {
+      if (rig.tapTimer === timer && this.keyRigs.get(code) === rig) this.releaseKey(code, 'tap')
     }, 90)
+    rig.tapTimer = timer
   }
 
-  /**
-   * Advance every live keycap and gate the emulator on real switch travel: contact is
-   * made around 60 % of the 3 mm stroke and broken on the way back up, which is what a
-   * mechanical switch does and what makes a fast double-tap feel right.
-   */
   private stepKeys(dt: number): void {
     const now = performance.now()
     for (const [code, rig] of this.keyRigs) {
-      rig.travel.step(dt)
-      const fraction = rig.travel.travel / rig.travel.maxTravel
+      const fraction = rig.travel.step(dt) / rig.travel.maxTravel
+      const held = rig.owners.size > 0
 
-      if (!rig.actuated && !rig.spent && (rig.forced || fraction > 0.6)) {
-        rig.actuated = true
-        rig.spent = true
-        rig.forced = false
-        rig.holdUntil = now + MIN_KEY_HOLD_MS
-        this.driveMsxKey(code, 'rig', true)
-      } else if (rig.actuated && !rig.held && fraction < 0.35 && now >= rig.holdUntil) {
+      const pending = this.pendingKeys.includes(code)
+      if (now < rig.holdUntil) continue
+      if (rig.actuated && (pending || (!held && fraction < 0.35))) {
         rig.actuated = false
+        rig.holdUntil = now + 20
         this.driveMsxKey(code, 'rig', false)
       }
 
-      if (!rig.held && !rig.actuated && !rig.forced && !rig.travel.moving) {
+      if (!held && !rig.actuated && !pending && !rig.travel.moving) {
         this.keyRigs.delete(code)
       }
+    }
+
+    // Preserve the order across caps. A second A must reach BASIC before Enter,
+    // even if both taps finished while the first A was still held for a scan.
+    while (this.pendingKeys.length) {
+      const code = this.pendingKeys[0]!
+      const rig = this.keyRigs.get(code)
+      if (!rig || rig.actuated || now < rig.holdUntil) break
+      if (rig.owners.size && rig.travel.travel <= 0.6 * rig.travel.maxTravel) break
+      this.pendingKeys.shift()
+      rig.actuated = true
+      rig.holdUntil = now + MIN_KEY_HOLD_MS
+      this.driveMsxKey(code, 'rig', true)
     }
   }
 
@@ -1845,6 +1856,7 @@ class Interactions implements InteractionsModule {
    * físico ainda segurava, e vice-versa (mesma colisão para o Espaço do botão A).
    */
   private driveMsxKey(code: string, source: 'rig' | 'joystick', down: boolean): void {
+    if (this.inputSuspended) return
     const owners = this.msxKeyOwners.get(code) ?? new Set<'rig' | 'joystick'>()
     const before = owners.size
     if (down) owners.add(source)
@@ -1855,11 +1867,21 @@ class Interactions implements InteractionsModule {
     else if (!down && before > 0 && owners.size === 0) this.sendKey(code, false)
   }
 
+  setInputSuspended(suspended: boolean): void {
+    this.releaseAllKeys()
+    this.inputSuspended = suspended
+  }
+
   private releaseAllKeys(): void {
     // A tecla física pode continuar pressionada após reset/power-off/blur. Preserve a
     // posse DOM até keyup para engolir repeats, mas permita um novo keydown não-repeat.
     for (const owned of this.physicalKeys.values()) owned.released = true
-    for (const code of [...this.keyRigs.keys()]) this.releaseKey(code)
+    for (const [code, rig] of this.keyRigs) {
+      if (rig.owners.size > 0) this.keyboard?.releaseKey(code)
+      if (rig.actuated) this.driveMsxKey(code, 'rig', false)
+    }
+    this.keyRigs.clear()
+    this.pendingKeys.length = 0
     // Setas do manche não passam pelos rigs de tecla — soltar explicitamente,
     // senão um blur no meio do arrasto deixa o MSX com a direção presa.
     this.releaseJoystickKeys()
@@ -1915,7 +1937,7 @@ class Interactions implements InteractionsModule {
     // `ScreenSource.sendKey` is the one documented path in, and this is it.
     event.stopPropagation()
     this.physicalKeys.set(event.code, { code, released: false })
-    this.pressKey(code)
+    this.pressKey(code, `physical:${event.code}`)
   }
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -1924,7 +1946,7 @@ class Interactions implements InteractionsModule {
     if (owned === undefined) return
     this.physicalKeys.delete(event.code)
     event.stopPropagation()
-    if (!owned.released) this.releaseKey(owned.code)
+    if (!owned.released) this.releaseKey(owned.code, `physical:${event.code}`)
   }
 
   private handleShortcut(code: string): boolean {
@@ -2036,6 +2058,14 @@ class Interactions implements InteractionsModule {
   }
 
   // ── View ───────────────────────────────────────────────────────────────────
+
+  focusScreen(): void {
+    const screen = this.crt?.screenMesh
+    if (!screen || !this.orbit) return
+    this.setAutoRotate(false)
+    this.orbit.frameScreen(new THREE.Box3().setFromObject(screen))
+    this.orbit.notifyInteraction()
+  }
 
   resetView(): void {
     this.orbit?.resetPose(false)

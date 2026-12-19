@@ -3,15 +3,10 @@
  * Sonda do Super Cósmico: joga o jogo no WebMSX real e verifica cada estado
  * lendo pixels do canvas do emulador. Sai não-zero em qualquer falha.
  *
- * Duas lições de calibração pagas por esta sonda, mantidas aqui para não se
- * repetirem: (1) teclas vão por `interactions.tapKey` — um press() do host solta
- * a tecla antes de a varredura de matriz do MSX vê-la; (2) as métricas contam
- * "tinta" (pixels diferentes da cor modal do quadro), nunca luma absoluto — o
- * C-BIOS sem cartucho tem fundo claro e estoura qualquer limiar de brilho; (3)
- * medido em 2026-09-23: um toque no primeiro ~1 s depois de a splash aparecer não
- * chega ao CHGET (o WebMSX recebe a tecla; segurá-la ou tocar após 2 s funciona).
- * A sonda espera a splash estabilizar e mais 2 s; a nova tentativa é só rede de
- * segurança e fica registrada no log.
+ * Começa por toque no painel real. Depois exercita teclado e joystick 3D.
+ * Medimos tinta relativa ao fundo, pois o C-BIOS vazio também é claro.
+ * A primeira tecla pode ser ignorada enquanto o C-BIOS inicia. Esperamos
+ * a imagem estabilizar mais 2 s, sem esconder falhas com uma segunda partida.
  */
 import { launchBrowser, targetUrl } from './browser.mjs'
 
@@ -19,23 +14,14 @@ const URL_ = targetUrl(undefined, process.argv[2]?.startsWith('http') ? process.
 console.log(`Alvo: ${URL_}`)
 
 const browser = await launchBrowser(['--ignore-gpu-blocklist'])
-const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
 const errors = []
 page.on('pageerror', (e) => errors.push(String(e)))
 
 await page.goto(URL_, { waitUntil: 'networkidle', timeout: 60_000 })
 await page.waitForFunction(() => window.__msxReady === true, null, { timeout: 60_000 })
-await page.evaluate(() => {
-  window.__msx.cameraRig.setAutoRotate(false)
-  window.__msx.interactions.setAutoRotate?.(false)
-  // O painel do HUD aparece com atividade do ponteiro e fica NA FRENTE do canvas
-  // — sem escondê-lo, o arrasto do manche 3D (passo 7) acerta DOM, não a cena.
-  window.__msx.hud?.setChromeVisible(false)
-  window.__msx.interactions.setPower(true)
-})
-
-const insert = () =>
-  page.evaluate(() => window.__msx.interactions.insertCartridge('A', 'arcade-vermelho'))
+await page.getByRole('button', { name: 'Jogar Super Cósmico' }).tap()
+const touch = (code) => page.locator(`.hud__pad [data-key="${code}"]`).tap()
 /**
  * Segura a tecla por 250 ms via eventos de teclado do host (o caminho capturado
  * pela camada de interação). O `tapKey` de 90 ms entrega ~50 ms de tecla ao MSX
@@ -48,8 +34,6 @@ const tap = async (code) => {
   await page.keyboard.up(code)
 }
 
-// A rota WebMSX só sobe quando há trabalho para ela: inserir primeiro.
-await insert()
 await page.waitForFunction(
   () => window.__msx.interactions.getState().emulator === 'webmsx',
   null,
@@ -132,20 +116,14 @@ const check = (name, ok, detail) => {
 }
 
 // 1. Splash do cartucho: texto sem paredes, estável entre duas leituras (impressão
-// concluída e CHGET já esperando). Re-inserir continua como recuperação.
+// concluída e CHGET já esperando).
 let lastInk = -1
 const splashReady = (s) => {
   const stable = ink(s) === lastInk
   lastInk = ink(s)
   return ink(s) > 1500 && wallRows(s) === 0 && stable
 }
-let splash = await waitState('splash', splashReady, 10_000)
-if (splash === null) {
-  console.log('  · splash não apareceu — re-inserindo o cartucho')
-  await insert()
-  lastInk = -1
-  splash = await waitState('splash', splashReady, 12_000)
-}
+const splash = await waitState('splash', splashReady, 10_000)
 check('splash do jogo visível', splash !== null, splash ? `ink=${ink(splash)}` : 'timeout')
 if (splash === null) {
   await browser.close()
@@ -153,17 +131,10 @@ if (splash === null) {
 }
 
 // 2. Começar: espaço → campo com as paredes horizontais, depois da janela em que o
-// C-BIOS ainda não registra teclas (ver cabeçalho). Se a tela não transita, tenta de novo.
+// C-BIOS ainda não registra teclas (ver cabeçalho).
 await page.waitForTimeout(2_000)
-await tap('Space')
-let field = await waitState('field', (s) => wallRows(s) >= 2, 4_000)
-if (field === null) {
-  console.log('  · campo não apareceu — re-inserindo e tentando de novo')
-  await insert()
-  await waitState('splash2', (s) => ink(s) > 1500 && wallRows(s) === 0, 12_000)
-  await tap('Space')
-  field = await waitState('field', (s) => wallRows(s) >= 2, 4_000)
-}
+await touch('Space')
+const field = await waitState('field', (s) => wallRows(s) >= 2, 4_000)
 check('campo com paredes', field !== null, field ? `wallRows=${wallRows(field)}` : 'timeout')
 if (field === null) {
   await browser.close()
@@ -186,13 +157,19 @@ check('fim de jogo congela a tela', diffOf(over1, over2, 'rows') === 0, `diff=${
 check('fim de jogo mantém as paredes', wallRows(over2) >= 2, `wallRows=${wallRows(over2)}`)
 
 // 5. Reinício: tecla → campo redesenhado (a linha de FIM DE JOGO some).
-await tap('Space')
+await touch('Space')
 const restarted = await waitState(
   'restart',
   (s) => wallRows(s) >= 2 && diffOf(s, over2, 'rows') > 0,
   4_000,
 )
 check('reinicia a partida', restarted !== null)
+await touch('ArrowDown')
+const turning = await waitState('turn', (s) => restarted && diffOf(s, restarted, 'rows') > 0, 1_000, 40)
+await page.waitForTimeout(300)
+const turned = await scan()
+check('direcional por toque vira a sonda', turning !== null && wallRows(turned) >= 2 &&
+  diffOf(turning, turned, 'rows') > 0 && diffOf(turning, turned, 'cols') === 0)
 
 // 6. Morrer com a seta AINDA pressionada — o caso comum. O auto-repeat da BIOS
 // reenfileira caracteres depois de um KILBUF isolado; a ROM espera o direcional
@@ -221,7 +198,10 @@ check('reinicia após soltar a seta', afterHold !== null)
 // 7. O manche 3D pilota o jogo: arrastar o stick para baixo vira a sonda para
 // baixo. Rumo horizontal não muda somas por LINHA (baseline zero), então
 // qualquer rowDiff após o arrasto prova movimento vertical vindo do joystick.
+await page.setViewportSize({ width: 1280, height: 720 })
+await page.waitForFunction(() => Math.abs(window.__msx.engine.camera.aspect - 1280 / 720) < 0.001)
 const stick = await page.evaluate(() => {
+  window.__msx.hud.setChromeVisible(false)
   let found = null
   window.__msx.scene.traverse((o) => {
     if (found === null && o.userData?.partId === 'joystick-stick') found = o

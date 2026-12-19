@@ -109,7 +109,9 @@ export class Engine {
   private frames = 0
   private pendingReady = false
   private ready = false
-  private renderFailure: unknown = null
+  private renderFailed = false
+  private contextLost = false
+  private onInterrupted: (() => void) | null = null
   /** Frames explicitly requested by `requestRender` that must still be presented. */
   private framesRequested = 0
   private lastRafAt = 0
@@ -174,6 +176,7 @@ export class Engine {
     this.renderer.setClearColor(0x08080a, 1)
     // Um contexto restaurado volta com todos os render targets vazios: sombra e quadro
     // precisam ser redesenhados ou a cena congelada fica preta.
+    canvas.addEventListener('webglcontextlost', this.onContextLost)
     canvas.addEventListener('webglcontextrestored', this.onContextRestored)
 
     this.scene = new THREE.Scene()
@@ -358,13 +361,18 @@ export class Engine {
     this.readyCallbacks.push(callback)
   }
 
+  /** The application owns the recovery UI. A recoverable loss re-arms onReady. */
+  onRenderInterrupted(callback: () => void): void {
+    this.onInterrupted = callback
+  }
+
   get isReady(): boolean {
     return this.ready
   }
 
   /** False after an unrecoverable renderer or post-processing failure. */
   get isHealthy(): boolean {
-    return this.renderFailure === null
+    return !this.renderFailed
   }
 
   get lastPresentedAt(): number {
@@ -399,6 +407,8 @@ export class Engine {
     this.readyCallbacks.length = 0
     this.resizeCallbacks.length = 0
     this.frameCallbacks.length = 0
+    this.onInterrupted = null
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.renderer.dispose()
     this.renderer.domElement.remove()
@@ -409,6 +419,7 @@ export class Engine {
   private readonly tick = (): void => {
     if (!this.running) return
     this.rafId = requestAnimationFrame(this.tick)
+    if (this.contextLost) return
     const tickAt = performance.now()
     if (this.lastRafAt > 0) {
       this.presentationBudgetMs = Math.min(
@@ -503,9 +514,11 @@ export class Engine {
       if (this.pipeline) this.pipeline.render(presentationDt)
       else this.renderer.render(this.scene, this.camera)
     } catch (error) {
-      this.renderFailure = error
+      this.renderFailed = true
+      this.ready = false
       console.error('[Engine] erro de renderização:', error)
       this.stop()
+      this.onInterrupted?.()
       return
     }
 
@@ -546,7 +559,16 @@ export class Engine {
     this.cameraSnapshotValid = true
   }
 
+  private readonly onContextLost = (): void => {
+    if (this.contextLost || this.renderFailed) return
+    this.contextLost = true
+    this.frames = 0
+    this.ready = this.pendingReady = false
+    this.onInterrupted?.()
+  }
+
   private readonly onContextRestored = (): void => {
+    this.contextLost = false
     this.renderer.shadowMap.needsUpdate = true
     this.requestRender(2)
   }

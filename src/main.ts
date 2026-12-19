@@ -248,6 +248,8 @@ class ApplicationOwner {
   private hud: HudHandle | null = null
   private adaptive: AdaptiveQualityHandle | null = null
   private disposed = false
+  private recoveryTimer: number | undefined
+  private recoveryDialog: HTMLDialogElement | null = null
 
   readonly cameraHandle = (pose: CameraPose): void => {
     if (!this.disposed) this.engine.cameraRig.jumpTo(pose)
@@ -256,7 +258,53 @@ class ApplicationOwner {
   constructor(
     readonly engine: Engine,
     readonly materials: ManagedMaterialLibrary,
-  ) {}
+  ) {
+    engine.onRenderInterrupted(() => {
+      window.__msxReady = false
+      const controls = window.__msx?.engine === engine ? window.__msx.interactions : null
+      controls?.setInputSuspended(true)
+      window.clearTimeout(this.recoveryTimer)
+      if (!engine.isHealthy) {
+        this.showRecovery()
+        return
+      }
+      // Give a transient GPU reset time to recover. A restored context alone
+      // is insufficient — wait for a new frame to reach the compositor.
+      this.recoveryTimer = window.setTimeout(() => this.showRecovery(), 5000)
+      engine.onReady(() => {
+        this.clearRecovery()
+        controls?.setInputSuspended(false)
+        if (window.__msx?.engine === engine) window.__msxReady = true
+      })
+    })
+  }
+
+  private showRecovery(): void {
+    if (this.recoveryDialog) return
+    const dialog = document.createElement('dialog')
+    dialog.id = 'graphics-recovery'
+    dialog.setAttribute('role', 'dialog')
+    dialog.setAttribute('aria-labelledby', 'graphics-message')
+    dialog.addEventListener('cancel', (event) => event.preventDefault())
+    const message = document.createElement('p')
+    message.id = 'graphics-message'
+    message.textContent = 'A cena 3D parou de responder. Se recarregar, você perderá a partida e precisará abrir novamente qualquer ROM local.'
+    const reload = document.createElement('button')
+    reload.type = 'button'
+    reload.textContent = 'Recarregar página'
+    reload.addEventListener('click', () => window.location.reload())
+    dialog.append(message, reload)
+    document.body.append(dialog)
+    this.recoveryDialog = dialog
+    dialog.showModal()
+  }
+
+  private clearRecovery(): void {
+    window.clearTimeout(this.recoveryTimer)
+    this.recoveryDialog?.close()
+    this.recoveryDialog?.remove()
+    this.recoveryDialog = null
+  }
 
   get isDisposed(): boolean {
     return this.disposed
@@ -288,6 +336,7 @@ class ApplicationOwner {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.clearRecovery()
 
     try {
       this.hud?.dispose()
