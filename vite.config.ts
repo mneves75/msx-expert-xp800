@@ -1,3 +1,4 @@
+import { packLights } from './tools/pack-lights.mjs'
 import { defineConfig } from 'vite'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -24,6 +25,12 @@ function appCommit(): string {
 
 export default defineConfig({
   plugins: [{
+    name: 'pack-area-lights',
+    apply: 'build',
+    transform(source, id) {
+      if (id.endsWith('/lights/RectAreaLightTexturesLib.js')) return packLights(source)
+    },
+  }, {
     name: 'build-version',
     transformIndexHtml: () => [
       { tag: 'meta', attrs: { name: 'application-version', content: version }, injectTo: 'head' },
