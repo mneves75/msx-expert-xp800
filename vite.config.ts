@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { packLights } from './tools/pack-lights.mjs'
 import { defineConfig } from 'vite'
 import { execFileSync } from 'node:child_process'
@@ -24,7 +25,16 @@ function appCommit(): string {
 }
 
 export default defineConfig({
+  optimizeDeps: { exclude: ['n8ao'] },
   plugins: [{
+    name: 'procedural-ao-noise',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (id === './BlueNoise.js' && importer?.includes('/n8ao/src/')) {
+        return fileURLToPath(new URL('./src/textures/aoNoise.ts', import.meta.url))
+      }
+    },
+  }, {
     name: 'pack-area-lights',
     apply: 'build',
     transform(source, id) {
