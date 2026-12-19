@@ -5,6 +5,8 @@ import {
   disposeTextureCache,
   dustAccumulationAsync,
   microScratchesAsync,
+  releaseSurfaceFields,
+  retainedFieldBytes,
   silkscreenDecal,
   type SurfaceOptions,
 } from './procedural.ts'
@@ -113,12 +115,24 @@ export async function verifyProceduralTextures(): Promise<TextureCheckResult> {
 
     const draw = (ctx: CanvasRenderingContext2D): void => ctx.fillRect(4, 4, 24, 24)
     const shared = { width: 32, height: 32, cacheKey: 'cache-check', wear: 0.2 }
-    const first = silkscreenDecal(draw, { ...shared, ink: '#ffffff', seed: 1 })
-    const same = silkscreenDecal(draw, { ...shared, ink: '#ffffff', seed: 1 })
-    const otherInk = silkscreenDecal(draw, { ...shared, ink: '#000000', seed: 1 })
-    const otherSeed = silkscreenDecal(draw, { ...shared, ink: '#ffffff', seed: 2 })
-    if (first !== same || first === otherInk || first === otherSeed) {
-      throw new Error('Cache de serigrafia não separa tinta e semente corretamente.')
+    const distinct = new Set()
+    for (const ink of ['#ffffff', '#000000']) {
+      for (const seed of [1, 2]) {
+        for (const delta of [{}, { width: 16 }, { height: 16 }, { wear: 0 }, { relief: 1 }, { gloss: 0 }]) {
+          const options = { ...shared, ink, seed, ...delta }
+          const decal = silkscreenDecal(draw, options)
+          if (distinct.has(decal) || decal !== silkscreenDecal(draw, { ...options })) {
+            throw new Error(`Chave de serigrafia inválida: ${JSON.stringify(options)}`)
+          }
+          distinct.add(decal)
+        }
+      }
+    }
+
+    releaseSurfaceFields()
+    releaseSurfaceFields()
+    if (retainedFieldBytes() !== 0 || await caseSurfaceMapsAsync(CASE_SPEC) !== caseMaps) {
+      throw new Error('Liberar campos intermediários deve preservar os mapas prontos.')
     }
 
     return { hashes, generationMs }

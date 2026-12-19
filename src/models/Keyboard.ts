@@ -1703,6 +1703,11 @@ export class KeyboardModule implements SceneModule {
         }
         key.velocity += (-2 * omega * key.velocity - omega * omega * delta) * step
         key.travel += key.velocity * step
+        // A 55 Hz a integração é estável, mas ainda pode ultrapassar o batente.
+        if (key.travel < 0 || key.travel > KEY_TRAVEL) {
+          key.travel = key.travel < 0 ? 0 : KEY_TRAVEL
+          key.velocity = 0
+        }
       }
       this.writeInstance(key)
       if (settled) this.activeKeys.delete(key)
