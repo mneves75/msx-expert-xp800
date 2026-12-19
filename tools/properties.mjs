@@ -143,6 +143,125 @@ export async function verifyProperties(page) {
         quality.dispose()
       }
     }
+
+    // InputOwnership (TLA+ bug): joystick press/drag while inputSuspended must not
+    // populate joystickKeys or leak stuck keys into msxKeyOwners on resume.
+    const suspendedInput = createInteractions({})
+    const suspendedDowns = []
+    suspendedInput.sendKey = (code, down) => suspendedDowns.push(`${code}:${down}`)
+    try {
+      suspendedInput.setInputSuspended(true)
+      suspendedInput.onPress({ partId: 'joystick-button-a' })
+      suspendedInput.onPress({ partId: 'joystick-stick' })
+      suspendedInput.onDrag({ partId: 'joystick-stick' }, 180, -180)
+      requireState(suspendedInput.joystickKeys.size === 0, 'joystickKeys mutated while suspended')
+      requireState(suspendedDowns.length === 0, `suspended joystick sent ${suspendedDowns}`)
+      suspendedInput.onRelease({ partId: 'joystick-button-a' }, false)
+      suspendedInput.onRelease({ partId: 'joystick-stick' }, true)
+      suspendedInput.setInputSuspended(false)
+      requireState(suspendedInput.joystickKeys.size === 0 && suspendedDowns.length === 0, 'suspended joystick leaked after resume')
+    } finally {
+      suspendedInput.dispose()
+    }
+
+    // LocalRom validation boundaries (empty, missing AB, valid AB at 0/0x4000/0x8000, >2MB).
+    const romInput = createInteractions({})
+    try {
+      requireState(!romInput.loadLocalRom(new Uint8Array(0), 'empty.rom'), 'accepted empty ROM')
+      requireState(!romInput.loadLocalRom(new Uint8Array(32), 'bad.rom'), 'accepted ROM without AB header')
+      requireState(!romInput.loadLocalRom(new Uint8Array(2 * 1024 * 1024 + 1), 'big.rom'), 'accepted >2MB ROM')
+      for (const offset of [0, 0x4000, 0x8000]) {
+        const bytes = new Uint8Array(offset + 0x10)
+        bytes[offset] = 0x41
+        bytes[offset + 1] = 0x42
+        requireState(romInput.loadLocalRom(bytes, `ok-${offset}.rom`), `rejected valid AB ROM at ${offset}`)
+      }
+      // Reloading a seated generic cartridge while powered must route through
+      // generation-checked applyCartridge (not raw screen.insertCartridge).
+      let resolvedInsert = null
+      let appliedCalled = 0
+      romInput.slots.set('A', {
+        slot: 'A', phase: 'inserido', romId: 'preto-generico',
+        cartridge: null, mouth: null, hovered: false,
+        flap: { drive() {} }, insertion: { push() {} }, approach: { snap() {} },
+      })
+      romInput.powerOn = true
+      romInput.screenRunning = true
+      romInput.screenGeneration = 2
+      romInput.screen = {
+        kind: 'webmsx',
+        setLocalRom() {},
+        insertCartridge: () => new Promise(resolve => { appliedCalled++; resolvedInsert = resolve }),
+        ejectCartridge() {},
+        stop() {},
+        dispose() {},
+      }
+      const reloadBytes = new Uint8Array(32)
+      reloadBytes[0] = 0x41; reloadBytes[1] = 0x42
+      requireState(romInput.loadLocalRom(reloadBytes, 'reload.rom'), 'reload rejected')
+      requireState(appliedCalled === 1, 'reload skipped insertCartridge')
+      // Bump generation before completion: stale promise must NOT overwrite appliedCartridges.
+      romInput.screenGeneration = 3
+      resolvedInsert()
+      await Promise.resolve()
+      await Promise.resolve()
+      requireState(romInput.appliedCartridges.get('A') === null, 'stale reload clobbered appliedCartridges')
+    } finally {
+      romInput.dispose()
+    }
+
+    // Spring 3 damping regimes (under, critical, over) converge monotonically/bounded across frame rates.
+    const { Spring, HingeFlap, catenary } = await import('/src/interaction/Physics.ts')
+    for (const zeta of [0.35, 1, 2.2]) {
+      for (const hz of [12, 60, 240]) {
+        const spring = new Spring({ omega: 40, zeta, value: 0, target: 1 })
+        for (let i = 0; i < hz * 2; i++) spring.step(1 / hz)
+        requireState(Number.isFinite(spring.value) && Math.abs(spring.value - 1) < 0.02,
+          `spring zeta=${zeta} hz=${hz} landed at ${spring.value}`)
+      }
+    }
+
+    // HingeFlap across 13 frame rates + stalled frame reset (historical cover release bug).
+    for (const hz of [5, 15, 24, 30, 50, 51, 54, 55, 60, 90, 120, 144, 240]) {
+      const flap = new HingeFlap({ maxAngle: 1.4 })
+      flap.drive(1.1)
+      for (let i = 0; i < hz * 2; i++) flap.step(1 / hz)
+      flap.release()
+      for (let i = 0; i < hz * 4; i++) flap.step(1 / hz)
+      requireState(flap.angle >= 0 && flap.angle <= 1.4 && flap.angle < 0.02,
+        `flap ${hz} Hz stuck at ${flap.angle}`)
+      flap.drive(1.0)
+      flap.step(5) // stalled frame must stay finite & bounded
+      requireState(Number.isFinite(flap.angle) && flap.angle >= 0 && flap.angle <= 1.4,
+        `flap stalled frame invalid: ${flap.angle}`)
+    }
+
+    // catenary(): low slack, vertical drop, and reversed endpoints stay finite with fixed endpoints.
+    const { Vector3 } = await import('/node_modules/.vite/deps/three.js')
+    for (const [a, b, slack] of [
+      [[0, 0, 0], [0.5, 0, 0], 0.002],
+      [[0, 0.5, 0], [0, 0, 0], 0.12],
+      [[0.4, 0.1, -0.2], [-0.3, 0.2, 0.3], 0.35],
+    ]) {
+      const start = new Vector3(...a)
+      const end = new Vector3(...b)
+      const pts = catenary(start, end, slack, 16)
+      requireState(pts.length === 16 && pts.every(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)),
+        `catenary produced non-finite points`)
+      requireState(pts[0].distanceTo(start) < 1e-6 && pts[15].distanceTo(end) < 1e-6,
+        `catenary moved endpoints`)
+    }
+
+    // aoNoise uniform histogram: every byte 0..255 occurs exactly 64× in each of the 4 channels.
+    const { default: noise } = await import('/src/textures/aoNoise.ts')
+    requireState(noise.length === 128 * 128 * 4, 'aoNoise length mismatch')
+    for (let ch = 0; ch < 4; ch++) {
+      const hist = new Uint16Array(256)
+      for (let i = 0; i < 128 * 128; i++) hist[noise[i * 4 + ch]]++
+      for (let v = 0; v < 256; v++) {
+        requireState(hist[v] === 64, `aoNoise ch${ch} val=${v} count=${hist[v]}`)
+      }
+    }
   })
-  console.log('✓ 256 modifier transitions, 27 tap bursts, both owner orders, 13 frame rates, 100 quality transitions')
+  console.log('✓ 256 modifier transitions, 27 tap bursts, owner orders, joystick suspension, LocalRom gen-guard, Spring/HingeFlap/catenary, 100 quality transitions, aoNoise histogram')
 }

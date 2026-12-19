@@ -266,6 +266,7 @@ class ApplicationOwner {
   private disposed = false
   private recoveryTimer: number | undefined
   private recoveryDialog: HTMLDialogElement | null = null
+  private recoveryArmed = false
 
   readonly cameraHandle = (pose: CameraPose): void => {
     if (!this.disposed) this.engine.cameraRig.jumpTo(pose)
@@ -287,7 +288,11 @@ class ApplicationOwner {
       // Give a transient GPU reset time to recover. A restored context alone
       // is insufficient — wait for a new frame to reach the compositor.
       this.recoveryTimer = window.setTimeout(() => this.showRecovery(), 5000)
+      if (this.recoveryArmed) return
+      this.recoveryArmed = true
       engine.onReady(() => {
+        this.recoveryArmed = false
+        if (this.disposed || !engine.isHealthy) return
         this.clearRecovery()
         controls?.setInputSuspended(false)
         if (window.__msx?.engine === engine) window.__msxReady = true
@@ -316,6 +321,7 @@ class ApplicationOwner {
   }
 
   private clearRecovery(): void {
+    this.recoveryArmed = false
     window.clearTimeout(this.recoveryTimer)
     this.recoveryDialog?.close()
     this.recoveryDialog?.remove()

@@ -559,8 +559,16 @@ export class Engine {
     this.cameraSnapshotValid = true
   }
 
+  get lifecycle(): 'idle' | 'running-warming' | 'ready' | 'context-lost' | 'fatal' | 'disposed' {
+    if (this.disposed) return 'disposed'
+    if (this.renderFailed) return 'fatal'
+    if (this.contextLost) return 'context-lost'
+    if (this.ready) return 'ready'
+    return this.running ? 'running-warming' : 'idle'
+  }
+
   private readonly onContextLost = (): void => {
-    if (this.contextLost || this.renderFailed) return
+    if (this.disposed || this.contextLost || this.renderFailed) return
     this.contextLost = true
     this.frames = 0
     this.ready = this.pendingReady = false
@@ -568,6 +576,7 @@ export class Engine {
   }
 
   private readonly onContextRestored = (): void => {
+    if (this.disposed || this.renderFailed || !this.contextLost) return
     this.contextLost = false
     this.renderer.shadowMap.needsUpdate = true
     this.requestRender(2)
