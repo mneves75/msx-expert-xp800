@@ -207,26 +207,25 @@ function normalize01(f: Field): void {
 }
 
 /** Desfoque box separável com wrap — suaviza o campo antes do Sobel. */
-function* blurField(f: Field, radius: number): Generator<void, void> {
-  if (radius < 1) return
+function* blurField(f: Field): Generator<void, void> {
   const { w, h, data } = f
   const tmp = new Float32Array(data.length)
-  const n = radius * 2 + 1
   for (let y = 0; y < h; y++) {
     yield
     const row = y * w
     for (let x = 0; x < w; x++) {
-      let s = 0
-      for (let k = -radius; k <= radius; k++) s += data[row + ((x + k + w) % w)] ?? 0
-      tmp[row + x] = s / n
+      const left = x === 0 ? w - 1 : x - 1
+      const right = x + 1 === w ? 0 : x + 1
+      tmp[row + x] = (data[row + left]! + data[row + x]! + data[row + right]!) / 3
     }
   }
   for (let y = 0; y < h; y++) {
     yield
+    const above = ((y + h - 1) % h) * w
+    const below = ((y + 1) % h) * w
+    const row = y * w
     for (let x = 0; x < w; x++) {
-      let s = 0
-      for (let k = -radius; k <= radius; k++) s += tmp[(((y + k + h) % h) * w) + x] ?? 0
-      data[y * w + x] = s / n
+      data[row + x] = (tmp[above + x]! + tmp[row + x]! + tmp[below + x]!) / 3
     }
   }
 }
@@ -419,7 +418,7 @@ function* pebbleHeightField(size: number, seed: number): Generator<void, Field> 
     // smoothstep nas células achata os topos e arredonda os vales → casca de laranja
     f.data[i] = 0.52 * smoothT(c) + 0.30 * smoothT(d) + 0.18 * m
   }
-  yield* blurField(f, 1)
+  yield* blurField(f)
   normalize01(f)
   return f
 }
@@ -593,7 +592,7 @@ function* dustAccumulationSteps(size: number, opts: DustOptions): Generator<void
       f.data[i] = clamp01(Math.pow(c, 2.1 - coverage) * 0.82 + g * 0.28 * c)
     }
     normalize01(f)
-    yield* blurField(f, 1)
+    yield* blurField(f)
     for (let i = 0; i < f.data.length; i++) f.data[i] = lo + (hi - lo) * clamp01(f.data[i] ?? 0)
     return yield* grayTexture(f, THREE.RepeatWrapping, false)
   })
@@ -670,7 +669,7 @@ function* decalMapsFromCanvas(
     height.data[i] = a
     rough.data[i] = 1 - a * gloss
   }
-  if (Math.min(w, h) >= 512) yield* blurField(height, 1)
+  if (Math.min(w, h) >= 512) yield* blurField(height)
 
   const map = new THREE.CanvasTexture(canvas)
   finishTexture(map, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping)
