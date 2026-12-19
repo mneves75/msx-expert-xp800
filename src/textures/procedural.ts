@@ -84,19 +84,23 @@ function* addValueNoise(f: Field, freq: number, amp: number, rng: () => number):
   for (let i = 0; i < lattice.length; i++) lattice[i] = rng()
 
   const { w, h, data } = f
+  const column = new Uint32Array(w)
+  const weight = new Float64Array(w)
+  for (let x = 0; x < w; x++) {
+    const fx = (x / w) * freq
+    column[x] = Math.floor(fx)
+    weight[x] = smoothT(fx - column[x]!)
+  }
   for (let y = 0; y < h; y++) {
     yield
     const fy = (y / h) * freq
-    const fy0 = Math.floor(fy)
-    const y0 = ((fy0 % freq) + freq) % freq
+    const y0 = Math.floor(fy)
     const y1 = (y0 + 1) % freq
-    const ty = smoothT(fy - fy0)
+    const ty = smoothT(fy - y0)
     for (let x = 0; x < w; x++) {
-      const fx = (x / w) * freq
-      const fx0 = Math.floor(fx)
-      const x0 = ((fx0 % freq) + freq) % freq
-      const x1 = (x0 + 1) % freq
-      const tx = smoothT(fx - fx0)
+      const x0 = column[x]!
+      const x1 = x0 + 1 === freq ? 0 : x0 + 1
+      const tx = weight[x]!
       const a = lattice[y0 * freq + x0] ?? 0
       const b = lattice[y0 * freq + x1] ?? 0
       const c = lattice[y1 * freq + x0] ?? 0
