@@ -1,5 +1,13 @@
 # XP-800 field notes · 2026-12-19
 
+## Production domain · v0.4.0
+
+- Connected [msx.mvneves.dev](https://msx.mvneves.dev/) to the existing production Worker. Confirmed all 12 public files match the release and the previous URL still works.
+- Chrome caught an analytics script that a plain HTTP request missed. Disabled injection only for this hostname using a [Cloudflare configuration rule](https://developers.cloudflare.com/rules/configuration-rules/settings/#disable-real-user-monitoring-rum). Retested with the original CSP and checked the main site's response stayed unchanged.
+- Verified that the staging release opens only its temporary URL. Unmodified staging stays offline. The release guard now rejects a missed staging edit even when production has `workers_dev` enabled.
+
+## Mobile play · v0.3.0
+
 [Plan and decision criteria](plans/006-mobile-play.md) · [Verification ledger](tests.json)
 
 - Fetched origin and fast-forward checked main at 8b0a918. Baseline version 0.2.4.

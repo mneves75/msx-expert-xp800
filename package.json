@@ -9,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/mneves75/msx-expert-xp800.git"
   },
-  "homepage": "https://msx-expert-xp800.mvneves.workers.dev",
+  "homepage": "https://msx.mvneves.dev",
   "bugs": "https://github.com/mneves75/msx-expert-xp800/issues",
   "engines": {
     "node": ">=22.19.0"

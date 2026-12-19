@@ -32,7 +32,7 @@ case "$target" in staging | production) ;; *) echo "$usage" >&2; exit 2 ;; esac
 [ "$#" -eq 1 ] || { echo "$usage" >&2; exit 2; }
 
 STAGING_URL="https://msx-expert-xp800-staging.mvneves.workers.dev"
-PRODUCTION_URL="https://msx-expert-xp800.mvneves.workers.dev"
+PRODUCTION_URL="https://msx.mvneves.dev"
 PAGE_PATH="/"
 PAGE_MARKER="Gradiente Expert XP-800"
 REFUSED_METHOD="OPTIONS"

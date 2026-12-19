@@ -48,7 +48,7 @@ set -euo pipefail
 usage="usage: scripts/release.sh <staging|production> [--check] [--dry-run] [--waive <gate>=<reason>]... [--yes]"
 
 STAGING_URL="https://msx-expert-xp800-staging.mvneves.workers.dev"
-PRODUCTION_URL="https://msx-expert-xp800.mvneves.workers.dev"
+PRODUCTION_URL="https://msx.mvneves.dev"
 # One gate per line: <name>=<command>. Each runs in the fresh checkout; --waive names one of these.
 # They mirror CI (.github/workflows/ci.yml) and AGENTS.md "Releases". `verify` runs lint, the
 # production build, the guard tests and the offline browser checks; `build` then rebuilds dist/
@@ -239,7 +239,8 @@ wrangler_env() {
     local config=wrangler.release.jsonc
     sed '/^[[:space:]]*"staging": {$/,/^[[:space:]]*}/s/^\([[:space:]]*"workers_dev": \)false,/\1true,/' \
       wrangler.jsonc > "$config"
-    grep -q '^[[:space:]]*"workers_dev": true,' "$config" || die "cannot enable the staging proof route"
+    # Production already has workers_dev enabled. Only a staging edit counts.
+    if cmp -s wrangler.jsonc "$config"; then die "cannot enable the staging proof route"; fi
     set -- "$@" --config "$config"
   fi
   # An explicit empty --env selects the top level even with CLOUDFLARE_ENV set.

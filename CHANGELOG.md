@@ -4,6 +4,10 @@ Notable changes are documented here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- Use [msx.mvneves.dev](https://msx.mvneves.dev/) for the XP-800 and production release checks. Existing Workers links still work.
+
 ## [0.4.0] — 2026-12-19
 
 ### Added

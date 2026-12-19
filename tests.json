@@ -1,4 +1,17 @@
 {
+  "domainVerification": {
+    "date": "2026-12-19",
+    "url": "https://msx.mvneves.dev/",
+    "liveTag": "v0.4.0",
+    "liveCommit": "989b58ae175eee3b0132c649149ac0d380d35ed9",
+    "matchingPublicFiles": 12,
+    "releaseGuardChecks": 103,
+    "productionChecks": 43,
+    "gameChecks": 12,
+    "browser": "Chrome via Playwright with public DNS resolution",
+    "before": "Chrome blocked an injected analytics script on the new host.",
+    "after": "No CSP violations before WebMSX. The two known WebMSX style violations remain. Staging has no public routes or schedules."
+  },
   "version": "0.3.0",
   "baseline": "8b0a918",
   "testedCode": "a987612f2c8b6f1fe9a4d7e970b172c9c0fb5518",

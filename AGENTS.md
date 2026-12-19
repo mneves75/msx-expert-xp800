@@ -184,6 +184,13 @@ Keep the independent report and record for the exact target and source tree.
 The tag binds the decision digest to the verified release. A build waiver
 cannot replace the security decision.
 
+Production checks target `https://msx.mvneves.dev`. Keep the custom domain on the
+top-level Worker and `env.staging.routes` empty. Keep the old production
+`workers.dev` address active for existing links.
+The zone configuration rule for this exact host sets `disable_rum` to true.
+Keep the browser probe in production checks. A plain HTTP client can miss
+analytics injection that violates the script policy in Chrome.
+
 Staging defaults to no public URL. Only the staging release checkout enables
 `workers.dev` for live checks. After production proof run
 `node node_modules/wrangler/bin/wrangler.js triggers deploy --env staging`
