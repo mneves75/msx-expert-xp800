@@ -647,7 +647,12 @@ await mobilePage.evaluate(() => {
   window.__restoreMobileTyped = () => { screen.sendKey = original }
 })
 await mobilePage.keyboard.press('Space', { delay: 120 })
-await mobilePage.waitForTimeout(600)
+// The engine samples the key on a frame. Keep the spy until that stroke ends,
+// even when a software frame takes longer than the physical key press.
+await mobilePage.waitForFunction(
+  () => window.__mobileTyped.some(([code, down]) => code === 'Space' && !down),
+  null, { timeout: ANIMATION_TIMEOUT },
+)
 const mobileShortcutExit = await mobilePage.evaluate(() => {
   window.__restoreMobileTyped()
   return {
