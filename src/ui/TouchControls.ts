@@ -56,8 +56,8 @@ export class TouchControls {
 
   update(state: InteractionsState, visible: boolean): void {
     const empty = !state.slotA && !state.slotB
-    this.play.hidden = !visible || !empty
-    this.pad.hidden = !visible || empty || !state.power.on || state.emulator !== 'webmsx'
+    this.play.toggleAttribute('hidden', !visible || !empty)
+    this.pad.toggleAttribute('hidden', !visible || empty || !state.power.on || state.emulator !== 'webmsx')
     if (this.pad.hidden) this.releaseAll()
   }
 

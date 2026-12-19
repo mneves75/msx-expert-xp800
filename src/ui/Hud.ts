@@ -1,4 +1,5 @@
 import './hud.css'
+import { ariaKeyshortcuts, formatShortcut } from '@ui-sdk/core/shortcuts'
 import { TouchControls } from './TouchControls'
 import {
   LOCAL_ROM_MAX_BYTES,
@@ -132,7 +133,8 @@ function actionButton(label: string, shortcut: string | null): HTMLButtonElement
   button.type = 'button'
   button.appendChild(el('span', 'hud__btn-label', label))
   if (shortcut !== null) {
-    const key = el('span', 'hud__btn-key', shortcut)
+    const key = el('span', 'hud__btn-key', formatShortcut(shortcut))
+    button.setAttribute('aria-keyshortcuts', ariaKeyshortcuts(shortcut))
     // O atalho é decoração: o leitor de tela já recebe o rótulo (e o aria-label).
     key.setAttribute('aria-hidden', 'true')
     button.appendChild(key)
@@ -285,11 +287,11 @@ class Hud implements HudHandle {
     // ── Grupo: energia + sistema ──────────────────────────────────────────────
     const powerGroup = group(TXT.groupPower, 'energia')
     const powerStack = el('div', 'hud__stack')
-    this.powerButton = actionButton(TXT.turnOn, `${this.alt} L`)
+    this.powerButton = actionButton(TXT.turnOn, 'alt+L')
     this.powerButton.classList.add('hud__btn--primary')
     // Alt+L aciona; Alt+P leva o foco do teclado até aqui (entrada do painel).
     this.powerButton.setAttribute('aria-keyshortcuts', 'Alt+L Alt+P')
-    const resetButton = actionButton(TXT.reset, `${this.alt} R`)
+    const resetButton = actionButton(TXT.reset, 'alt+R')
     resetButton.title = TXT.resetHint
     resetButton.setAttribute('aria-label', `${TXT.reset} — ${TXT.resetHint}`)
     powerStack.append(this.powerButton, resetButton)
@@ -346,10 +348,10 @@ class Hud implements HudHandle {
       legendRow(TXT.legendZoom, TXT.legendZoomFine, TXT.legendZoomCoarse),
     )
     const viewStack = el('div', 'hud__stack')
-    const resetViewButton = actionButton(TXT.resetView, `${this.alt} V`)
-    this.wireframeButton = toggleButton(TXT.wireframe, `${this.alt} W`)
-    this.xrayButton = toggleButton(TXT.xray, `${this.alt} X`)
-    this.autoRotateButton = toggleButton(TXT.autoRotate, `${this.alt} G`)
+    const resetViewButton = actionButton(TXT.resetView, 'alt+V')
+    this.wireframeButton = toggleButton(TXT.wireframe, 'alt+W')
+    this.xrayButton = toggleButton(TXT.xray, 'alt+X')
+    this.autoRotateButton = toggleButton(TXT.autoRotate, 'alt+G')
     viewStack.append(
       resetViewButton,
       this.wireframeButton,
@@ -454,7 +456,7 @@ class Hud implements HudHandle {
     select.hidden = true
     select.setAttribute('aria-label', `Escolher o cartucho do slot ${slot}`)
 
-    const insert = actionButton(TXT.insert, `${this.alt} ${slot}`)
+    const insert = actionButton(TXT.insert, `alt+${slot}`)
     insert.setAttribute('aria-label', `${TXT.insert} no slot ${slot}`)
     insert.addEventListener('click', () => {
       this.insertCartridge(slot)
@@ -462,6 +464,7 @@ class Hud implements HudHandle {
 
     const eject = actionButton(TXT.eject, null)
     eject.classList.add('hud__btn--compact')
+    eject.setAttribute('aria-keyshortcuts', ariaKeyshortcuts(`alt+${slot}`))
     eject.setAttribute('aria-label', `${TXT.eject} o cartucho do slot ${slot}`)
     eject.addEventListener('click', () => {
       this.ejectCartridge(slot)
@@ -783,9 +786,10 @@ class Hud implements HudHandle {
       setAttr(cell, 'data-tone', cartridge === null ? 'off' : 'live')
       const controls = this.slotControls[slot]
       // Ejetar só faz sentido com cartucho dentro; trocar exige ejetar antes.
-      controls.eject.disabled = cartridge === null
-      controls.insert.disabled = cartridge !== null
-      controls.select.disabled = cartridge !== null
+      const occupied = cartridge !== null
+      controls.eject.toggleAttribute('disabled', !occupied)
+      controls.insert.toggleAttribute('disabled', occupied)
+      controls.select.toggleAttribute('disabled', occupied)
       // Desabilitar o botão sob o foco jogaria o foco no <body> e quebraria a
       // navegação por teclado: passamos o foco para o par que acabou de habilitar.
       if (focused === controls.insert && controls.insert.disabled) controls.eject.focus()
@@ -811,7 +815,7 @@ class Hud implements HudHandle {
     setAttr(this.autoRotateButton, 'aria-pressed', this.state.autoRotate ? 'true' : 'false')
 
     const { note, error } = this.state
-    this.toast.hidden = note === null
+    this.toast.toggleAttribute('hidden', note === null)
     setText(this.toast, note ?? '')
     setAttr(this.toast, 'data-tone', error === undefined ? 'info' : 'alert')
 
