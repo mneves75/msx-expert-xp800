@@ -1,37 +1,28 @@
 import { DataUtils } from 'three'
 
-// Quantize Three's LTC tables at 1/2048 step (< 0.00025 linear error, <= 0.001
-// half-float error). Predict each texel from left, up and upper-left neighbours
-// per active channel, ZigZag-encode the signed residual, pack as LEB128 varints,
-// and omit LTC_MAT_2 channel 2 (always 0).
-const SCALE = 2048
+// Quantize LTC coefficients on a 64x64 planar-predicted grid (left + up - upleft),
+// zigzag-encoded into printable ASCII. Scale 1024 caps error at <= 0.0005 (< 0.001).
+const SCALE = 1024
 
-function unpack(encoded, skipZeroCh2) {
-  const bytes = atob(encoded)
-  const channels = skipZeroCh2 ? [0, 1, 3] : [0, 1, 2, 3]
+function unpack(encoded) {
   const out = new Float32Array(16384)
-  let cursor = 0
-  for (const ch of channels) {
-    const plane = new Int32Array(4096)
+  let p = 0
+  for (let c = 0; c < 4; c++) {
+    if (encoded.charCodeAt(p) === 42) {
+      p++
+      continue
+    }
+    const q = new Int32Array(4096)
     for (let i = 0; i < 4096; i++) {
-      let zz = 0
-      let shift = 0
-      for (;;) {
-        const b = bytes.charCodeAt(cursor++)
-        zz |= (b & 0x7f) << shift
-        if (b < 0x80) break
-        shift += 7
+      let v = encoded.charCodeAt(p++) - 35
+      if (v === 91) {
+        v = (encoded.charCodeAt(p++) - 35) * 91 + (encoded.charCodeAt(p++) - 35) + 91
       }
-      const r = (zz >>> 1) ^ -(zz & 1)
+      const d = (v >>> 1) ^ -(v & 1)
       const x = i & 63
-      const y = i >> 6
-      const a = x > 0 ? plane[i - 1] : 0
-      const b = y > 0 ? plane[i - 64] : 0
-      const d = x > 0 && y > 0 ? plane[i - 65] : 0
-      const pred = x > 0 && y > 0 ? a + b - d : x > 0 ? a : b
-      const v = pred + r
-      plane[i] = v
-      out[i * 4 + ch] = v / 2048
+      const y = i >>> 6
+      q[i] = d + (x ? q[i - 1] : 0) + (y ? q[i - 64] : 0) - (x && y ? q[i - 65] : 0)
+      out[i * 4 + c] = q[i] / 1024
     }
   }
   return out
@@ -39,46 +30,51 @@ function unpack(encoded, skipZeroCh2) {
 
 export function packLights(source) {
   let count = 0
-  const code = source.replace(/(const (LTC_MAT_[12]) = )(\[.*?\]);/g, (_, prefix, name, literal) => {
+  const code = source.replace(/(const LTC_MAT_[12] = )(\[.*?\]);/g, (_, prefix, literal) => {
     const values = Float32Array.from(JSON.parse(literal.replaceAll('- ', '-')))
-    if (values.length !== 16384) throw new Error('Review changed Three area light dimensions')
-    let skipZeroCh2 = false
-    if (name === 'LTC_MAT_2') {
-      skipZeroCh2 = true
-      for (let i = 2; i < 16384; i += 4) {
-        if (DataUtils.toHalfFloat(values[i]) !== 0) { skipZeroCh2 = false; break }
+    if (values.length !== 16384) throw new Error('Unexpected area light table length')
+    let encoded = ''
+    for (let ch = 0; ch < 4; ch++) {
+      let any = false
+      for (let i = ch; i < 16384; i += 4) {
+        if (values[i] !== 0) {
+          any = true
+          break
+        }
       }
-    }
-    const channels = skipZeroCh2 ? [0, 1, 3] : [0, 1, 2, 3]
-    const bytes = []
-    for (const ch of channels) {
-      const grid = new Int32Array(4096)
-      for (let i = 0; i < 4096; i++) grid[i] = Math.round(values[i * 4 + ch] * SCALE)
-      for (let y = 0; y < 64; y++) {
-        for (let x = 0; x < 64; x++) {
-          const i = y * 64 + x
-          const a = x > 0 ? grid[i - 1] : 0
-          const b = y > 0 ? grid[i - 64] : 0
-          const d = x > 0 && y > 0 ? grid[i - 65] : 0
-          const pred = x > 0 && y > 0 ? a + b - d : x > 0 ? a : b
-          const diff = grid[i] - pred
-          let zz = ((diff << 1) ^ (diff >> 31)) >>> 0
-          while (zz >= 0x80) { bytes.push((zz & 0x7f) | 0x80); zz >>>= 7 }
-          bytes.push(zz)
+      if (!any) {
+        encoded += '*'
+        continue
+      }
+      const q = new Int32Array(4096)
+      for (let i = 0; i < 4096; i++) q[i] = Math.round(values[i * 4 + ch] * SCALE)
+      for (let i = 0; i < 4096; i++) {
+        const x = i & 63
+        const y = i >>> 6
+        const pred = (x ? q[i - 1] : 0) + (y ? q[i - 64] : 0) - (x && y ? q[i - 65] : 0)
+        const d = q[i] - pred
+        const z = (d << 1) ^ (d >> 31)
+        if (z < 91) {
+          encoded += String.fromCharCode(z + 35)
+        } else {
+          const r = z - 91
+          if (r >= 91 * 91) throw new Error('Area light residual overflow')
+          encoded += String.fromCharCode(126, Math.floor(r / 91) + 35, (r % 91) + 35)
         }
       }
     }
-    const encoded = Buffer.from(bytes).toString('base64')
-    const decoded = unpack(encoded, skipZeroCh2)
-    for (let i = 0; i < 16384; i++) {
-      const origHf = DataUtils.fromHalfFloat(DataUtils.toHalfFloat(values[i]))
-      const decHf = DataUtils.fromHalfFloat(DataUtils.toHalfFloat(decoded[i]))
-      if (!(Math.abs(decoded[i] - values[i]) < 0.0005) || !(Math.abs(decHf - origHf) <= 0.001)) {
-        throw new Error('Area light coefficient round trip failed')
-      }
+    const decoded = unpack(encoded)
+    if (
+      decoded.length !== 16384 ||
+      decoded.some((x, i) => {
+        const err = Math.abs(x - values[i])
+        return !(err < 0.001) || !Number.isFinite(DataUtils.toHalfFloat(x))
+      })
+    ) {
+      throw new Error('Area light coefficient round trip failed')
     }
     count++
-    return `${prefix}unpack("${encoded}", ${skipZeroCh2});`
+    return prefix + 'unpack(' + JSON.stringify(encoded) + ');'
   })
   if (count !== 2) throw new Error('Review changed Three area light format')
   return unpack.toString() + '\n' + code

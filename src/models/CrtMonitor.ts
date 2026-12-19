@@ -934,7 +934,7 @@ function attachScreenShader(material: THREE.MeshBasicMaterial, uniforms: ScreenU
     shader.uniforms['uRasterCorner'] = uniforms.uRasterCorner
     shader.uniforms['uDeadFloor'] = uniforms.uDeadFloor
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', `${SCREEN_UNIFORMS}\nvoid main() {`)
+      .replace(/void main\s*\(\s*\)\s*\{/, `${SCREEN_UNIFORMS}\nvoid main() {`)
       .replace('#include <map_fragment>', `#include <map_fragment>${SCREEN_PATCH}`)
   }
   material.customProgramCacheKey = () => 'crt-screen-v3'

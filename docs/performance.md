@@ -1,5 +1,53 @@
 # Startup, transfer and frame pacing
 
+## 0.6.0 compared with 0.5.0, 0.4.1, 0.4.0 and 0.3.0
+
+Local production preview (`pnpm preview`, 1440×900, five cold Chrome runs, gzip):
+
+| Check | 0.3.0 | 0.4.0 | 0.4.1 | 0.5.0 (`8cf1b91`) | 0.6.0 (local) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop HTTP combined (incl. sent) | 577,800 B (live) | 500,537 B (live) / 488,968 B (local) | 409,948 B (live) / 396,481 B (local) | 305,766 B (local) | **253,462 B** |
+| Desktop HTTP requests | 7 | 7 | 7 | 4 | **4** |
+| Mobile game `firstParty` (excl. WebMSX) | — | — | unsplit (1,056,111 B total) | — | **274,031 B** |
+| Median desktop `__msxReady` | 2,942 ms (local) | 1,530 ms (local) | 1,506 ms (live) | 1,366.7 ms (local) | **1,370.4 ms** |
+| First contentful paint | 48 ms | 44 ms | 36 ms | 40 ms | **36 ms** |
+
+Versus the `v0.3.0` live desktop baseline (`577,800 B`), cold desktop transfer fell
+**56.1%** and first-party mobile game transfer (excluding external WebMSX, `638,145 B`
+in the local 3-run sample) fell **52.6%**. Versus `v0.5.0` local (`305,766 B`), desktop
+transfer fell **17.1%** (`-52,304 B`); versus `v0.4.1` local (`396,481 B`), **36.1%**;
+versus `v0.4.0` live (`500,537 B`), **49.4%**. On the built bundle (`index-0PVyUWvH.js`:
+`879,332 B` raw), `gzip -6` is `243,870 B`, `brotli -4` is `243,650 B`, and `brotli -11`
+is `201,233 B`.
+
+Visual fidelity and frame pacing (1440×900 locked tier 0, 1,500 frames, local preview):
+
+- `shoot.mjs` subset (`hero`, `front`, `keyboard`) at 1920×1080: hero `115.3 / 202`,
+  front `122.6 / 199`, keyboard `0.0 / 0`; `layout-audit.mjs` recorded 0 shifts and 0
+  moves across `1440`, `390`, and `320` px.
+- Draw calls with frozen shadows dropped from `149` to **`146`** (`111` scene alone,
+  `74` programs, `306,604` triangles).
+- Powered-on frame intervals: mean `4.464 ms`, p50 `4.5 ms`, p95 `6.2 ms`,
+  **p99 `8.6 ms`**, **max `11.5 ms`**, **`0` over `16.67 ms`** (`224 fps`; host load
+  `6.55 → 14.38`). CPU top entries are uniform/texture/draw calls with zero readbacks.
+
+What changed over `v0.5.0`:
+
+- Replaced `postprocessing` with direct Three.js WebGL2 passes (`AoPass`, `BloomPass`,
+  `DepthOfFieldPass`, `SmaaPass`, `PostFX`) and exception-safe target/progressive
+  disposal (`SmaaPass.ts`, `PostFX.ts`).
+- Replaced embedded SMAA PNG atlases with procedural `smaaTables.ts` (`2.80 kB` gzip;
+  `SearchTex` exact match; `AreaTex` rows 0–95 max diff 1 LSB, rows 96–559 zeroed),
+  with shader lookup assertions in `tools/guards.test.mjs` and the full MIT notice in
+  `dist/licenses.md`.
+- Re-encoded `RectAreaLightTexturesLib.js` with a 10-bit planar-predicted zigzag ASCII
+  codec (`107,701 → 8,957 B` gzip / `7,471 B` br11; error `< 0.001`), beating `v0.5.0`'s
+  LEB128 codec (`12,716 B` gzip / `11,012 B` br11).
+- Pruned unused `three/src/` modules, `ShaderLib`/`ShaderChunk` entries (keeping
+  `aomap_*`, `sheen_*`, and `cube.glsl.js`), `Color._colorKeywords`, `FrustumArray`,
+  and `CurvePath`'s full `Curves` import, minifying GLSL templates while preserving
+  preprocessor lines.
+
 ## 0.5.0 compared with 0.4.1
 
 Cold desktop preview at 1440×900 (Chrome, 5 cold runs after 1 discarded warm-up):

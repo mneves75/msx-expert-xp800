@@ -55,10 +55,12 @@ Each boundary protects a deliberate decision; violating one is not cleanup.
 
 ## Stack and conventions
 
-Stack: `three@0.187.0`, `postprocessing@6.39.6`, Vite 8 (rolldown; `manualChunks` must be
-the function form), and strict TypeScript with `noUncheckedIndexedAccess` and
-`exactOptionalPropertyTypes`. No `any`; use `unknown` plus guards. Use pnpm only. Run
-Wrangler under Node, never Bun, which hangs after its first Cloudflare API call.
+Stack: `three@0.187.0`, direct Three.js WebGL2 post-processing passes (`src/core/PostFX.ts`,
+no `postprocessing` package), Vite 8 (rolldown; build prunes `three/src/Three.js`, unused
+shader chunks, and packs lighting tables; `emulator` stays lazy), and strict TypeScript
+with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. No `any`; use `unknown`
+plus guards. Use pnpm only. Run Wrangler under Node, never Bun, which hangs after its
+first Cloudflare API call.
 
 `Engine` composes `SceneModule`s from `src/core/types.ts`. Physical models share contracts
 and `MaterialLibrary`; the interaction layer coordinates their explicit control APIs.

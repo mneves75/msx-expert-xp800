@@ -6,6 +6,24 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-19
+
+### Changed
+
+- Replace the `postprocessing` dependency with direct Three.js WebGL2 passes for N8AO, HDR bloom, depth of field, SMAA 1x, chromatic aberration, film grain, vignette and AgX tone mapping (`253,462 B` local cold desktop across 4 requests vs `305,766 B` in v0.5.0, `396,481 B` in v0.4.1 and `577,800 B` live in v0.3.0; `274,031 B` first-party in the mobile game run excluding WebMSX).
+- Generate SMAA 1x `AreaTex` (first 96 rows populated, tail zeroed) and `SearchTex` procedurally instead of embedding PNG atlases, freeze `subsampleIndices` and `AREATEX_PIXEL_SIZE` in `tools/guards.test.mjs`, and include the full SMAA MIT copyright and permission notice in `dist/licenses.md`.
+- Re-encode Three's area-light tables with a 10-bit planar-predicted zigzag ASCII codec (`RectAreaLightTexturesLib`: 107.7 kB → 8.96 kB gzip, error < 0.001, beating the v0.5.0 LEB128 codec).
+- Prune unused `three/src/` modules, shader libraries, shader chunks, `Color._colorKeywords`, `FrustumArray` and unused curve classes at build time, and minify GLSL templates while preserving preprocessor lines.
+- Track `firstParty` and `external` wire bytes separately in `tools/bench-load.mjs`.
+
+### Fixed
+
+- Restore the previous render target inside `finally` in `SmaaPass.ts` and register progressive disposal before the first yield in `PostFX.ts`.
+
+### Removed
+
+- Remove the `postprocessing` package, `tools/pack-smaa.mjs` and `tools/pack-shaders.mjs`.
+
 ## [0.5.0] — 2026-12-19
 
 ### Added

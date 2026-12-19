@@ -1,53 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { gzipSync } from 'node:zlib'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
 import { targetUrl } from './browser.mjs'
-import { packSmaa } from './pack-smaa.mjs'
+import { buildSmaaAreaData, buildSmaaSearchData } from '../src/core/smaaTables.ts'
 import { packLights } from './pack-lights.mjs'
-import { minifyGlsl, minifyGlslTemplates, packThreeShaders } from './pack-shaders.mjs'
 
-test('renderer tables shrink and reject previously unseen layouts', () => {
-  const source = readFileSync(new URL(import.meta.resolve('postprocessing')), 'utf8')
-  const packedSmaa = packSmaa(source)
-  const origArea = /var areaImageDataURL_default = "data:image\/png;base64,([^"]+)"/.exec(source)?.[1] ?? ''
-  const packedArea = /var areaImageDataURL_default = "([^"]+)"/.exec(packedSmaa)?.[1] ?? ''
-  assert.ok(packedArea.length > 0 && gzipSync(packedArea, { level: 9 }).length < gzipSync(origArea, { level: 9 }).length / 5)
-  assert.throws(() => packSmaa(source.replace('subsampleIndices=vec4(0.0)', 'subsampleIndices=vec4(1.0)')), /SMAA/)
+test('procedural SMAA tables and packed area-light tables preserve expected digests and shrink', () => {
+  const area = buildSmaaAreaData()
+  assert.equal(area.length, 160 * 560 * 4)
+  assert.equal(area.subarray(96 * 160 * 4).every((byte) => byte === 0), true)
+  const areaHash = createHash('sha256').update(area.subarray(0, 96 * 160 * 4)).digest('hex')
+  assert.equal(areaHash, 'c5da4337731ccdd5155c20ba3946c11e622b82d878883f38a949c02f16d88a7c')
+
+  const search = buildSmaaSearchData()
+  assert.equal(search.length, 64 * 16 * 4)
+  const searchR = Uint8Array.from({ length: 64 * 16 }, (_, i) => search[i * 4] ?? 0)
+  const searchHash = createHash('sha256').update(searchR).digest('hex')
+  assert.equal(searchHash, '43c2810243f966be80604d86b284a08ef765b26ff10a9af9d0d4d8dc2c3b6cd6')
+
+  const smaaSource = readFileSync(new URL('../src/core/SmaaPass.ts', import.meta.url), 'utf8')
+  assert.ok(smaaSource.includes('vec4 subsampleIndices = vec4(0.0);'))
+  assert.ok(smaaSource.includes("AREATEX_PIXEL_SIZE: '(1.0 / vec2(160.0, 560.0))'"))
 
   const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
-  const packedLights = packLights(lights)
-  assert.ok(gzipSync(packedLights, { level: 9 }).length < gzipSync(lights, { level: 9 }).length / 4)
-  assert.match(packedLights, /LTC_MAT_1 = unpack\("[^"]+", false\);/)
-  assert.match(packedLights, /LTC_MAT_2 = unpack\("[^"]+", true\);/)
+  assert.ok(packLights(lights).length < lights.length / 6)
   assert.throws(() => packLights(lights.replace('const LTC_MAT_1', 'const UNKNOWN')), /area light/i)
-
-  assert.equal(minifyGlsl('/* block */\n  vec3  a = b; // line\n\n#ifdef FOO\n  #define X 1\n#endif\n'), 'vec3 a = b;\n#ifdef FOO\n#define X 1\n#endif')
-  assert.equal(
-    minifyGlslTemplates('`#define N ${N}\nuniform float ${name};`'),
-    '`#define N ${N}\nuniform float ${name};`',
-  )
-  const threeModule = readFileSync(new URL(import.meta.resolve('three')), 'utf8')
-  const packedThree = packThreeShaders(threeModule)
-  assert.ok(gzipSync(packedThree, { level: 9 }).length < gzipSync(threeModule, { level: 9 }).length)
-  assert.match(packedThree, /\tlambert: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
-  // Scope pruning strictly to ShaderLib so UniformsLib.points/.sprite remain intact.
-  const uStart = packedThree.indexOf('const UniformsLib = {')
-  const sStart = packedThree.indexOf('const ShaderLib = {')
-  assert.ok(uStart !== -1 && sStart > uStart)
-  const uniformsBlock = packedThree.slice(uStart, sStart)
-  const shaderLibBlock = packedThree.slice(sStart)
-  assert.doesNotMatch(uniformsBlock, /\t(points|sprite): \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
-  assert.match(shaderLibBlock, /\tpoints: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
-  assert.match(shaderLibBlock, /\tsprite: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
-  assert.match(packedThree, /var map_fragment = ".*\\n";/)
-  for (const required of ['colorspace_pars_fragment', 'normalmap_pars_fragment', 'roughnessmap_pars_fragment', 'normal_fragment_begin']) {
-    assert.ok(!new RegExp(`\\s${required}: ""`).test(packedThree), `missing required ShaderChunk ${required}`)
-  }
-  assert.throws(() => packThreeShaders(threeModule.replace('const ShaderChunk = {', 'const Renamed = {')), /ShaderChunk/)
 })
 
 const headerText = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
