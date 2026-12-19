@@ -164,12 +164,18 @@ const restarted = await waitState(
   4_000,
 )
 check('reinicia a partida', restarted !== null)
+// A ROM ainda desenha o placar depois das paredes. Só aceita direção no
+// laço do jogo. Exija um passo horizontal antes de enviar um único toque.
+const running = restarted && await waitState('horizontal', (s) =>
+  wallRows(s) >= 2 && diffOf(s, restarted, 'cols') > 0 && diffOf(s, restarted, 'rows') === 0, 2_000, 40)
 await touch('ArrowDown')
-const turning = await waitState('turn', (s) => restarted && diffOf(s, restarted, 'rows') > 0, 1_000, 40)
-await page.waitForTimeout(300)
-const turned = await scan()
-check('direcional por toque vira a sonda', turning !== null && wallRows(turned) >= 2 &&
-  diffOf(turning, turned, 'rows') > 0 && diffOf(turning, turned, 'cols') === 0)
+const turning = running && await waitState('turn', (s) =>
+  wallRows(s) >= 2 && diffOf(s, running, 'rows') > 0, 2_000, 40)
+const turned = turning && await waitState('vertical', (s) =>
+  wallRows(s) >= 2 && diffOf(s, turning, 'rows') > 0 && diffOf(s, turning, 'cols') === 0, 2_000, 40)
+check('direcional por toque vira a sonda', !!turned, turned
+  ? `rowDiff=${diffOf(turning, turned, 'rows')} colDiff=${diffOf(turning, turned, 'cols')}`
+  : !running ? 'sem avanço horizontal' : !turning ? 'sem curva' : 'sem avanço vertical')
 
 // 6. Morrer com a seta AINDA pressionada — o caso comum. O auto-repeat da BIOS
 // reenfileira caracteres depois de um KILBUF isolado; a ROM espera o direcional

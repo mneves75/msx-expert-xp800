@@ -389,22 +389,28 @@ await page.waitForFunction(() => {
     [...interactions.slots.values()].every((slot) => !slot.insertion.moving &&
       !slot.flap.moving && slot.approach.isSettled(1e-4))
 }, null, { timeout: ANIMATION_TIMEOUT })
-const idleFrames = await page.evaluate(async (animationTimeout) => {
+const idleMs = await page.evaluate(async (animationTimeout) => {
   const { engine } = window.__msx
   const deadline = performance.now() + animationTimeout
   let before = engine.renderer.info.render.frame
+  let lastTick = engine.lastRafAt
+  let quietSince = null
   while (performance.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1000))
+    // A long GPU submission can block rAF while timers still run. Start the
+    // observation on a live engine tick and require two full seconds of rest.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    if (engine.lastRafAt === lastTick) continue
+    lastTick = engine.lastRafAt
     const after = engine.renderer.info.render.frame
-    if (after === before) {
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-      return engine.renderer.info.render.frame - after
-    }
-    before = after
+    if (after !== before) {
+      quietSince = null
+      before = after
+    } else if (quietSince === null) quietSince = lastTick
+    else if (lastTick - quietSince >= 2000) return lastTick - quietSince
   }
   throw new Error(`Powered-off scene did not settle within ${animationTimeout} ms`)
 }, ANIMATION_TIMEOUT)
-check('I12b', 'cartucho assentado com energia desligada deixa o render descansar', idleFrames === 0, `submissões=${idleFrames}`)
+check('I12b', 'cartucho assentado com energia desligada deixa o render descansar', idleMs >= 2000, `repouso=${Math.round(idleMs)} ms`)
 await page.getByRole('button', { name: 'Ejetar o cartucho do slot A', exact: true }).click()
 
 // Keycap travel replaces the four incident-specific key probes. Measure real instances.
