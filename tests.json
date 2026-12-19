@@ -1,13 +1,14 @@
 {
   "version": "0.3.0",
   "baseline": "8b0a918",
-  "testedCode": "b62092ef3ca89b1e700936689bd2775b0694cd28",
+  "testedCode": "a987612f2c8b6f1fe9a4d7e970b172c9c0fb5518",
   "date": "2026-12-19",
   "browser": "Installed Chrome via Playwright",
   "checks": [
     { "command": "pnpm install --frozen-lockfile", "result": "pass" },
     { "command": "pnpm audit --audit-level moderate", "before": { "critical": 1, "high": 8, "moderate": 8, "low": 1 }, "after": 0, "result": "pass" },
-    { "command": "pnpm test:release", "passed": 102, "result": "pass" },
+    { "command": "pnpm test:release", "passed": 103, "result": "pass" },
+    { "scenario": "Wrangler 4.119.0 production selection with CLOUDFLARE_ENV=staging", "result": "pass", "observed": "The named production environment failed. Explicit top-level selection returned the production deployment ID. Dry runs for both targets exited 0." },
     { "command": "pnpm verify:all", "result": "pass", "guards": 4, "keymap": 93, "textures": 9, "physics": 24, "interactions": 62 },
     { "command": "MSX_SOFTWARE_RENDERER=1 pnpm verify:all", "scope": "See the required Linux Chromium CI run for the exact commit", "evidence": "https://github.com/mneves75/msx-expert-xp800/pull/20/checks" },
     { "scenario": "Right instead of down during the real game probe", "result": "pass", "observed": "Only the vertical turn failed. The probe exited 1." },
