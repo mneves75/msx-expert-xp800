@@ -911,6 +911,7 @@ class Interactions implements InteractionsModule {
         break
       case 'joystick-button-a':
         this.joystick?.setButton('a', true)
+        if (this.inputSuspended) break
         // Fire = Espaço, a convenção MSX de teclado — também começa a partida.
         // No conjunto do manche para o blur/desligar soltar junto com as setas.
         this.joystickKeys.add('Space')
@@ -988,8 +989,7 @@ class Interactions implements InteractionsModule {
         break
       case 'joystick-button-a':
         this.joystick?.setButton('a', false)
-        this.joystickKeys.delete('Space')
-        this.driveMsxKey('Space', 'joystick', false)
+        if (this.joystickKeys.delete('Space')) this.driveMsxKey('Space', 'joystick', false)
         break
       case 'joystick-button-b':
         this.joystick?.setButton('b', false)
@@ -1129,6 +1129,7 @@ class Interactions implements InteractionsModule {
    * simultâneas formam as diagonais legítimas do GTSTCK.
    */
   private syncJoystickKeys(x: number, y: number): void {
+    if (this.inputSuspended) return
     const axes: ReadonlyArray<readonly [code: string, value: number]> = [
       ['ArrowRight', x],
       ['ArrowLeft', -x],
@@ -1557,11 +1558,9 @@ class Interactions implements InteractionsModule {
       }
     }
     if (seated !== null) {
-      if (this.powerOn && this.screenRunning && screen !== null) {
-        screen.insertCartridge(seated, 'preto-generico').catch((error: unknown) => {
-          console.error('[Interactions] a fonte recusou a ROM local:', error)
-          this.setNote(TXT.cartridgeRejected, true)
-        })
+      const rig = this.slots.get(seated)
+      if (this.powerOn && this.screenRunning && screen !== null && rig !== undefined && rig.phase === 'inserido') {
+        void this.applyCartridge(rig, screen, this.screenGeneration)
       } else {
         // A fonte retida ainda guarda os bytes antigos: o próximo sync reinsere.
         this.appliedCartridges.set(seated, null)

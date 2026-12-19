@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
@@ -121,4 +122,22 @@ test('the built page names the commit it was built from', () => {
   if (expected) assert.equal(commit, expected)
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(meta('application-version'), version)
+})
+
+test('formal TLA+ state machine models pass everystate when installed', (t) => {
+  const bin = ['/opt/homebrew/bin/everystate', 'everystate'].find((candidate) => {
+    if (candidate.startsWith('/')) return existsSync(candidate)
+    try { execFileSync(candidate, ['--version'], { stdio: 'ignore' }); return true } catch { return false }
+  })
+  if (!bin) {
+    t.skip('everystate binary not installed on this host')
+    return
+  }
+  const formalDir = new URL('../formal/', import.meta.url)
+  const models = readdirSync(formalDir).filter((f) => f.endsWith('.tla')).sort()
+  assert.ok(models.length >= 6, `expected >= 6 TLA+ models, found ${models.length}`)
+  for (const model of models) {
+    const out = execFileSync(bin, [new URL(model, formalDir).pathname], { encoding: 'utf8' })
+    assert.match(out, /Model checking completed\. No error has been found\./, model)
+  }
 })

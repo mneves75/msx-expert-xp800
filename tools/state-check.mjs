@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 // Pause a ROM load at a known boundary. No CDN or WebGL is needed to exercise
 // the real pipeline, procedural screen and routing logic on the keymap page.
 export async function verifyRoutes(page) {
@@ -73,4 +77,19 @@ export async function verifyRoutes(page) {
     return checked
   })
   console.log(`Passed ${count} cartridge promotion interleavings`)
+}
+
+if (process.argv.includes('--models')) {
+  const bin = ['/opt/homebrew/bin/everystate', 'everystate'].find((candidate) => {
+    if (candidate.startsWith('/')) return existsSync(candidate)
+    try { execFileSync(candidate, ['--version'], { stdio: 'ignore' }); return true } catch { return false }
+  })
+  if (!bin) throw new Error('everystate is required for --models')
+  const formalDir = new URL('../formal/', import.meta.url)
+  const models = readdirSync(formalDir).filter((f) => f.endsWith('.tla')).sort()
+  for (const model of models) {
+    const out = execFileSync(bin, [fileURLToPath(new URL(model, formalDir))], { encoding: 'utf8' })
+    const summary = out.split('\n').find((line) => line.includes('distinct states found')) ?? 'ok'
+    console.log(`✓ ${model}: ${summary.trim()}`)
+  }
 }

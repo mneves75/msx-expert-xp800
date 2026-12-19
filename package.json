@@ -22,6 +22,7 @@
     "lint": "ast-grep scan",
     "shoot": "node tools/shoot.mjs",
     "verify": "pnpm lint && pnpm typecheck",
+    "verify:formal": "node tools/state-check.mjs --models",
     "verify:all": "node tools/verify-all.mjs",
     "verify:online": "node tools/verify-all.mjs --online",
     "test:release": "bash scripts/release-guards.test.sh",
