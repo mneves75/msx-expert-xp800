@@ -4,7 +4,15 @@
   "testedCode": "a987612f2c8b6f1fe9a4d7e970b172c9c0fb5518",
   "date": "2026-12-19",
   "browser": "Installed Chrome via Playwright",
+  "release": {
+    "commit": "2f91c3ed5a8d7f8e7e3bc2c1738164f1393c491d",
+    "tags": ["v0.3.0-beta1", "v0.3.0"],
+    "matchingPublicFiles": 11,
+    "realGameProbe": ["staging", "production"],
+    "waivers": []
+  },
   "checks": [
+    { "scenario": "I35 delayed mobile Space after panel dismissal", "result": "pass", "observed": "A 1.1 s engine pause reproduced the 600 ms sampling failure. Waiting for release observed the press and release. Withheld input timed out." },
     { "command": "pnpm install --frozen-lockfile", "result": "pass" },
     { "command": "pnpm audit --audit-level moderate", "before": { "critical": 1, "high": 8, "moderate": 8, "low": 1 }, "after": 0, "result": "pass" },
     { "command": "pnpm test:release", "passed": 103, "result": "pass" },
