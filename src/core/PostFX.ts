@@ -304,6 +304,34 @@ async function assemblePostFX(
     toneMapped: false,
   })
 
+  let disposed = false
+  let aoPassRef: AoPass | null = null
+  let bloomPassRef: BloomPass | null = null
+  let dofPassRef: DepthOfFieldPass | null = null
+  let antialiasPassRef: AntialiasPass | null = null
+
+  const disposeAll = (): void => {
+    if (disposed) return
+    disposed = true
+    try {
+      sceneBuffer.depthTexture?.dispose()
+      sceneBuffer.dispose()
+      pingBuffer.dispose()
+      pongBuffer.dispose()
+      aoPassRef?.dispose()
+      bloomPassRef?.dispose()
+      dofPassRef?.dispose()
+      antialiasPassRef?.dispose()
+      lensToneMat.dispose()
+      copyMat.dispose()
+      blit.dispose()
+    } finally {
+      renderer.toneMapping = directToneMapping
+      renderer.setRenderTarget(null)
+    }
+  }
+  onDisposeReady(disposeAll)
+
   let sliceStart = performance.now()
   const maybeYield = async (): Promise<void> => {
     if (performance.now() - sliceStart >= 8) {
@@ -315,6 +343,7 @@ async function assemblePostFX(
   await maybeYield()
   const renderPass: PipelinePass = { enabled: true }
   const aoPass = new AoPass(scene, camera, blit)
+  aoPassRef = aoPass
 
   function configureAO(next: QualityProfile): void {
     aoPass.configuration.aoSamples = next.aoSamples
@@ -334,6 +363,7 @@ async function assemblePostFX(
     radius: 0.72,
     levels: profile.bloomLevels,
   })
+  bloomPassRef = bloomPass
 
   await maybeYield()
   const dofPass = new DepthOfFieldPass(camera, blit, {
@@ -342,6 +372,7 @@ async function assemblePostFX(
     bokehScale: profile.bokehScale,
     resolutionScale: profile.dofResolutionScale,
   })
+  dofPassRef = dofPass
   dofPass.target = MACHINE_CENTRE.clone()
 
   const chromaticAberration = new RadialChromaticAberrationEffect(profile.chromaticAberration)
@@ -358,6 +389,7 @@ async function assemblePostFX(
     profile.smaaPreset,
     profile.smaaEdgeThreshold,
   )
+  antialiasPassRef = antialiasPass
 
   aoPass.enabled = profile.ao
   dofPass.enabled = profile.depthOfField
@@ -374,7 +406,6 @@ async function assemblePostFX(
   let width = 1
   let height = 1
   let elapsedTime = 0
-  let disposed = false
   const drawSize = new Vector2()
 
   const syncTargetSizes = (cssWidth: number, cssHeight: number): void => {
@@ -404,28 +435,6 @@ async function assemblePostFX(
     dofPass.setSize(width, height)
     antialiasPass.setSize(width, height)
   }
-
-  const disposeAll = (): void => {
-    if (disposed) return
-    disposed = true
-    try {
-      sceneBuffer.depthTexture?.dispose()
-      sceneBuffer.dispose()
-      pingBuffer.dispose()
-      pongBuffer.dispose()
-      aoPass.dispose()
-      bloomPass.dispose()
-      dofPass.dispose()
-      antialiasPass.dispose()
-      lensToneMat.dispose()
-      copyMat.dispose()
-      blit.dispose()
-    } finally {
-      renderer.toneMapping = directToneMapping
-      renderer.setRenderTarget(null)
-    }
-  }
-  onDisposeReady(disposeAll)
 
   const renderPipeline = (deltaTime = 0): void => {
     elapsedTime += deltaTime

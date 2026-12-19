@@ -812,9 +812,9 @@ export class AntialiasPass implements PipelinePass {
       this.blit.render(renderer, weightsMat, weightsTarget)
     } finally {
       renderer.setClearColor(this.savedClear, savedAlpha)
+      renderer.setRenderTarget(prevTarget)
     }
 
-    renderer.setRenderTarget(prevTarget)
     blendMat.uniforms['inputBuffer']!.value = inputBuffer.texture
     blendMat.uniforms['weightMap']!.value = weightsTarget.texture
     this.blit.render(renderer, blendMat, outputBuffer)

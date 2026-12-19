@@ -43,8 +43,9 @@ export function yieldToMain(): Promise<void> {
 }
 
 /**
- * Resolve depois que o navegador apresentou um quadro — dois rAF garantem que
- * o paint aconteceu, o timeout devolve o controle já fora do ciclo de render.
+ * Resolve depois que o navegador apresentou um quadro — um rAF seguido de um
+ * yield cooperativo garante que o paint aconteceu e devolve o controle já fora
+ * do ciclo de render.
  * Usado para pintar o véu de boot antes de qualquer trabalho pesado: sem isto
  * o primeiro paint disputa com a criação do contexto WebGL e perde.
  */

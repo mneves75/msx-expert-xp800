@@ -22,6 +22,10 @@ test('procedural SMAA tables and packed area-light tables preserve expected dige
   const searchHash = createHash('sha256').update(searchR).digest('hex')
   assert.equal(searchHash, '43c2810243f966be80604d86b284a08ef765b26ff10a9af9d0d4d8dc2c3b6cd6')
 
+  const smaaSource = readFileSync(new URL('../src/core/SmaaPass.ts', import.meta.url), 'utf8')
+  assert.ok(smaaSource.includes('vec4 subsampleIndices = vec4(0.0);'))
+  assert.ok(smaaSource.includes("AREATEX_PIXEL_SIZE: '(1.0 / vec2(160.0, 560.0))'"))
+
   const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
   assert.ok(packLights(lights).length < lights.length / 6)
   assert.throws(() => packLights(lights.replace('const LTC_MAT_1', 'const UNKNOWN')), /area light/i)
