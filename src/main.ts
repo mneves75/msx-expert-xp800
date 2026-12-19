@@ -1,4 +1,6 @@
-import * as THREE from 'three'
+import './ui/boot.css'
+import { Box3, Matrix4, Texture, Vector3 } from 'three'
+import type { Object3D, Scene } from 'three'
 import { Engine, isWebGL2Available, type AppContext } from './core/Engine'
 import type { CameraPose, CameraRig } from './core/CameraRig'
 import type { SceneModule } from './core/types'
@@ -49,7 +51,7 @@ declare global {
     __msx?: {
       readonly engine: Engine
       readonly cameraRig: CameraRig
-      readonly scene: THREE.Scene
+      readonly scene: Scene
       readonly modules: readonly string[]
       readonly interactions: InteractionsModule | null
       readonly hud: HudHandle | null
@@ -59,8 +61,12 @@ declare global {
        * tools podem `lock(n)`/`unlock()` para A/B de degraus.
        */
       readonly adaptiveQuality: AdaptiveQualityHandle | null
-      /** Re-exported so tooling can measure the scene without a second three.js copy. */
-      readonly three: typeof THREE
+      /** Re-exported subset so tooling can measure the scene without disabling tree-shaking. */
+      readonly three: {
+        readonly Vector3: typeof Vector3
+        readonly Matrix4: typeof Matrix4
+        readonly Box3: typeof Box3
+      }
       /** Bytes of intermediate texture height fields still held (0 after prewarm). */
       readonly retainedFieldBytes: () => number
     }
@@ -105,27 +111,33 @@ async function register(engine: Engine, module: SceneModule): Promise<void> {
  * era a maior tarefa única do boot depois da geração procedural.
  */
 async function preuploadTextures(engine: Engine): Promise<void> {
-  const seen = new Set<THREE.Texture>()
+  const seen = new Set<Texture>()
   const collect = (value: unknown): void => {
-    if (value instanceof THREE.Texture) seen.add(value)
+    if (value instanceof Texture) seen.add(value)
   }
   engine.scene.traverse((object) => {
-    const mesh = object as Partial<THREE.Mesh>
+    const mesh = object as { material?: unknown }
     const material = mesh.material
     const list = Array.isArray(material) ? material : material !== undefined ? [material] : []
     for (const mat of list) {
-      for (const slot of Object.values(mat)) collect(slot)
+      if (mat && typeof mat === 'object') {
+        for (const slot of Object.values(mat)) collect(slot)
+      }
     }
   })
   collect(engine.scene.environment)
   collect(engine.scene.background)
+  let sliceStart = performance.now()
   for (const texture of seen) {
     try {
       engine.renderer.initTexture(texture)
     } catch {
       // Upload adiantado é otimização: se falhar, o three sobe no primeiro uso.
     }
-    await yieldToMain()
+    if (performance.now() - sliceStart >= 8) {
+      await yieldToMain()
+      sliceStart = performance.now()
+    }
   }
 }
 
@@ -136,7 +148,7 @@ async function preuploadTextures(engine: Engine): Promise<void> {
  * long task. Reduzir resolução e tier de qualidade devolve interatividade
  * real — é adaptação, não maquiagem.
  */
-function isSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
+function isSoftwareRenderer(renderer: { getContext(): WebGLRenderingContext | WebGL2RenderingContext }): boolean {
   try {
     const gl = renderer.getContext()
     const info = gl.getExtension('WEBGL_debug_renderer_info')
@@ -160,10 +172,9 @@ function isSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
  * de re-renderizar o já revelado é só submissão.
  */
 async function warmSceneBuffers(engine: Engine, isCancelled: () => boolean): Promise<void> {
-  const drawables: THREE.Object3D[] = []
+  const drawables: Object3D[] = []
   engine.scene.traverse((object) => {
-    const mesh = object as Partial<THREE.Mesh> & THREE.Object3D
-    if (mesh.isMesh === true) drawables.push(object)
+    if ((object as { isMesh?: boolean }).isMesh === true) drawables.push(object)
   })
   // Meshes deliberadamente invisíveis (proxies de picking etc.) ficam de fora.
   const targets = drawables.filter((mesh) => mesh.visible)
@@ -176,12 +187,17 @@ async function warmSceneBuffers(engine: Engine, isCancelled: () => boolean): Pro
     // resolução cheia custaria centenas de ms de CPU — em 32×18 custa quase nada.
     engine.renderer.setPixelRatio(1)
     engine.renderer.setSize(32, 18, false)
-    const CHUNK = 8
+    const CHUNK = 16
     for (let i = 0; i < targets.length; i += CHUNK) {
       // Um descarte (HMR) pode chegar durante qualquer fatia: parar de renderizar
       // imediatamente — o `finally` ainda restaura visibilidade e tamanho.
       if (isCancelled()) return
-      for (const mesh of targets.slice(i, i + CHUNK)) mesh.visible = true
+      if (i > 0) {
+        const prevEnd = i
+        for (let j = i - CHUNK; j < prevEnd; j++) targets[j]!.visible = false
+      }
+      const end = Math.min(i + CHUNK, targets.length)
+      for (let j = i; j < end; j++) targets[j]!.visible = true
       engine.renderer.render(engine.scene, engine.camera)
       await yieldToMain()
     }
@@ -582,7 +598,7 @@ async function bootstrap(): Promise<void> {
       hud,
       postFX,
       adaptiveQuality,
-      three: THREE,
+      three: { Vector3, Matrix4, Box3 },
       retainedFieldBytes,
     }
 

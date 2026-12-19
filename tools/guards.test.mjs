@@ -1,19 +1,43 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
 import { targetUrl } from './browser.mjs'
 import { packSmaa } from './pack-smaa.mjs'
 import { packLights } from './pack-lights.mjs'
+import { minifyGlsl, minifyGlslTemplates, packThreeShaders } from './pack-shaders.mjs'
 
 test('renderer tables shrink and reject previously unseen layouts', () => {
   const source = readFileSync(new URL(import.meta.resolve('postprocessing')), 'utf8')
-  assert.ok(packSmaa(source).length < source.length - 50000)
+  const packedSmaa = packSmaa(source)
+  const origArea = /var areaImageDataURL_default = "data:image\/png;base64,([^"]+)"/.exec(source)?.[1] ?? ''
+  const packedArea = /var areaImageDataURL_default = "([^"]+)"/.exec(packedSmaa)?.[1] ?? ''
+  assert.ok(packedArea.length > 0 && gzipSync(packedArea, { level: 9 }).length < gzipSync(origArea, { level: 9 }).length / 5)
   assert.throws(() => packSmaa(source.replace('subsampleIndices=vec4(0.0)', 'subsampleIndices=vec4(1.0)')), /SMAA/)
+
   const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
-  assert.ok(packLights(lights).length < lights.length / 2)
+  const packedLights = packLights(lights)
+  assert.ok(gzipSync(packedLights, { level: 9 }).length < gzipSync(lights, { level: 9 }).length / 4)
+  assert.match(packedLights, /LTC_MAT_1 = unpack\("[^"]+", false\);/)
+  assert.match(packedLights, /LTC_MAT_2 = unpack\("[^"]+", true\);/)
   assert.throws(() => packLights(lights.replace('const LTC_MAT_1', 'const UNKNOWN')), /area light/i)
+
+  assert.equal(minifyGlsl('/* block */\n  vec3  a = b; // line\n\n#ifdef FOO\n  #define X 1\n#endif\n'), 'vec3 a = b;\n#ifdef FOO\n#define X 1\n#endif')
+  assert.equal(
+    minifyGlslTemplates('`#define N ${N}\nuniform float ${name};`'),
+    '`#define N ${N}\nuniform float ${name};`',
+  )
+  const threeModule = readFileSync(new URL(import.meta.resolve('three')), 'utf8')
+  const packedThree = packThreeShaders(threeModule)
+  assert.ok(gzipSync(packedThree, { level: 9 }).length < gzipSync(threeModule, { level: 9 }).length)
+  assert.match(packedThree, /\tlambert: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
+  assert.match(packedThree, /var map_fragment = ".*\\n";/)
+  for (const required of ['colorspace_pars_fragment', 'normalmap_pars_fragment', 'roughnessmap_pars_fragment', 'normal_fragment_begin']) {
+    assert.ok(!new RegExp(`\\s${required}: ""`).test(packedThree), `missing required ShaderChunk ${required}`)
+  }
+  assert.throws(() => packThreeShaders(threeModule.replace('const ShaderChunk = {', 'const Renamed = {')), /ShaderChunk/)
 })
 
 const headerText = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')

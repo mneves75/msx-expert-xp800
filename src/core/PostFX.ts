@@ -439,6 +439,14 @@ async function assemblePostFX(
   let quality: PostFXQuality = 'high'
   let profile = QUALITY_PROFILES[quality]
 
+  let sliceStart = performance.now()
+  const maybeYield = async (): Promise<void> => {
+    if (performance.now() - sliceStart >= 8) {
+      await yieldToMain()
+      sliceStart = performance.now()
+    }
+  }
+
   const composer = new EffectComposer(renderer, {
     frameBufferType: HalfFloatType,
     multisampling: clampMultisampling(renderer, profile.multisampling),
@@ -448,7 +456,7 @@ async function assemblePostFX(
   onComposerCreated(composer)
   stripOutputBufferMultisampling(composer)
 
-  await yieldToMain()
+  await maybeYield()
   const renderPass = new RenderPass(scene, camera)
 
   // N8AO reconstructs normals from the RenderPass depth texture. Its world-space
@@ -474,7 +482,7 @@ async function assemblePostFX(
 
   configureAO(profile)
 
-  await yieldToMain()
+  await maybeYield()
   const bloom = new BloomEffect({
     mipmapBlur: true,
     // A/B provado em shots/probe/bloom-{on,off}.png: com limiar 1.0 o bloco QWERTY
@@ -490,7 +498,7 @@ async function assemblePostFX(
     levels: profile.bloomLevels,
   })
 
-  await yieldToMain()
+  await maybeYield()
   const depthOfField = new DepthOfFieldEffect(camera, {
     focusDistance: DOF_SEED_FOCUS_DISTANCE,
     focusRange: DOF_FOCUS_RANGE,
@@ -522,10 +530,10 @@ async function assemblePostFX(
 
   const toneMapping = new ToneMappingEffect({ mode: ToneMappingMode.AGX })
 
-  await yieldToMain()
+  await maybeYield()
   const { antialias, smaa } = createAntialiasEffect(renderer, profile)
 
-  await yieldToMain()
+  await maybeYield()
   const bloomPass = new EffectPass(camera, bloom)
   const depthOfFieldPass = new EffectPass(camera, depthOfField)
   const lensAndTonePass = new EffectPass(
@@ -540,7 +548,7 @@ async function assemblePostFX(
   aoPass.enabled = profile.ao
   depthOfFieldPass.enabled = profile.depthOfField
 
-  await yieldToMain()
+  await maybeYield()
   composer.addPass(renderPass)
   composer.addPass(aoPass)
   composer.addPass(bloomPass)

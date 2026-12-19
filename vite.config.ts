@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { packSmaa } from './tools/pack-smaa.mjs'
 import { packLights } from './tools/pack-lights.mjs'
+import { minifyGlslTemplates, packThreeShaders } from './tools/pack-shaders.mjs'
 import { defineConfig } from 'vite'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -34,6 +35,25 @@ export default defineConfig({
       if (id === './BlueNoise.js' && importer?.includes('/n8ao/src/')) {
         return fileURLToPath(new URL('./src/textures/aoNoise.ts', import.meta.url))
       }
+      if (importer?.includes('/n8ao/src/')) {
+        if (id === './NeuralDenoise.js') return '\0n8ao-neural-denoise'
+        if (id === './NeuralUpsample.js') return '\0n8ao-neural-upsample'
+      }
+    },
+    load(id) {
+      if (id === '\0n8ao-neural-denoise') {
+        return [
+          'export const neuralDenoiseModels = []',
+          'export const neuralModelFor = () => null',
+          'export const neuralDenoiseShaderFor = () => null',
+          'export const neuralParameterCount = () => 0',
+          'export const neuralSupportedAOSamples = [0, 0]',
+          'export const neuralSupportedDenoiseSamples = [0, 0]',
+        ].join('\n')
+      }
+      if (id === '\0n8ao-neural-upsample') {
+        return 'export const neuralUpsampleModel = null\nexport const neuralUpsampleShader = ""'
+      }
     },
   }, {
     name: 'pack-renderer-tables',
@@ -42,10 +62,18 @@ export default defineConfig({
     transform(source, id) {
       // Keep line breaks around directives and interpolated shader chunks.
       if (id.endsWith('.ts') && source.includes('/* glsl */')) {
-        return source.replace(/\/\* glsl \*\/\s*`[^`]*`/g, shader =>
-          shader.replace(/\/\/[^\n]*/g, '').replace(/[ \t]+/g, ' ').replace(/\n( *\n)+/g, '\n'))
+        return source.replace(/\/\* glsl \*\/\s*`[^`]*`/g, shader => minifyGlslTemplates(shader))
       }
-      if (id.endsWith('/postprocessing/build/index.js')) return packSmaa(source)
+      if (id.endsWith('/postprocessing/build/index.js')) {
+        // Validate SMAA lookup shader SHA-256 before minifying template literals.
+        return minifyGlslTemplates(packSmaa(source))
+      }
+      if (id.includes('/n8ao/src/') && id.endsWith('.js')) {
+        return minifyGlslTemplates(source)
+      }
+      if (id.endsWith('/three/build/three.module.js')) {
+        return packThreeShaders(source)
+      }
       if (id.endsWith('/lights/RectAreaLightTexturesLib.js')) return packLights(source)
     },
   }, {
@@ -61,16 +89,9 @@ export default defineConfig({
     license: { fileName: 'licenses.md' },
     rollupOptions: {
       output: {
-        /**
-         * Vite 8 bundles with rolldown, which only accepts the *function* form of
-         * `manualChunks` — the Rollup object form fails the build outright
-         * ("manualChunks is not a function"). Same split, expressed as a matcher.
-         */
-        manualChunks(id: string): string | undefined {
-          if (id.includes('/node_modules/three/')) return 'three'
-          if (id.includes('/node_modules/postprocessing/')) return 'postfx'
-          return undefined
-        },
+        // Measured A/B (tools/bench-load.mjs, 5 cold runs): 1 initial bundle + lazy
+        // emulator chunk beats 2- and 3-chunk splits on combined wire bytes (286.8 kB /
+        // 4 reqs vs 288.3 kB / 5 reqs and 289.0 kB / 6 reqs) and matches ready time.
       },
     },
   },

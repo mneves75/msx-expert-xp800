@@ -51,7 +51,7 @@ export function yieldToMain(): Promise<void> {
 export function afterFirstPaint(): Promise<void> {
   return new Promise((resolve) => {
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => setTimeout(resolve, 0))
+      void yieldToMain().then(resolve)
     })
   })
 }
