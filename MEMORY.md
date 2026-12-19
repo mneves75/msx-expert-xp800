@@ -8,11 +8,13 @@ Curated project decisions and measurements. Read this with the newest
 
 For the live version, read the page's `application-version` and `app-commit` metadata.
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
-Version **0.5.0** replaced `postprocessing` with direct Three.js WebGL2 passes, procedural
-SMAA 1x lookup tables (`src/core/smaaTables.ts`), a 10-bit planar-predicted area-light
-codec, bundled `src/ui/boot.css`, `411d97d` startup slices, and build-time `three/src/`
-pruning, cutting cold desktop preview traffic to `253,391 B` across 4 requests
-(`-56.1%` vs `v0.3.0`, `__msxReady` `1,319.7 ms`).
+See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
+formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.6.0** replaced `postprocessing` with direct Three.js WebGL2 passes, procedural
+SMAA 1x lookup tables (`src/core/smaaTables.ts` + MIT notice in `dist/licenses.md`), a
+10-bit planar-predicted area-light codec, and build-time `three/src/` pruning on top of
+`v0.5.0`, cutting cold desktop preview traffic to `253,462 B` across 4 requests
+(`-56.1%` vs `v0.3.0`, `-17.1%` vs `v0.5.0`; `p99 8.6 ms`, `0` frames over `16.67 ms`).
 
 Version **0.2.3** was deployed to production. Staging tag `v0.2.3-beta1` and
 production tag `v0.2.3` identify the same verified application commit,

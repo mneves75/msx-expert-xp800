@@ -11,6 +11,9 @@ import { ProceduralScreen } from './ProceduralScreen.ts'
 import {
   WebMsxBridge,
   WebMsxUnavailableError,
+  abortError,
+  forwardAbort,
+  raceWithAbort,
   type WebMsxBridgeOptions,
   type WebMsxFailure,
 } from './WebMsxBridge.ts'
@@ -27,46 +30,8 @@ export {
 } from './WebMsxBridge.ts'
 export type { WebMsxBridgeOptions, WebMsxFailure } from './WebMsxBridge.ts'
 
-function abortError(): DOMException {
-  return new DOMException('Inicialização da tela cancelada.', 'AbortError')
-}
-
 function isSignalAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
-}
-
-function forwardAbort(
-  source: AbortSignal | undefined,
-  target: AbortController,
-): () => void {
-  if (source === undefined) return () => undefined
-  const abort = (): void => target.abort()
-  if (source.aborted) abort()
-  else source.addEventListener('abort', abort, { once: true })
-  return () => source.removeEventListener('abort', abort)
-}
-
-function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (signal === undefined) return promise
-  if (signal.aborted) return Promise.reject(abortError())
-  return new Promise<T>((resolve, reject) => {
-    const abort = (): void => {
-      cleanup()
-      reject(abortError())
-    }
-    const cleanup = (): void => signal.removeEventListener('abort', abort)
-    signal.addEventListener('abort', abort, { once: true })
-    void promise.then(
-      (value) => {
-        cleanup()
-        resolve(value)
-      },
-      (error: unknown) => {
-        cleanup()
-        reject(error)
-      },
-    )
-  })
 }
 
 /**

@@ -110,6 +110,7 @@
   font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.004em;
+  text-wrap: balance;
   color: var(--hud-ink);
   text-shadow: 0 1px 14px rgba(0, 0, 0, 0.85);
 }
@@ -175,6 +176,7 @@
 
 .hud__group {
   position: relative;
+  contain: layout style;
   border: 1px solid var(--hud-line);
   border-top-color: transparent;
   border-radius: var(--hud-radius);
@@ -288,7 +290,6 @@
   padding: 0;
   border: 0;
   overflow: hidden;
-  clip: rect(0 0 0 0);
   clip-path: inset(50%);
   white-space: nowrap;
 }
@@ -322,6 +323,7 @@
 
 .hud__toast {
   position: absolute;
+  contain: layout style;
   top: max(0.875rem, env(safe-area-inset-top, 0px));
   right: var(--hud-inset-right);
   width: min(40rem, 50vw);
@@ -333,6 +335,7 @@
   color: var(--hud-ink);
   font-size: 0.75rem;
   line-height: 1.4;
+  text-wrap: pretty;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
@@ -898,15 +901,25 @@
     box-shadow: 0 -24px 60px -30px rgba(0, 0, 0, 1);
     transform: translateY(101%);
     visibility: hidden;
-    transition:
-      transform 220ms var(--hud-ease),
-      visibility 220ms;
+    transition: visibility 220ms;
   }
 
   .hud[data-sheet='open'] .hud__console {
     transform: none;
     visibility: visible;
-    transition: transform 280ms var(--hud-ease);
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .hud__console {
+      transition:
+        transform 220ms var(--hud-ease),
+        visibility 220ms;
+    }
+
+    .hud[data-sheet='open'] .hud__console {
+      transition: transform 280ms var(--hud-ease);
+    }
   }
 
   .hud[data-sheet='open'] .hud__sheet-toggle {
@@ -1088,9 +1101,20 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hud,
-  .hud * {
-    transition: none !important;
+  .hud[data-chrome='hidden'],
+  .hud__btn,
+  .hud__select,
+  .hud__led,
+  .hud__sheet-toggle,
+  .hud__sheet-backdrop {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .hud :is(button, select):focus-visible {
+    outline: 2px solid ButtonText;
+    outline-offset: 2px;
   }
 }
 

@@ -6,21 +6,49 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
-## [0.5.0] — 2026-12-19
+## [0.6.0] — 2026-12-19
 
 ### Changed
 
-- Replace the `postprocessing` dependency with direct Three.js WebGL2 passes for N8AO, HDR bloom, depth of field, SMAA 1x, chromatic aberration, film grain, vignette and AgX tone mapping.
-- Generate SMAA 1x `AreaTex` (first 96 rows populated, tail zeroed) and `SearchTex` procedurally instead of embedding PNG atlases.
-- Re-encode Three's area-light tables with a 10-bit planar-predicted zigzag ASCII codec (`RectAreaLightTexturesLib`: 107.7 kB → 8.96 kB gzip, error < 0.001).
-- Prune unused `three/src/` modules, shader libraries, shader chunks, `Color._colorKeywords`, `FrustumArray` and unused curve classes at build time, minify GLSL templates while preserving preprocessor lines, and narrow `window.__msx.three` to `{ Vector3, Matrix4, Box3 }`.
-- Integrate the startup-slice improvements from `411d97d` (32-row procedural yields and scratch bbox skip, single-rAF `afterFirstPaint`, O(N) warmup visibility toggling, and 8 ms budget-checked yields in `PostFX` assembly).
-- Bundle `src/ui/boot.css` into the single hashed CSS asset and collapse initial JS to a single chunk, cutting cold desktop requests from 7 to 4 (253,391 B local preview vs 305,766 B on `411d97d`, 396,481 B in v0.4.1, 488,968 B in v0.4.0 and 577,800 B in v0.3.0; 274,006 B first-party in the mobile game run excluding WebMSX; `__msxReady` 1,319.7 ms desktop).
+- Replace the `postprocessing` dependency with direct Three.js WebGL2 passes for N8AO, HDR bloom, depth of field, SMAA 1x, chromatic aberration, film grain, vignette and AgX tone mapping (`253,462 B` local cold desktop across 4 requests vs `305,766 B` in v0.5.0, `396,481 B` in v0.4.1 and `577,800 B` live in v0.3.0; `274,031 B` first-party in the mobile game run excluding WebMSX).
+- Generate SMAA 1x `AreaTex` (first 96 rows populated, tail zeroed) and `SearchTex` procedurally instead of embedding PNG atlases, freeze `subsampleIndices` and `AREATEX_PIXEL_SIZE` in `tools/guards.test.mjs`, and include the full SMAA MIT copyright and permission notice in `dist/licenses.md`.
+- Re-encode Three's area-light tables with a 10-bit planar-predicted zigzag ASCII codec (`RectAreaLightTexturesLib`: 107.7 kB → 8.96 kB gzip, error < 0.001, beating the v0.5.0 LEB128 codec).
+- Prune unused `three/src/` modules, shader libraries, shader chunks, `Color._colorKeywords`, `FrustumArray` and unused curve classes at build time, and minify GLSL templates while preserving preprocessor lines.
 - Track `firstParty` and `external` wire bytes separately in `tools/bench-load.mjs`.
+
+### Fixed
+
+- Restore the previous render target inside `finally` in `SmaaPass.ts` and register progressive disposal before the first yield in `PostFX.ts`.
 
 ### Removed
 
-- Remove the `postprocessing` package, `public/boot.css`, `tools/pack-smaa.mjs` and `tools/pack-shaders.mjs`.
+- Remove the `postprocessing` package, `tools/pack-smaa.mjs` and `tools/pack-shaders.mjs`.
+
+## [0.5.0] — 2026-12-19
+
+### Added
+
+- Five new TLA+ state-machine models (`EngineLifecycle`, `InteractionLifecycle`, `InputOwnership`, `HudState`, `AdaptiveQuality`) verified with `everystate` via `pnpm verify:formal` and `tools/guards.test.mjs`, each validated with a negative-control mutation.
+- Expanded deterministic property tests in `tools/properties.mjs` covering joystick input suspension, `LocalRom` header/size boundaries and stale reload rejection, `Spring` damping regimes, `HingeFlap` frame rates and stall handling, `catenary` degenerate endpoints, and `aoNoise` uniform histograms.
+- Shared geometry, canvas, texture, and disposal helpers in `src/models/geom.ts`.
+- Production `dist/` shader smoke gate inside `tools/verify-all.mjs` so build-time shader and lookup-table transforms are always browser-verified.
+- Playwright Chromium caching (`actions/cache@v6.1.0`, SHA-pinned) in `.github/workflows/ci.yml`.
+
+### Changed
+
+- Narrowed `main.ts` Three.js imports, replaced `instanceof` checks in `Picker.ts` with duck-type flags, stubbed unused `n8ao` neural modules, added build-time GLSL minification and `ShaderLib`/`ShaderChunk` pruning (`tools/pack-shaders.mjs`), quantized LTC tables with 1/2048 2D-delta ZigZag LEB128 varints (`tools/pack-lights.mjs`), compressed SMAA active rows with lossless 2D-delta + zero-RLE (`tools/pack-smaa.mjs`), bundled `src/ui/boot.css` into the hashed stylesheet, and dropped `manualChunks` after A/B benchmarking (single initial bundle: `396,481 → 305,766 B` combined cold HTTP, `-22.9%`, `7 → 4` requests).
+- Reduced startup main-thread pauses with 32-row yields and bbox-culled scratch wrapping in `src/textures/procedural.ts`, single-rAF `afterFirstPaint()`, O(N) `warmSceneBuffers()`, and budget-checked yields in `main.ts` and `PostFX.ts` (`__msxReady` `1,462.7 → 1,366.7 ms` median).
+- Reused `geom.ts` across `MainUnit`, `CrtMonitor`, `Cartridge`, and `Joystick`, and reused abort helpers exported from `WebMsxBridge.ts` inside `src/emulator/index.ts`.
+- Applied `@ui-sdk/core` `formatShortcut` (via `fmtKey` stripping bidi isolates), modern web standards (`<main id="app">`, native `<dialog>` without redundant `role="dialog"` + `closedby="none"` + `<h1>` + `overscroll-behavior: contain`, `aria-describedby` hints, `clip-path: inset(50%)`, `contain: layout style`, opt-in spatial transitions via `prefers-reduced-motion: no-preference`), and Vercel Web Interface Guidelines (`text-wrap: balance/pretty`, `forced-colors` focus outline, `user-select: none` on `canvas`).
+- Expanded `tools/layout-audit.mjs` across all main interactive flows at 1440×900, 390×844, and 320×640 under slow network with cache disabled (`0` shifts, `0` moves).
+- Consolidated `verify-keymap`, `verify-textures`, and `verify-physics` into one shared browser instance, ran `lint` and `build` in parallel, eliminated the duplicate mobile 3D WebGL boot and blind sleeps in `verify-interactions2.mjs`, and replaced blind sleeps in `verify-prod.mjs` with state predicates.
+
+### Fixed
+
+- Guarded `Engine` context loss/restoration against `disposed`, `renderFailed`, and spurious restores; exposed `engine.lifecycle`; and deduplicated recovery `onReady` callbacks with `recoveryArmed` in `main.ts`.
+- Guarded `Interactions` joystick button A press/release and `syncJoystickKeys` against `inputSuspended` so `joystickKeys` never desyncs from `msxKeyOwners`.
+- Routed `loadLocalRom` reloads on a seated generic cartridge through generation-checked `applyCartridge`.
+- Fixed `tools/pack-shaders.mjs` to match `const` Three.js `ShaderLib` strings, keep chunks referenced outside `#include`, preserve trailing chunk newlines, and keep whitespace boundaries around template interpolations.
 
 ## [0.4.1] — 2026-12-19
 

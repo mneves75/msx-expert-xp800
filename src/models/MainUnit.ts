@@ -33,6 +33,12 @@ import { PALETTE } from '../core/Materials'
 import { catenary } from '../interaction/Physics'
 import { createRng, silkscreenDecalAsync, type DecalMaps } from '../textures/procedural'
 import type { InteractiveUserData, ModuleContext, SceneModule } from '../core/types'
+import {
+  circlePath,
+  planarUV as projectPlanarUV,
+  roundedRectHole as roundedRectPath,
+  roundedRectShape,
+} from './geom'
 
 // ---------------------------------------------------------------------------
 // Units
@@ -212,81 +218,8 @@ const by = (v: number): number => Y_PLATE_TOP - mm(v)
 // Geometry helpers
 // ---------------------------------------------------------------------------
 
-/** Rounded rectangle as a `Shape`, centred on `(cx, cy)` in its own plane. */
-function roundedRectShape(w: number, h: number, r: number, cx = 0, cy = 0): THREE.Shape {
-  const radius = Math.min(r, w / 2, h / 2)
-  const x = w / 2
-  const y = h / 2
-  const s = new THREE.Shape()
-  s.moveTo(cx - x + radius, cy - y)
-  s.lineTo(cx + x - radius, cy - y)
-  s.absarc(cx + x - radius, cy - y + radius, radius, -Math.PI / 2, 0, false)
-  s.lineTo(cx + x, cy + y - radius)
-  s.absarc(cx + x - radius, cy + y - radius, radius, 0, Math.PI / 2, false)
-  s.lineTo(cx - x + radius, cy + y)
-  s.absarc(cx - x + radius, cy + y - radius, radius, Math.PI / 2, Math.PI, false)
-  s.lineTo(cx - x, cy - y + radius)
-  s.absarc(cx - x + radius, cy - y + radius, radius, Math.PI, 1.5 * Math.PI, false)
-  return s
-}
-
-/** Same outline as a `Path`, for use as an extrusion hole. */
-function roundedRectPath(w: number, h: number, r: number, cx = 0, cy = 0): THREE.Path {
-  const shape = roundedRectShape(w, h, r, cx, cy)
-  const p = new THREE.Path()
-  p.curves = shape.curves
-  p.autoClose = true
-  return p
-}
-
-/** Circular outline as a `Path`, for use as an extrusion hole. */
-function circlePath(r: number, cx: number, cy: number): THREE.Path {
-  const p = new THREE.Path()
-  p.absarc(cx, cy, r, 0, Math.PI * 2, false)
-  p.autoClose = true
-  return p
-}
-
-/**
- * Planar UV projection, one tile every `scale` metres, chosen per triangle from
- * the geometric normal. Per-triangle (not per-vertex) so a triangle straddling a
- * fillet never tears. Returns a non-indexed geometry.
- */
-function planarUV(input: THREE.BufferGeometry, scale = UV_SCALE): THREE.BufferGeometry {
-  const geo = input.index === null ? input : input.toNonIndexed()
-  const pos = geo.getAttribute('position')
-  const count = pos.count
-  const uv = new Float32Array(count * 2)
-  const a = new THREE.Vector3()
-  const b = new THREE.Vector3()
-  const c = new THREE.Vector3()
-  const ab = new THREE.Vector3()
-  const ac = new THREE.Vector3()
-  const n = new THREE.Vector3()
-
-  for (let i = 0; i < count; i += 3) {
-    a.fromBufferAttribute(pos, i)
-    b.fromBufferAttribute(pos, i + 1)
-    c.fromBufferAttribute(pos, i + 2)
-    ab.subVectors(b, a)
-    ac.subVectors(c, a)
-    n.crossVectors(ab, ac)
-    const ax = Math.abs(n.x)
-    const ay = Math.abs(n.y)
-    const az = Math.abs(n.z)
-    // 0 = project on ZY (facing X), 1 = XZ (facing Y), 2 = XY (facing Z)
-    const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2
-    for (let k = 0; k < 3; k++) {
-      const p = k === 0 ? a : k === 1 ? b : c
-      const u = axis === 0 ? p.z : p.x
-      const v = axis === 1 ? p.z : p.y
-      uv[(i + k) * 2] = u / scale
-      uv[(i + k) * 2 + 1] = v / scale
-    }
-  }
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  return geo
-}
+const planarUV = (input: THREE.BufferGeometry, scale = UV_SCALE): THREE.BufferGeometry =>
+  projectPlanarUV(input, scale)
 
 /** Normalise any primitive into the merge-compatible shape (non-indexed, planar UVs). */
 function prep(geo: THREE.BufferGeometry, scale = UV_SCALE): THREE.BufferGeometry {

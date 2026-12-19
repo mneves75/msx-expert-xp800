@@ -79,11 +79,9 @@ const TXT = {
   sheetAriaClose: 'Fechar o painel de controles',
 } as const
 
-/** Rótulo do modificador conforme a plataforma. */
-function altLabel(): string {
-  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent
-  return /Mac|iPhone|iPad|iPod/i.test(ua) ? '⌥' : 'Alt'
-}
+// Strip Unicode bidi isolates emitted by @ui-sdk/core so visible labels and tests match cleanly.
+const fmtKey = (shortcut: string): string => formatShortcut(shortcut).replace(/[\u2066-\u2069]/g, '')
+const ALT_LABEL = 'Alt/⌥'
 
 // ─── Helpers de DOM ──────────────────────────────────────────────────────────────
 
@@ -133,7 +131,7 @@ function actionButton(label: string, shortcut: string | null): HTMLButtonElement
   button.type = 'button'
   button.appendChild(el('span', 'hud__btn-label', label))
   if (shortcut !== null) {
-    const key = el('span', 'hud__btn-key', formatShortcut(shortcut))
+    const key = el('span', 'hud__btn-key', fmtKey(shortcut))
     button.setAttribute('aria-keyshortcuts', ariaKeyshortcuts(shortcut))
     // O atalho é decoração: o leitor de tela já recebe o rótulo (e o aria-label).
     key.setAttribute('aria-hidden', 'true')
@@ -188,7 +186,7 @@ class Hud implements HudHandle {
   private chromeVisible = true
 
   private readonly mobileQuery: MediaQueryList | null
-  private readonly alt = altLabel()
+  private readonly alt = ALT_LABEL
 
   // Nós que o render atualiza.
   private readonly powerValue: HTMLElement
@@ -293,9 +291,11 @@ class Hud implements HudHandle {
     this.powerButton.setAttribute('aria-keyshortcuts', 'Alt+L Alt+P')
     const resetButton = actionButton(TXT.reset, 'alt+R')
     resetButton.title = TXT.resetHint
-    resetButton.setAttribute('aria-label', `${TXT.reset} — ${TXT.resetHint}`)
+    const resetHint = el('p', 'hud__hint', TXT.resetHint)
+    resetHint.id = 'hud-reset-hint'
+    resetButton.setAttribute('aria-describedby', resetHint.id)
     powerStack.append(this.powerButton, resetButton)
-    powerGroup.body.append(powerStack, el('p', 'hud__hint', TXT.resetHint))
+    powerGroup.body.append(powerStack, resetHint)
     left.appendChild(powerGroup.section)
 
     // ── Grupo: cartuchos ──────────────────────────────────────────────────────
@@ -312,6 +312,7 @@ class Hud implements HudHandle {
     const romInput = document.createElement('input')
     romInput.type = 'file'
     romInput.accept = '.rom,.bin,.mx1,.mx2'
+    romInput.setAttribute('aria-label', TXT.loadRom)
     romInput.hidden = true
     romInput.addEventListener('change', () => {
       const file = romInput.files?.[0]
@@ -334,9 +335,11 @@ class Hud implements HudHandle {
     })
     const loadRomButton = actionButton(TXT.loadRom, null)
     loadRomButton.title = TXT.loadRomHint
-    loadRomButton.setAttribute('aria-label', `${TXT.loadRom} — ${TXT.loadRomHint}`)
+    const romHint = el('p', 'hud__hint', TXT.loadRomHint)
+    romHint.id = 'hud-rom-hint'
+    loadRomButton.setAttribute('aria-describedby', romHint.id)
     loadRomButton.addEventListener('click', () => romInput.click())
-    cartGroup.body.append(loadRomButton, romInput, el('p', 'hud__hint', TXT.loadRomHint))
+    cartGroup.body.append(loadRomButton, romInput, romHint)
     left.appendChild(cartGroup.section)
 
     // ── Grupo: vista ──────────────────────────────────────────────────────────
@@ -366,16 +369,16 @@ class Hud implements HudHandle {
     const shortcuts = el('dl', 'hud__shortcuts')
     // Rótulos curtos: a tabela é de referência rápida, o rótulo completo está no botão.
     const pairs: readonly (readonly [string, string])[] = [
-      [`${this.alt} L`, 'Liga / desliga'],
-      [`${this.alt} A`, 'Cartucho A'],
-      [`${this.alt} B`, 'Cartucho B'],
-      [`${this.alt} R`, TXT.reset],
-      [`${this.alt} V`, 'Vista'],
-      [`${this.alt} W`, TXT.wireframe],
-      [`${this.alt} X`, TXT.xray],
-      [`${this.alt} G`, 'Girar'],
-      [`${this.alt} H`, 'Ocultar'],
-      [`${this.alt} P`, 'Ir ao painel (Esc volta)'],
+      [fmtKey('alt+L'), 'Liga / desliga'],
+      [fmtKey('alt+A'), 'Cartucho A'],
+      [fmtKey('alt+B'), 'Cartucho B'],
+      [fmtKey('alt+R'), TXT.reset],
+      [fmtKey('alt+V'), 'Vista'],
+      [fmtKey('alt+W'), TXT.wireframe],
+      [fmtKey('alt+X'), TXT.xray],
+      [fmtKey('alt+G'), 'Girar'],
+      [fmtKey('alt+H'), 'Ocultar'],
+      [fmtKey('alt+P'), 'Ir ao painel (Esc volta)'],
     ]
     for (const pair of pairs) {
       shortcuts.appendChild(el('dt', undefined, pair[0]))

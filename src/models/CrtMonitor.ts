@@ -27,6 +27,7 @@
  */
 
 import * as THREE from 'three'
+import { clamp01, smoothstep } from './geom'
 
 import { yieldToMain } from '../core/cooperative'
 import type {
@@ -151,26 +152,6 @@ const ZERO_AVERAGE: Readonly<FrameAverage> = Object.freeze({ r: 0, g: 0, b: 0 })
 // ---------------------------------------------------------------------------
 // Utilidades numéricas
 // ---------------------------------------------------------------------------
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v
-}
-
-/**
- * Rampa suave, **com suporte a arestas invertidas**: `smoothstep(a, b, x)` com
- * `a > b` devolve uma rampa descendente (1 antes de `b`, 0 depois de `a`).
- *
- * A versão do GLSL deixa esse caso indefinido, e a primeira implementação aqui
- * o transformava num degrau invertido — o que apagou silenciosamente a bacia de
- * ventilação e as estrias dos botões. Rampa invertida é legítima e frequente;
- * o helper suporta explicitamente.
- */
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  if (edge0 === edge1) return x < edge0 ? 0 : 1
-  if (edge1 < edge0) return 1 - smoothstep(edge1, edge0, x)
-  const t = clamp01((x - edge0) / (edge1 - edge0))
-  return t * t * (3 - 2 * t)
-}
 
 function at(array: Float32Array, index: number): number {
   return array[index] ?? 0

@@ -515,7 +515,8 @@ export class Engine {
       else this.renderer.render(this.scene, this.camera)
     } catch (error) {
       this.renderFailed = true
-      this.ready = false
+      this.ready = this.pendingReady = false
+      this.readyCallbacks.length = 0
       console.error('[Engine] erro de renderização:', error)
       this.stop()
       this.onInterrupted?.()

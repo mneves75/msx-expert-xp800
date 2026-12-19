@@ -15,6 +15,7 @@
  */
 
 import * as THREE from 'three'
+import { clamp, smoothstep } from './geom'
 import type { InteractiveUserData, ModuleContext, SceneModule } from '../core/types'
 import { silkscreenDecalAsync } from '../textures/procedural'
 
@@ -101,15 +102,6 @@ const ACCENT_RED = 0xc4342a
 const BALL_RED = 0xbe3128
 
 // ─── Utilidades numéricas ────────────────────────────────────────────────────────
-
-function clamp(value: number, min: number, max: number): number {
-  return value < min ? min : value > max ? max : value
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1)
-  return t * t * (3 - 2 * t)
-}
 
 /** Acesso indexado seguro (`noUncheckedIndexedAccess`), com clamp nas pontas. */
 function at<T>(list: readonly T[], index: number): T {

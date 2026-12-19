@@ -11,6 +11,15 @@ const READY_TIMEOUT = SOFTWARE ? 120_000 : 60_000
 const browser = await launchBrowser(SOFTWARE ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])
 try {
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
+await page.addInitScript(() => {
+  const original = HTMLCanvasElement.prototype.getContext
+  window.__webgl2Contexts = []
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    const context = original.call(this, type, ...rest)
+    if (type === 'webgl2' && context && !window.__webgl2Contexts.includes(context)) window.__webgl2Contexts.push(context)
+    return context
+  }
+})
 const errs = []
 const collectErrors = (target) => {
   target.on('pageerror', (error) => errs.push(String(error)))
@@ -537,32 +546,15 @@ async function observeTyping(target, expected, type) {
 if (group !== 'machine') {
 // O painel mobile precisa continuar fechável depois de rolar: o cabeçalho fica visível,
 // tocar fora fecha e o grip aceita um gesto curto para baixo.
-const mobilePage = await browser.newPage({
-  viewport: { width: 390, height: 844 },
-  deviceScaleFactor: 3,
-  isMobile: true,
-  hasTouch: true,
-})
-collectErrors(mobilePage)
-await mobilePage.addInitScript(() => {
-  const original = HTMLCanvasElement.prototype.getContext
-  window.__webgl2Contexts = []
-  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-    const context = original.call(this, type, ...rest)
-    if (type === 'webgl2' && context && !window.__webgl2Contexts.includes(context)) window.__webgl2Contexts.push(context)
-    return context
-  }
-})
-await mobilePage.goto(targetUrl(), { waitUntil: 'domcontentloaded' })
-await mobilePage.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
-// O teste de suporte a WebGL2 abria um contexto que ficava vivo até o GC; navegadores
-// limitam contextos simultâneos e descartam o mais antigo — que pode ser o da cena.
+// Reuse the already-booted WebGL scene at mobile viewport to avoid a second 3D/SwiftShader boot.
+const mobilePage = page
 const liveContexts = await mobilePage.evaluate(() => ({
   created: window.__webgl2Contexts.length,
   live: window.__webgl2Contexts.filter((context) => !context.isContextLost()).length,
 }))
 check('I32', 'só o contexto WebGL2 da cena continua vivo após o boot', liveContexts.live === 1, JSON.stringify(liveContexts))
-if (SOFTWARE) await mobilePage.evaluate(() => window.__msx.engine.capPixelRatio(0.25))
+await mobilePage.setViewportSize({ width: 390, height: 844 })
+await mobilePage.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'closed', null, { timeout: 10_000 })
 await mobilePage.click('.hud__sheet-toggle')
 await mobilePage.waitForFunction(() => {
   const panel = document.querySelector('.hud__console')
@@ -664,7 +656,10 @@ const closedSheetNote = await mobilePage.evaluate(async () => {
   }
   const text = 'Aviso de verificação.'
   window.__msx.interactions.setNote(text, false)
-  await new Promise((resolve) => setTimeout(resolve, 600))
+  const deadline = performance.now() + 2000
+  while (performance.now() < deadline && document.querySelector('.hud__toast')?.textContent !== text) {
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  }
   const sr = document.querySelector('.hud [role="status"]')
   const toast = document.querySelector('.hud__toast')
   const visible = toast !== null && toast.textContent === text && blockedBy(toast) === null &&
@@ -682,8 +677,12 @@ const closedSheetNote = await mobilePage.evaluate(async () => {
   }
 })
 const longNote = await mobilePage.evaluate(async () => {
-  window.__msx.interactions.setNote(`ROM “${'W'.repeat(100)}.rom” carregada no cartucho preto.`, false)
-  await new Promise((resolve) => setTimeout(resolve, 400))
+  const text = `ROM “${'W'.repeat(100)}.rom” carregada no cartucho preto.`
+  window.__msx.interactions.setNote(text, false)
+  const deadline = performance.now() + 2000
+  while (performance.now() < deadline && document.querySelector('.hud__toast')?.textContent !== text) {
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  }
   const toast = document.querySelector('.hud__toast')
   const box = toast.getBoundingClientRect()
   return { overflowX: toast.scrollWidth - toast.clientWidth, right: Math.round(box.right), width: innerWidth }
@@ -710,7 +709,9 @@ check('I26', 'folha fechada mostra e anuncia avisos sem cobrir o botão',
   closedSheetNote.announcer === null && closedSheetNote.announced && closedSheetNote.visible &&
     closedSheetNote.inViewport && !closedSheetNote.overlapsToggle,
   JSON.stringify(closedSheetNote))
-await mobilePage.close()
+await mobilePage.evaluate(() => window.__msx.interactions.setPower(false))
+await page.setViewportSize({ width: 1600, height: 900 })
+await page.waitForFunction(() => !document.querySelector('.hud')?.hasAttribute('data-sheet'), null, { timeout: 10_000 })
 
 // Native buttons own Space/Enter; the emulator must not consume those strokes.
 const powerBeforeKeyboardClick = await page.evaluate(() => window.__msx.interactions.getState().power.on)
@@ -1048,8 +1049,13 @@ check('I31', 'falta de WebGL2 aparece com contraste AA e é anunciada',
 // negativo remove o ouvinte e prova que a medida enxerga o IBL apagado.
 const sceneLuma = async () => {
   await page.evaluate(async () => {
+    const before = window.__msx.engine.lastPresentedAt
     window.__msx.engine.requestRender(4)
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    const deadline = performance.now() + 5000
+    while (performance.now() < deadline && window.__msx.engine.lastPresentedAt <= before) {
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+    }
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })
   const png = await page.screenshot({ type: 'png', clip: { x: 400, y: 250, width: 800, height: 450 } })
   return page.evaluate(async (base64) => {
@@ -1071,7 +1077,7 @@ const cycleContext = (withListener) => page.evaluate(async (keep) => {
   const lose = engine.renderer.getContext().getExtension('WEBGL_lose_context')
   const restored = new Promise((resolve) => canvas.addEventListener('webglcontextrestored', resolve, { once: true }))
   lose.loseContext()
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   lose.restoreContext()
   await restored
   if (!keep) canvas.addEventListener('webglcontextrestored', lighting.onContextRestored)

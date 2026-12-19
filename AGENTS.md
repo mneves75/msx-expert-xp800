@@ -86,7 +86,8 @@ pnpm install --frozen-lockfile
 pnpm setup:hooks                   # install the blocking ast-grep Git hook
 pnpm exec playwright install chromium
 pnpm dev                           # interactive Vite server on :5173
-pnpm verify:all                    # build and offline browser QA; owns its server
+pnpm verify:all                    # build, formal/guards, dist/ shader smoke and offline browser QA; owns its server
+pnpm verify:formal                 # check all 6 TLA+ models in formal/ with everystate
 pnpm verify:online                 # separate real CDN emulator/game integration checks
 ```
 

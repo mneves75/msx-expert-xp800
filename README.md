@@ -91,8 +91,8 @@ rendering stalls and CI. Use the production preview for size and visual checks
 because the build packs lighting tables and generates antialiasing tables procedurally.
 The [layout audit](docs/layout-audit.md) includes movements after input.
 The [regression inventory](docs/properties.md) lists generated checks and their limits.
-The [state map](docs/state-machines.md) describes the cartridge model and how to run
-Everystate or TLC.
+The [state map](docs/state-machines.md) describes all six `everystate` TLA+ models
+(`pnpm verify:formal`) and how to run Everystate or TLC.
 
 The managed verification commands start and stop their own server. For focused checks,
 start `pnpm dev`, then choose the tool that answers the question being tested:

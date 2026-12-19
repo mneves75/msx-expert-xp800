@@ -1,63 +1,75 @@
 # Startup, transfer and frame pacing
 
-## 0.5.0 compared with 0.4.1, 0.4.0, 0.3.0 and main (`411d97d`)
+## 0.6.0 compared with 0.5.0, 0.4.1, 0.4.0 and 0.3.0
 
 Local production preview (`pnpm preview`, 1440×900, five cold Chrome runs, gzip):
 
-| Check | 0.3.0 | 0.4.0 | 0.4.1 | `411d97d` (PR #24) | 0.5.0 (local) |
+| Check | 0.3.0 | 0.4.0 | 0.4.1 | 0.5.0 (`8cf1b91`) | 0.6.0 (local) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Desktop HTTP combined (incl. sent) | 577,800 B (live) | 500,537 B (live) / 488,968 B (local) | 409,948 B (live) / 396,481 B (local) | 305,766 B (local) | **253,391 B** |
+| Desktop HTTP combined (incl. sent) | 577,800 B (live) | 500,537 B (live) / 488,968 B (local) | 409,948 B (live) / 396,481 B (local) | 305,766 B (local) | **253,462 B** |
 | Desktop HTTP requests | 7 | 7 | 7 | 4 | **4** |
-| Mobile game `firstParty` (excl. WebMSX) | — | — | unsplit (1,056,111 B total) | — | **274,006 B** |
-| Median desktop `__msxReady` | 2,942 ms (local) | 1,530 ms (local) | 1,506 ms (live) | 1,366.7 ms (local) | **1,319.7 ms** |
-| First contentful paint | 48 ms | 44 ms | — | — | **36 ms** |
+| Mobile game `firstParty` (excl. WebMSX) | — | — | unsplit (1,056,111 B total) | — | **274,031 B** |
+| Median desktop `__msxReady` | 2,942 ms (local) | 1,530 ms (local) | 1,506 ms (live) | 1,366.7 ms (local) | **1,370.4 ms** |
+| First contentful paint | 48 ms | 44 ms | 36 ms | 40 ms | **36 ms** |
 
 Versus the `v0.3.0` live desktop baseline (`577,800 B`), cold desktop transfer fell
 **56.1%** and first-party mobile game transfer (excluding external WebMSX, `638,145 B`
-in the local 3-run sample) fell **52.6%**. Versus `main` (`411d97d`, `305,766 B`),
-desktop transfer fell **17.1%** (`-52,375 B`). Versus `v0.4.0` live (`500,537 B`), local
-gzip transfer fell **49.4%**; versus `v0.4.1` local (`396,481 B`), it fell **36.1%**.
-On the built bundle (`index-DGsaFkAj.js`: `879,053 B` raw), `gzip -6` is `243,929 B`,
-`brotli -4` is `243,431 B`, and `brotli -11` is `200,976 B`. Edge transfer is measured
-separately after deployment because Cloudflare chooses the negotiated Brotli level.
-
-What moved the bytes and startup:
-
-- Narrowing `window.__msx.three` to `{ Vector3, Matrix4, Box3 }` and replacing `instanceof`
-  checks in `Picker.ts` unlocked `three/src/Three.js` tree-shaking.
-- Replacing `postprocessing` with direct Three.js WebGL2 passes (`AoPass`, `BloomPass`,
-  `DepthOfFieldPass`, `SmaaPass`, `PostFX`) removed unused effects, blend modes, and
-  base64 SMAA PNGs. Procedural `smaaTables.ts` is `2.80 kB` gzip (`SearchTex` exact
-  match; `AreaTex` rows 0–95 max diff 1 LSB, rows 96–559 zeroed).
-- Re-encoding `RectAreaLightTexturesLib.js` with a 10-bit planar-predicted zigzag ASCII
-  codec cut it from `107,701 B` to `8,957 B` gzip (`7,471 B` br11; error `< 0.001`),
-  beating PR #24's LEB128 codec (`12,716 B` gzip / `11,012 B` br11).
-- Pruning unused `three/src/` modules (`WebXRManager`, `WebGLClipping`,
-  `WebGLMorphtargets`, `WebGLCubeMaps`, `WebGLUniformsGroups`, `MeshDistanceMaterial`,
-  `ArrayCamera`, `FrustumArray`, `ImageUtils`, `Loader`, `LoadingManager`), unused
-  `ShaderLib`/`ShaderChunk` entries (keeping `aomap_*`, `sheen_*`, and `cube.glsl.js`),
-  `Color._colorKeywords`, and `CurvePath`'s full `Curves` import kept the single initial
-  JS chunk at `245.82 kB` gzip (Vite report).
-- Bundling `src/ui/boot.css` into the single hashed CSS asset and removing `manualChunks`
-  reduced cold desktop requests from 7 to 4; integrating `411d97d`'s 32-row yields,
-  single-rAF `afterFirstPaint`, O(N) warmup visibility toggling, and 8 ms budget-checked
-  `PostFX` yields trimmed median desktop `__msxReady` to `1,319.7 ms` (FCP `36 ms`).
+in the local 3-run sample) fell **52.6%**. Versus `v0.5.0` local (`305,766 B`), desktop
+transfer fell **17.1%** (`-52,304 B`); versus `v0.4.1` local (`396,481 B`), **36.1%**;
+versus `v0.4.0` live (`500,537 B`), **49.4%**. On the built bundle (`index-0PVyUWvH.js`:
+`879,332 B` raw), `gzip -6` is `243,870 B`, `brotli -4` is `243,650 B`, and `brotli -11`
+is `201,233 B`.
 
 Visual fidelity and frame pacing (1440×900 locked tier 0, 1,500 frames, local preview):
 
-- Pre-merge 15-pose check at 1920×1080: hero screen mean `115.3` / p99 `202` (pixel-diff
-  vs `v0.4.1`: mean RGB `1.13/255`, `0.01%` above 10, `0.00%` above 30). Post-merge
-  subset (`hero`, `front`, `keyboard`): hero `115.3` / p99 `201`.
+- `shoot.mjs` subset (`hero`, `front`, `keyboard`) at 1920×1080: hero `115.3 / 202`,
+  front `122.6 / 199`, keyboard `0.0 / 0`; `layout-audit.mjs` recorded 0 shifts and 0
+  moves across `1440`, `390`, and `320` px.
 - Draw calls with frozen shadows dropped from `149` to **`146`** (`111` scene alone,
   `74` programs, `306,604` triangles).
-- Powered-on frame intervals: pre-merge `mean 3.741 ms`, `p99 8.7 ms`, `max 10.4 ms`,
-  `0` over 16.67 ms (load `8.64 → 5.07`); post-merge `mean 4.105 ms`, `p50 3.8 ms`,
-  `p95 8.2 ms`, `p99 9.2 ms`, `1` over 16.67 ms (`max 97.1 ms`, load spiked
-  `6.24 → 11.09`). CPU top entries are uniform/texture/draw calls with zero readbacks.
+- Powered-on frame intervals: mean `4.464 ms`, p50 `4.5 ms`, p95 `6.2 ms`,
+  **p99 `8.6 ms`**, **max `11.5 ms`**, **`0` over `16.67 ms`** (`224 fps`; host load
+  `6.55 → 14.38`). CPU top entries are uniform/texture/draw calls with zero readbacks.
 
-Limits: the 50% target relative to `v0.4.1` alone (`~205 KB` live desktop) depends on
-edge Brotli compression and is not guaranteed in gzip; WebMSX remains external and
-unmodified (`> 638 KB` compressed). Mobile viewports were emulated in Chrome.
+What changed over `v0.5.0`:
+
+- Replaced `postprocessing` with direct Three.js WebGL2 passes (`AoPass`, `BloomPass`,
+  `DepthOfFieldPass`, `SmaaPass`, `PostFX`) and exception-safe target/progressive
+  disposal (`SmaaPass.ts`, `PostFX.ts`).
+- Replaced embedded SMAA PNG atlases with procedural `smaaTables.ts` (`2.80 kB` gzip;
+  `SearchTex` exact match; `AreaTex` rows 0–95 max diff 1 LSB, rows 96–559 zeroed),
+  with shader lookup assertions in `tools/guards.test.mjs` and the full MIT notice in
+  `dist/licenses.md`.
+- Re-encoded `RectAreaLightTexturesLib.js` with a 10-bit planar-predicted zigzag ASCII
+  codec (`107,701 → 8,957 B` gzip / `7,471 B` br11; error `< 0.001`), beating `v0.5.0`'s
+  LEB128 codec (`12,716 B` gzip / `11,012 B` br11).
+- Pruned unused `three/src/` modules, `ShaderLib`/`ShaderChunk` entries (keeping
+  `aomap_*`, `sheen_*`, and `cube.glsl.js`), `Color._colorKeywords`, `FrustumArray`,
+  and `CurvePath`'s full `Curves` import, minifying GLSL templates while preserving
+  preprocessor lines.
+
+## 0.5.0 compared with 0.4.1
+
+Cold desktop preview at 1440×900 (Chrome, 5 cold runs after 1 discarded warm-up):
+
+| Metric | 0.4.1 (`944aac4`) | 0.5.0 | Delta |
+| --- | ---: | ---: | ---: |
+| Combined HTTP wire bytes | 396,481 B | 305,766 B | -90,715 B (-22.9%) |
+| Received / sent bytes | 392,156 / 4,325 B | 303,215 / 2,551 B | -88,941 / -1,774 B |
+| Initial requests | 7 | 4 | -3 |
+| Initial `dist/` Vite gzip (incl. HTML/CSS) | 386.13 kB | 303.44 kB | -82.69 kB |
+| First contentful paint (med) | 36 ms | 40 ms | +4 ms |
+| `__msxReady` (med / p95) | 1,462.7 / 1,477.5 ms | 1,366.7 / 1,400.7 ms | -96.0 / -76.8 ms |
+| `power/on` frame time (mean / p95) | 4.391 / 10.4 ms | 4.401 / 7.4 ms | flat mean, -3.0 ms p95 |
+| Offline `pnpm verify:all` (Chrome) | 49.7 s | 46.3 s | -3.4 s (incl. formal + dist smoke) |
+
+Key changes in 0.5.0:
+- Named Three.js imports in `main.ts`, duck-type checks in `Picker.ts`, and virtual stubs for unused `n8ao` neural denoise/upsample models.
+- Build-time GLSL minification and unused `ShaderLib`/`ShaderChunk` pruning (`tools/pack-shaders.mjs`), validated by the `dist/` production shader smoke check in `tools/verify-all.mjs`.
+- LTC tables packed with 1/2048-quantized 2D-predicted ZigZag LEB128 varints (omitting zero `LTC_MAT_2` ch2; `three` table chunk `30.10 → 14.42 kB gz`).
+- SMAA active rows (`160×96`, R+G) packed with lossless 2D delta + zero-RLE (`6,916 → 6,701 B gz`).
+- `src/ui/boot.css` bundled into the hashed CSS asset; single initial JS bundle won an A/B against 2- and 3-chunk splits (`286.8 kB / 4 reqs` vs `288.3 kB / 5 reqs` and `289.0 kB / 6 reqs` pre-shader-fix).
+- **Vendor floor note:** In the final `dist/` bundle (`298.24 kB gz` / `~242 kB br`), `three@0.187.0` + LTC accounts for `~176 kB gz`, `postprocessing@6.39.6` + `n8ao@2.1.2` + core for `~64 kB gz`, and app code for `~56 kB gz`. Breaking `< 198 kB gz` (50% of 0.4.1) is not possible without replacing or forking `three`/`postprocessing` and risking calibrated photographic parity (worst MAE vs 0.4.1 across 15 poses: `0.35 / 255`, 9/9 texture hashes identical).
 
 ## 0.4.1 compared with 0.4.0
 
