@@ -6,6 +6,21 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-19
+
+### Changed
+
+- Replace the `postprocessing` dependency with direct Three.js WebGL2 passes for N8AO, HDR bloom, depth of field, SMAA 1x, chromatic aberration, film grain, vignette and AgX tone mapping.
+- Generate SMAA 1x `AreaTex` (first 96 rows populated, tail zeroed) and `SearchTex` procedurally instead of embedding PNG atlases.
+- Re-encode Three's area-light tables with a 10-bit planar-predicted zigzag ASCII codec (`RectAreaLightTexturesLib`: 107.7 kB → 8.96 kB gzip, error < 0.001).
+- Prune unused `three/src/` modules, shader libraries, shader chunks, `Color._colorKeywords`, `FrustumArray` and unused curve classes at build time, minify GLSL templates while preserving preprocessor lines, and narrow `window.__msx.three` to `{ Vector3, Matrix4 }`.
+- Merge `public/boot.css` into `src/ui/hud.css` and collapse initial JS to a single chunk, cutting cold desktop requests from 7 to 4 (253,221 B local preview vs 396,481 B in v0.4.1, 488,968 B in v0.4.0 and 577,800 B in v0.3.0; 273,836 B first-party in the mobile game run excluding WebMSX).
+- Track `firstParty` and `external` wire bytes separately in `tools/bench-load.mjs`.
+
+### Removed
+
+- Remove the `postprocessing` package, `public/boot.css` and `tools/pack-smaa.mjs`.
+
 ## [0.4.1] — 2026-12-19
 
 ### Changed

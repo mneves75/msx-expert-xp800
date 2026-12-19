@@ -8,6 +8,10 @@ Curated project decisions and measurements. Read this with the newest
 
 For the live version, read the page's `application-version` and `app-commit` metadata.
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
+Version **0.5.0** replaced `postprocessing` with direct Three.js WebGL2 passes, procedural
+SMAA 1x lookup tables (`src/core/smaaTables.ts`), a 10-bit planar-predicted area-light
+codec, unified CSS (`src/ui/hud.css`), and build-time `three/src/` pruning, cutting cold
+desktop preview traffic to `253,221 B` across 4 requests (`-56.2%` vs `v0.3.0`).
 
 Version **0.2.3** was deployed to production. Staging tag `v0.2.3-beta1` and
 production tag `v0.2.3` identify the same verified application commit,

@@ -198,9 +198,6 @@ importers:
       n8ao:
         specifier: 2.1.2
         version: 2.1.2(postprocessing@6.39.6(three@0.187.0))(three@0.187.0)
-      postprocessing:
-        specifier: 6.39.6
-        version: 6.39.6(three@0.187.0)
       three:
         specifier: 0.187.0
         version: 0.187.0

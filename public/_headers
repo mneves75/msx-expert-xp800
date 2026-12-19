@@ -14,10 +14,10 @@
 # insert cartridge — shows the emulator arriving as a single `script` request and no fetch
 # or XHR to jsDelivr at all, so the third-party connect grant was buying nothing.
 #
-# style-src carries no 'unsafe-inline': the boot styles live in /boot.css and the HUD's
-# in a Vite-emitted asset, so every stylesheet is same-origin. Runtime styling goes
-# through CSSOM (element.style / cssText), which style-src does not govern. Keep it that
-# way — do not reintroduce a <style> block or a style="" attribute in index.html.
+# style-src carries no 'unsafe-inline': all boot and HUD styles live in the single
+# Vite-emitted same-origin stylesheet, so every stylesheet is same-origin. Runtime styling
+# goes through CSSOM (element.style / cssText), which style-src does not govern. Keep it
+# that way — do not reintroduce a <style> block or a style="" attribute in index.html.
 #
 # Expect exactly two style-src-elem violations in the console once the emulator boots:
 # WebMSX injects two <style> elements of its own. They are blocked, and that is fine —
@@ -38,11 +38,6 @@
 # Vite emits hashed filenames into /assets/, so these are safe to pin forever.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
-
-# Boot styles carry no content hash in the filename, so they revalidate with the shell
-# rather than being pinned like /assets/*.
-/boot.css
-  Cache-Control: public, max-age=0, must-revalidate
 
 # The HTML shell must always revalidate so deploys take effect immediately.
 /

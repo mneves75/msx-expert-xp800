@@ -59,8 +59,11 @@ declare global {
        * tools podem `lock(n)`/`unlock()` para A/B de degraus.
        */
       readonly adaptiveQuality: AdaptiveQualityHandle | null
-      /** Re-exported so tooling can measure the scene without a second three.js copy. */
-      readonly three: typeof THREE
+      /** Subset of three.js exposed so tooling can inspect bounds without disabling tree-shaking. */
+      readonly three: {
+        readonly Vector3: typeof THREE.Vector3
+        readonly Matrix4: typeof THREE.Matrix4
+      }
       /** Bytes of intermediate texture height fields still held (0 after prewarm). */
       readonly retainedFieldBytes: () => number
     }
@@ -582,7 +585,7 @@ async function bootstrap(): Promise<void> {
       hud,
       postFX,
       adaptiveQuality,
-      three: THREE,
+      three: { Vector3: THREE.Vector3, Matrix4: THREE.Matrix4 },
       retainedFieldBytes,
     }
 

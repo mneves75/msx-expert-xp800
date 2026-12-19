@@ -113,11 +113,13 @@ async function measure(url) {
   page.on('pageerror', (error) => errors.push(String(error)))
   // Await every size query before closing the context. Playwright reports
   // HTTP message sizes, excluding transport overhead and TLS negotiation.
+  const origin = new URL(url).origin
   const sizes = []
   page.on('response', (response) => {
     const request = response.request()
     const type = request.resourceType()
-    sizes.push(request.sizes().then(size => ({ type, size }), error => ({ error })))
+    const sameOrigin = new URL(request.url()).origin === origin
+    sizes.push(request.sizes().then(size => ({ type, size, sameOrigin }), error => ({ error })))
   })
   page.on('requestfailed', request => errors.push(request.failure()?.errorText))
 
@@ -173,14 +175,17 @@ async function measure(url) {
       await page.waitForFunction(() => window.__msx.interactions.getState().emulator === 'webmsx')
       gameReady = Date.now() - start
     }
-    const transfer = { document: 0, script: 0, stylesheet: 0, other: 0, total: 0, sent: 0, requests: 0 }
-    for (const { type, size, error } of await Promise.all(sizes)) {
+    const transfer = { document: 0, script: 0, stylesheet: 0, other: 0, total: 0, sent: 0, firstParty: 0, external: 0, requests: 0 }
+    for (const { type, size, sameOrigin, error } of await Promise.all(sizes)) {
       if (error) throw error
       const bucket = ['document', 'script', 'stylesheet'].includes(type) ? type : 'other'
-      const bytes = size.responseBodySize + size.responseHeadersSize
-      transfer[bucket] += bytes
-      transfer.total += bytes
-      transfer.sent += size.requestBodySize + size.requestHeadersSize
+      const received = size.responseBodySize + size.responseHeadersSize
+      const sent = size.requestBodySize + size.requestHeadersSize
+      transfer[bucket] += received
+      transfer.total += received
+      transfer.sent += sent
+      if (sameOrigin) transfer.firstParty += received + sent
+      else transfer.external += received + sent
       transfer.requests++
     }
     if (!transfer.document || errors.length) throw new Error(errors.join(' | ') || 'Missing document transfer')
@@ -284,7 +289,7 @@ for (const [path, r] of Object.entries(results)) {
   console.log(`  ${row('first contentful', r.scene.firstContentfulPaint)}`)
   console.log(`  ${row('__msxReady (scene)', r.scene.msxReady)}`)
   console.log(
-    `  bytes  doc ${r.bytes.document}  js ${r.bytes.script}  css ${r.bytes.stylesheet}  other ${r.bytes.other}  received ${r.bytes.total} sent ${r.bytes.sent} combined ${r.bytes.combined} over ${r.bytes.requests} requests`
+    `  bytes  doc ${r.bytes.document}  js ${r.bytes.script}  css ${r.bytes.stylesheet}  other ${r.bytes.other}  received ${r.bytes.total} sent ${r.bytes.sent} combined ${r.bytes.combined} firstParty ${r.bytes.firstParty} external ${r.bytes.external} over ${r.bytes.requests} requests`
   )
   if (GAME) console.log(`  ${row('WebMSX promotion', r.gamePromotion)}`)
   console.log('')

@@ -1,18 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
 import { targetUrl } from './browser.mjs'
-import { packSmaa } from './pack-smaa.mjs'
+import { buildSmaaAreaData, buildSmaaSearchData } from '../src/core/smaaTables.ts'
 import { packLights } from './pack-lights.mjs'
 
-test('renderer tables shrink and reject previously unseen layouts', () => {
-  const source = readFileSync(new URL(import.meta.resolve('postprocessing')), 'utf8')
-  assert.ok(packSmaa(source).length < source.length - 50000)
-  assert.throws(() => packSmaa(source.replace('subsampleIndices=vec4(0.0)', 'subsampleIndices=vec4(1.0)')), /SMAA/)
+test('procedural SMAA tables and packed area-light tables preserve expected digests and shrink', () => {
+  const area = buildSmaaAreaData()
+  assert.equal(area.length, 160 * 560 * 4)
+  assert.equal(area.subarray(96 * 160 * 4).every((byte) => byte === 0), true)
+  const areaHash = createHash('sha256').update(area.subarray(0, 96 * 160 * 4)).digest('hex')
+  assert.equal(areaHash, 'c5da4337731ccdd5155c20ba3946c11e622b82d878883f38a949c02f16d88a7c')
+
+  const search = buildSmaaSearchData()
+  assert.equal(search.length, 64 * 16 * 4)
+  const searchR = Uint8Array.from({ length: 64 * 16 }, (_, i) => search[i * 4] ?? 0)
+  const searchHash = createHash('sha256').update(searchR).digest('hex')
+  assert.equal(searchHash, '43c2810243f966be80604d86b284a08ef765b26ff10a9af9d0d4d8dc2c3b6cd6')
+
   const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
-  assert.ok(packLights(lights).length < lights.length / 2)
+  assert.ok(packLights(lights).length < lights.length / 6)
   assert.throws(() => packLights(lights.replace('const LTC_MAT_1', 'const UNKNOWN')), /area light/i)
 })
 

@@ -403,9 +403,9 @@ export class RaycastPicker {
     this.scene.traverse((object) => {
       if (
         !(object instanceof THREE.Mesh) &&
-        !(object instanceof THREE.Line) &&
-        !(object instanceof THREE.Points) &&
-        !(object instanceof THREE.Sprite)
+        !('isLine' in object && object.isLine === true) &&
+        !('isPoints' in object && object.isPoints === true) &&
+        !('isSprite' in object && object.isSprite === true)
       ) {
         return
       }
@@ -455,7 +455,7 @@ export class RaycastPicker {
     }
 
     for (const object of occluders) {
-      if (object instanceof THREE.InstancedMesh || object instanceof THREE.SkinnedMesh) {
+      if (object instanceof THREE.InstancedMesh || ('isSkinnedMesh' in object && object.isSkinnedMesh === true)) {
         addOccluder(object, object, null)
         continue
       }
