@@ -71,6 +71,9 @@ Use the UI SDK skill and the installed core documentation for shortcut changes. 
 When changing Three or N8AO, check the coefficient round trip during build, confirm the
 procedural AO module replaces the upstream table and compare production captures.
 See [state transitions](docs/state-machines.md) before changing emulator promotion.
+Check SMAA lookup coordinates before updating the reviewed shader digest. Keep
+the first 96 atlas rows intact. Check p99 and frames over budget as well as
+the mean when profiling. BASIC must never read pixels back to drive the light.
 
 ## Setup and independent checkouts
 

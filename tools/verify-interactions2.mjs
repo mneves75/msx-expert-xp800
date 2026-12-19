@@ -67,11 +67,28 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
   itx.setPower(false)
   await until(() => S().power.warmth === 0, 'initial tube cooldown')
   o.offWarmth = S().power.warmth
+  const { renderer } = window.__msx.engine
+  const readPixels = renderer.readRenderTargetPixelsAsync
+  const getImage = CanvasRenderingContext2D.prototype.getImageData
+  let reads = 0
+  renderer.readRenderTargetPixelsAsync = function (...args) {
+    reads++
+    return readPixels.apply(this, args)
+  }
+  CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+    if (this.canvas.width === 6 && this.canvas.height === 6) reads++
+    return getImage.apply(this, args)
+  }
   itx.setPower(true)
   await until(() => S().power.warmth > 0.02, 'warm-up begins')
   o.earlyWarmth = S().power.warmth
   await until(() => S().power.warmth > 0.95 && S().emulator !== null, 'warm-up finishes')
   o.lateWarmth = S().power.warmth
+  await until(() => itx.screen.crt.frameAverage.b > 0.8, 'blue BASIC spill')
+  renderer.readRenderTargetPixelsAsync = readPixels
+  CanvasRenderingContext2D.prototype.getImageData = getImage
+  o.spillReads = reads
+  o.spill = { ...itx.screen.crt.frameAverage }
   // Force the narrow boundary that the coarse 2% publication cadence used to miss.
   // TS-private fields are intentionally inspected elsewhere in this probe too.
   itx.crt.warmth = 0.99
@@ -302,6 +319,9 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
 }, { offline: OFFLINE, animationTimeout: ANIMATION_TIMEOUT })
 
 check('I3a', 'power liga', out.powerOn === true)
+check('I3f', 'BASIC ilumina a cena sem ler pixels de volta',
+  out.spillReads === 0 && out.spill.b > out.spill.r && out.spill.b > out.spill.g,
+  JSON.stringify({ reads: out.spillReads, colour: out.spill }))
 check('I3b', 'CRT warm-up é rampa', out.earlyWarmth < out.lateWarmth && out.earlyWarmth < 0.9, `${out.earlyWarmth.toFixed(2)}→${out.lateWarmth.toFixed(2)}`)
 check('I3e', 'CRT publica estado pronto', out.readyWarmth >= 0.995, `publicado=${out.readyWarmth.toFixed(3)} direto=${out.directReadyWarmth.toFixed(3)}`)
 check('I3c', 'fonte de tela ativa', out.emulator === 'webmsx' || out.emulator === 'procedural', String(out.emulator))

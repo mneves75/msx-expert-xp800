@@ -166,6 +166,8 @@ function stats(samples) {
     mean: Number(mean.toFixed(3)),
     p50: Number(at(0.5).toFixed(3)),
     p95: Number(at(0.95).toFixed(3)),
+    p99: Number(at(0.99).toFixed(3)),
+    overBudget: samples.filter(ms => ms > 1000 / 60).length,
     max: Number(at(1).toFixed(3)),
     fps: Number((1000 / mean).toFixed(1)),
   }

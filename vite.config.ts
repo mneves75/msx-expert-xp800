@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { packSmaa } from './tools/pack-smaa.mjs'
 import { packLights } from './tools/pack-lights.mjs'
 import { defineConfig } from 'vite'
 import { execFileSync } from 'node:child_process'
@@ -35,9 +36,16 @@ export default defineConfig({
       }
     },
   }, {
-    name: 'pack-area-lights',
+    name: 'pack-renderer-tables',
     apply: 'build',
+    enforce: 'pre',
     transform(source, id) {
+      // Keep line breaks around directives and interpolated shader chunks.
+      if (id.endsWith('.ts') && source.includes('/* glsl */')) {
+        return source.replace(/\/\* glsl \*\/\s*`[^`]*`/g, shader =>
+          shader.replace(/\/\/[^\n]*/g, '').replace(/[ \t]+/g, ' ').replace(/\n( *\n)+/g, '\n'))
+      }
+      if (id.endsWith('/postprocessing/build/index.js')) return packSmaa(source)
       if (id.endsWith('/lights/RectAreaLightTexturesLib.js')) return packLights(source)
     },
   }, {
