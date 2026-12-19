@@ -36,8 +36,8 @@
 #
 # Wrangler surface it relies on, checked against the pinned 4.119.0: `whoami` exiting 0;
 # `deployments status --json` printing a `versions` array whose items carry `version_id` and
-# `percentage`; `deploy --tag --message` and `rollback <id> -m "<message>" -y`; each with
-# `--env <target>`.
+# `percentage`, `deploy --tag --message` and `rollback <id> -m "<message>" -y`.
+# Only staging uses a named environment (`--env staging`).
 #
 # The browser gate honors MSX_BROWSER_CHANNEL from the caller's environment (for example
 # MSX_BROWSER_CHANNEL=chrome where Playwright's headless shell is unusable).
@@ -212,6 +212,8 @@ check_pin
 
 # ---- Build and verify in a fresh checkout of the commit ----
 export WRANGLER_SEND_METRICS=false
+wrangler_target=""
+if [ "$target" = staging ]; then wrangler_target=staging; fi
 export RELEASE_COMMIT="$commit"
 run_dir="$root/.scratch/release/$tag-$(date +%Y%m%d-%H%M%S)"
 work="$run_dir/worktree"
@@ -240,7 +242,8 @@ wrangler_env() {
     grep -q '^[[:space:]]*"workers_dev": true,' "$config" || die "cannot enable the staging proof route"
     set -- "$@" --config "$config"
   fi
-  node node_modules/wrangler/bin/wrangler.js "$@" --env "$target"
+  # An explicit empty --env selects the top level even with CLOUDFLARE_ENV set.
+  node node_modules/wrangler/bin/wrangler.js "$@" --env "$wrangler_target"
 }
 # live_version: the version id serving 100% of the target Worker; fails when it cannot be read.
 live_version() {
@@ -314,7 +317,7 @@ rollback_hint() {
   echo >&2
   echo "The live checks failed: $tag is deployed but NOT tagged. Investigate, or roll back:" >&2
   if [ -n "$previous" ]; then
-    echo "  node node_modules/wrangler/bin/wrangler.js rollback $previous --env $target -m \"rollback $tag\" -y" >&2
+    echo "  node node_modules/wrangler/bin/wrangler.js rollback $previous --env '$wrangler_target' -m \"rollback $tag\" -y" >&2
   else
     echo "  first $target deploy: there is no earlier version; fix forward and release again" >&2
   fi

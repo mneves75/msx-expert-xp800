@@ -60,8 +60,9 @@ if [ "${1:-}" = scripts/security-decision.mjs ]; then exec "$REAL_NODE" "$@"; fi
 if [ "${1:-}" = "node_modules/wrangler/bin/wrangler.js" ]; then
   shift
   echo "wrangler $*" >> "$FAKE_STATE/calls.log"
-  env=""; prev=""
+  env="${CLOUDFLARE_ENV:-}"; prev=""
   for a in "$@"; do [ "$prev" = --env ] && env="$a"; prev="$a"; done
+  if [ -n "$env" ] && [ "$env" != staging ]; then echo "No environment named $env" >&2; exit 1; fi
   live="$FAKE_STATE/live-$env"
   case "$1" in
     whoami) [ -n "$FAKE_LOGIN_FAILS" ] && { echo "Not logged in" >&2; exit 1; }; echo "logged in" ;;
@@ -364,7 +365,7 @@ decision staging
 serve "$STAGING_URL" "0000000000000000000000000000000000000000"
 expect "a failing verify-live fails the release" 1 "NOT tagged" -- staging
 check "a failing verify-live leaves no tag" no_tags
-if printf '%s\n' "$out" | grep -F 'wrangler.js rollback ver-0 --env staging' > /dev/null; then pass "the rollback command names the version it replaced"
+if printf '%s\n' "$out" | grep -F "wrangler.js rollback ver-0 --env 'staging'" > /dev/null; then pass "the rollback command names the version it replaced"
 else fail "the rollback command names the version it replaced" "$out"; fi
 check "a failing verify-live writes no release.json" test -z "$(release_json)"
 
@@ -375,9 +376,12 @@ sha="$(head_sha)"
 serve "$STAGING_URL" "$sha"
 serve "$PRODUCTION_URL" "$sha"
 git -C "$work" tag -a v1.2.3-beta1 -m staged && git -C "$work" push -q origin v1.2.3-beta1
+export CLOUDFLARE_ENV=staging
 expect "production releases the commit staging serves" 0 "Released v1.2.3 to production" -- production --yes
+unset CLOUDFLARE_ENV
 check "the production tag is pushed" test -n "$(remote_tags | grep -F 'refs/tags/v1.2.3^{}')"
-check "the deploy is the production environment" log_has '^wrangler deploy .*--env production( |$)'
+check "production uses the top-level Worker even with an inherited environment" log_has '^wrangler deploy --tag v1.2.3 --message v1.2.3 [0-9a-f]+ --env $'
+check "the production deployment went to the default target" test -f "$FAKE_STATE/live-"
 
 # ==== verify-live.sh on its own (read-only; the same script serves a schedule and an agent) ====
 new_repo live2
