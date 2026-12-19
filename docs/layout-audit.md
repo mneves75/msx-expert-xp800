@@ -31,3 +31,9 @@ Boolean attributes toggle only when the requested state changes.
 
 These are local Chrome results with emulated mobile viewports. They do not cover native file
 pickers, physical phones, live game timing or a real mobile network.
+
+## 0.5.0 full interactive flow audit
+
+`tools/layout-audit.mjs` now exercises all main interactive flows at `1440×900`, `390×844`, and `320×640` with cache disabled and slow network (`150 ms` RTT, `1.6 Mbps` down, `750 kbps` up): initial load/boot veil hide, mobile sheet open & scroll, power on/off with warm-up `%` ticks (`tabular-nums`), reset button, wireframe / X-ray / auto-rotate / reset view, Slot A and Slot B insert/eject, invalid ROM alert, 100-character notice, mobile close + focus return, mobile "Jogar Super Cósmico", and `Alt+H` chrome toggle.
+
+Result: **0 layout shifts and 0 control moves** across all 3 widths and all phases. Additional CSS hardening in 0.5.0: `contain: layout style` on `.hud__group` and `.hud__toast`, `clip-path: inset(50%)` (dropping deprecated `clip:`), `text-wrap: balance`/`pretty`, `overscroll-behavior: contain` on `#graphics-recovery:modal` and `::backdrop`, `forced-colors` focus outlines, and `user-select: none` on `canvas`.

@@ -1,45 +1,50 @@
 {
-  "domainVerification": {
-    "date": "2026-12-19",
-    "url": "https://msx.mvneves.dev/",
-    "liveTag": "v0.4.0",
-    "liveCommit": "989b58ae175eee3b0132c649149ac0d380d35ed9",
-    "matchingPublicFiles": 12,
-    "releaseGuardChecks": 103,
-    "productionChecks": 43,
-    "gameChecks": 12,
-    "browser": "Chrome via Playwright with public DNS resolution",
-    "before": "Chrome blocked an injected analytics script on the new host.",
-    "after": "No CSP violations before WebMSX. The two known WebMSX style violations remain. Staging has no public routes or schedules."
-  },
-  "version": "0.3.0",
-  "baseline": "8b0a918",
-  "testedCode": "a987612f2c8b6f1fe9a4d7e970b172c9c0fb5518",
+  "version": "0.5.0",
+  "baseline": "944aac4",
   "date": "2026-12-19",
   "browser": "Installed Chrome via Playwright",
-  "release": {
-    "commit": "2f91c3ed5a8d7f8e7e3bc2c1738164f1393c491d",
-    "tags": ["v0.3.0-beta1", "v0.3.0"],
-    "matchingPublicFiles": 11,
-    "realGameProbe": ["staging", "production"],
-    "waivers": []
+  "wireAndStartup": {
+    "baselineCombinedBytes": 396481,
+    "candidateCombinedBytes": 305766,
+    "receivedBytes": 303215,
+    "sentBytes": 2551,
+    "deltaPercent": -22.9,
+    "requests": [7, 4],
+    "msxReadyMedianMs": [1462.7, 1366.7],
+    "msxReadyP95Ms": [1477.5, 1400.7],
+    "fcpMedianMs": [36, 40],
+    "powerOnMeanMs": [4.391, 4.401],
+    "powerOnP95Ms": [10.4, 7.4],
+    "worstPoseMae": 0.3511,
+    "vendorFloorNote": "three@0.187.0 + LTC (~176 kB gz) and postprocessing@6.39.6 + n8ao@2.1.2 + core (~64 kB gz) create an irreducible ~240 kB gz floor without replacing libraries."
+  },
+  "formalModels": {
+    "checker": "everystate 0.4.13",
+    "models": 6,
+    "negativeControlsPassed": 6,
+    "items": [
+      "AdaptiveQuality.tla (208 generated / 32 distinct)",
+      "EngineLifecycle.tla (28 generated / 10 distinct)",
+      "HudState.tla (41 generated / 11 distinct)",
+      "InputOwnership.tla (34 generated / 9 distinct)",
+      "InteractionLifecycle.tla (738 generated / 199 distinct)",
+      "ScreenRoute.tla (1318 generated / 301 distinct)"
+    ]
   },
   "checks": [
-    { "scenario": "I35 delayed mobile Space after panel dismissal", "result": "pass", "observed": "A 1.1 s engine pause reproduced the 600 ms sampling failure. Waiting for release observed the press and release. Withheld input timed out." },
-    { "command": "pnpm install --frozen-lockfile", "result": "pass" },
-    { "command": "pnpm audit --audit-level moderate", "before": { "critical": 1, "high": 8, "moderate": 8, "low": 1 }, "after": 0, "result": "pass" },
-    { "command": "pnpm test:release", "passed": 103, "result": "pass" },
-    { "scenario": "Wrangler 4.119.0 production selection with CLOUDFLARE_ENV=staging", "result": "pass", "observed": "The named production environment failed. Explicit top-level selection returned the production deployment ID. Dry runs for both targets exited 0." },
-    { "command": "pnpm verify:all", "result": "pass", "guards": 4, "keymap": 93, "textures": 9, "physics": 24, "interactions": 62 },
-    { "command": "MSX_SOFTWARE_RENDERER=1 pnpm verify:all", "scope": "See the required Linux Chromium CI run for the exact commit", "evidence": "https://github.com/mneves75/msx-expert-xp800/pull/20/checks" },
-    { "scenario": "Right instead of down during the real game probe", "result": "pass", "observed": "Only the vertical turn failed. The probe exited 1." },
-    { "command": "pnpm verify:online", "interactions": 62, "result": "pass", "observed": "Real WebMSX. Touch start, restart and vertical turn (rowDiff=144, colDiff=0), keyboard and 3D joystick." },
-    { "command": "node tools/shoot.mjs", "poses": 15, "result": "pass", "scope": "Fixed camera poses at 1920x1080, inspected against local references" },
-    { "command": "cccc src --top-cognitive 5 --table", "tool": "1.8.0", "functions": 1179, "maximum": 53 },
-    { "scenario": "Isolated HUD with cold cache at 390 and 1440 CSS pixels", "result": "pass", "triggerTravelPx": [56, 0], "noticeDisplacementPx": [35, 0] },
-    { "scenario": "Cancel Space then submit A twice and Enter between frames", "before": ["Space", "KeyA", "Enter", "KeyA"], "after": ["KeyA", "KeyA", "Enter"], "result": "pass" },
-    { "scenario": "Landscape to portrait with sheet open", "distanceMetres": [0.826, 2.044], "result": "pass" }
+    { "command": "pnpm audit --audit-level moderate", "result": "pass", "vulnerabilities": 0 },
+    { "command": "pnpm verify:formal", "result": "pass", "models": 6 },
+    { "command": "node --test tools/guards.test.mjs", "result": "pass", "passed": 6 },
+    { "command": "pnpm test:release", "result": "pass" },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "durationSec": 46.259, "previousDurationSec": 51.858, "keymap": 108, "routes": 14, "textures": 9, "physics": 24, "distShaderSmoke": "pass", "interactions": 63 },
+    { "command": "MSX_SOFTWARE_RENDERER=1 MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "durationSec": 536, "interactions": 63 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "durationSec": 73.97, "interactions": 63, "gameProbe": 12 },
+    { "command": "node tools/layout-audit.mjs", "result": "pass", "viewports": ["1440x900", "390x844", "320x640"], "shifts": 0, "moves": 0 },
+    { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15, "worstMaeVsBaseline": 0.3511 }
   ],
-  "limits": ["Physical phones and a blind photo comparison were not tested.", "The game probe waits two seconds after a stable title. An early exploratory start missed the field."],
-  "liveEvidence": "The release scripts record the exact commit, live checks and deployment ID after each deployment. See the corresponding GitHub release."
+  "limits": [
+    "50% gzip wire-byte reduction (<198,240 B) is bounded by the ~240 kB gz Three/postprocessing/n8ao vendor floor.",
+    "50% LOC reduction is bounded by procedural geometry/decal code and preserved provenance comments.",
+    "Physical phones, Safari, and blind photographic comparisons were not tested."
+  ]
 }

@@ -34,6 +34,15 @@ test('renderer tables shrink and reject previously unseen layouts', () => {
   const packedThree = packThreeShaders(threeModule)
   assert.ok(gzipSync(packedThree, { level: 9 }).length < gzipSync(threeModule, { level: 9 }).length)
   assert.match(packedThree, /\tlambert: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
+  // Scope pruning strictly to ShaderLib so UniformsLib.points/.sprite remain intact.
+  const uStart = packedThree.indexOf('const UniformsLib = {')
+  const sStart = packedThree.indexOf('const ShaderLib = {')
+  assert.ok(uStart !== -1 && sStart > uStart)
+  const uniformsBlock = packedThree.slice(uStart, sStart)
+  const shaderLibBlock = packedThree.slice(sStart)
+  assert.doesNotMatch(uniformsBlock, /\t(points|sprite): \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
+  assert.match(shaderLibBlock, /\tpoints: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
+  assert.match(shaderLibBlock, /\tsprite: \{ uniforms: \{\}, vertexShader: "", fragmentShader: "" \}/)
   assert.match(packedThree, /var map_fragment = ".*\\n";/)
   for (const required of ['colorspace_pars_fragment', 'normalmap_pars_fragment', 'roughnessmap_pars_fragment', 'normal_fragment_begin']) {
     assert.ok(!new RegExp(`\\s${required}: ""`).test(packedThree), `missing required ShaderChunk ${required}`)

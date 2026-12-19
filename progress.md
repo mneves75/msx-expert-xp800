@@ -1,5 +1,12 @@
 # XP-800 field notes · 2026-12-19
 
+## Optimization, formal verification & modern web · v0.5.0
+
+- PR #24 (`411d97d`): wire bytes **396,481 → 305,766 B (-22.9%, 7 → 4 reqs)**, `__msxReady` **1,462.7 → 1,366.7 ms**, 9/9 texture hashes identical, 15/15 poses pixel-checked (`worst MAE 0.35 / 255`). Documented the irreducible ~240 kB gz vendor floor (`three` + `postprocessing` + `n8ao`).
+- PR #25 (`ec3f093`): 5 new `everystate` TLA+ models (`6/6` pass, `6/6` negative controls fail on expected invariants), fixed 3 real state-machine bugs (`Engine`/`main.ts` recovery dedup & restore guards, `Interactions` joystick `inputSuspended` guard, `loadLocalRom` generation-checked reload), expanded `tools/properties.mjs`.
+- PR #26 (`66c89c7`): extracted `src/models/geom.ts`, reused `WebMsxBridge.ts` abort helpers, preserved all provenance comments, applied `@ui-sdk/core` `fmtKey`, `modern-web-guidance` & Vercel guidelines fixes, expanded `tools/layout-audit.mjs` (`0` shifts / `0` moves at 1440, 390, 320).
+- PR 4 (`0.5.0`): parallel `lint`/`build`, single-browser non-WebGL checks, `dist/` production shader smoke gate in `tools/verify-all.mjs`, removed duplicate `mobilePage` 3D boot & blind sleeps in `verify-interactions2.mjs` / `verify-prod.mjs`, added SHA-pinned `actions/cache@v6.1.0` for Playwright Chromium in CI.
+
 ## Production domain · v0.4.0
 
 - Connected [msx.mvneves.dev](https://msx.mvneves.dev/) to the existing production Worker. Confirmed all 12 public files match the release and the previous URL still works.

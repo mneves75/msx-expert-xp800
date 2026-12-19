@@ -81,7 +81,14 @@ const idle = await page.evaluate(async () => {
   window.__msx.cameraRig.setAutoRotate?.(false)
   window.__msxHud?.setChromeVisible?.(false)
   itx.setPower(true)
-  await new Promise((r) => setTimeout(r, 9000))
+  const deadline = performance.now() + 20_000
+  while (performance.now() < deadline) {
+    const s = itx.getState()
+    if (s.emulator === 'procedural' && s.power.warmth > 0.5) {
+      return { emulator: s.emulator, warmth: s.power.warmth }
+    }
+    await new Promise((r) => requestAnimationFrame(r))
+  }
   const s = itx.getState()
   return { emulator: s.emulator, warmth: s.power.warmth }
 })
@@ -97,11 +104,11 @@ const cspCountBeforeWebMsx = cspViolations.length
 
 await page.evaluate(() => window.__msx.interactions.insertCartridge('A'))
 await page
-  .waitForFunction(() => window.__msx.interactions.getState().emulator === 'webmsx', null, {
-    timeout: 60_000,
-  })
+  .waitForFunction(() => {
+    const s = window.__msx.interactions.getState()
+    return s.emulator === 'webmsx' && s.slotA !== null
+  }, null, { timeout: 60_000 })
   .catch(() => {})
-await page.waitForTimeout(4000)
 const out = await page.evaluate(() => {
   const s = window.__msx.interactions.getState()
   return { emulator: s.emulator, warmth: s.power.warmth, slotA: s.slotA?.name ?? null }
@@ -134,7 +141,7 @@ expect(
 )
 
 await page.evaluate(() => window.__msx.cameraRig.resetPose(true))
-await page.waitForTimeout(1500)
+await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 await mkdir('.scratch/verify-prod', { recursive: true })
 await page.screenshot({ path: '.scratch/verify-prod/deploy-live.png' })
 
