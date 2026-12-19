@@ -9,7 +9,7 @@ product-photography-grade replica with a working MSX emulator on a period CRT.
 
 ![Gradiente Expert XP-800 — 3D scene with lit CRT](docs/hero.png)
 
-**Live:** https://msx-expert-xp800.mvneves.workers.dev
+[Play the XP-800 at msx.mvneves.dev](https://msx.mvneves.dev/)
 
 Inspired by [ps1-pi.vercel.app](https://ps1-pi.vercel.app/); built from scratch.
 
@@ -126,9 +126,10 @@ requires actual emulator promotion and game behavior and fails if either is unav
 `pnpm build` produces a fully static `dist/` — no server code, no database, no secrets —
 so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, nginx…).
 
-- **Cloudflare Workers Static Assets** is the zero-config path: the included
-  [`wrangler.jsonc`](wrangler.jsonc) carries no account-specific values, so
-  `pnpm deploy` publishes to whichever Cloudflare account your Wrangler is logged into.
+- **Cloudflare Workers Static Assets** serves production at [msx.mvneves.dev](https://msx.mvneves.dev/).
+  The original [workers.dev address](https://msx-expert-xp800.mvneves.workers.dev/) still works.
+  For a fork, replace or remove the top-level `routes` in [`wrangler.jsonc`](wrangler.jsonc)
+  before running `pnpm deploy`. Point both release scripts at your own hosts.
 - **Release checks** require a [local security decision](SECURITY.md#release-decisions)
   per environment before each real deployment. Use `--check` to inspect a plan and
   `--dry-run` to exercise the build without publishing.

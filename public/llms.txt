@@ -24,7 +24,7 @@ SRI, apenas quando há cartucho para rodar.
 
 ## Recursos
 
-- [A experiência 3D](https://msx-expert-xp800.mvneves.workers.dev/): a réplica
+- [A experiência 3D](https://msx.mvneves.dev/): a réplica
   interativa em si — ligue a máquina e digite em MSX BASIC
 - [Código-fonte](https://github.com/mneves75/msx-expert-xp800): repositório com a cena
   Three.js, o pipeline de CRT e as ferramentas de verificação

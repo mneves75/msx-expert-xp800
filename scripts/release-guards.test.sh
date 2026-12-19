@@ -25,7 +25,7 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 
 # The scripts carry the real URLs; the fake curl answers for them.
 STAGING_URL="https://msx-expert-xp800-staging.mvneves.workers.dev"
-PRODUCTION_URL="https://msx-expert-xp800.mvneves.workers.dev"
+PRODUCTION_URL="https://msx.mvneves.dev"
 
 export FAKE_STATE="$tmp/state" FAKE_WEB="$tmp/web"
 mkdir -p "$tmp/bin" "$FAKE_STATE" "$FAKE_WEB"
@@ -73,8 +73,10 @@ if [ "${1:-}" = "node_modules/wrangler/bin/wrangler.js" ]; then
       config=wrangler.jsonc
       for a in "$@"; do [ "$prev" = --config ] && config="$a"; prev="$a"; done
       if [ "$env" = staging ]; then
-        grep -q '"workers_dev": true' "$config" && grep -q '"preview_urls": false' "$config" &&
-          grep -q '"crons": \[\]' "$config" && grep -q '"workers_dev": false' wrangler.jsonc &&
+        staging="$(sed -n '/"staging": {/,/^    }/p' "$config")"
+        grep -q '"workers_dev": true' <<< "$staging" && grep -q '"preview_urls": false' <<< "$staging" &&
+          grep -q '"routes": \[\]' <<< "$staging" && grep -q '"crons": \[\]' <<< "$staging" &&
+          grep -q '"workers_dev": false' wrangler.jsonc &&
           echo "staging route only" >> "$FAKE_STATE/calls.log"
       fi
       case " $* " in *" --dry-run "*) echo "--dry-run: nothing uploaded"; exit 0 ;; esac

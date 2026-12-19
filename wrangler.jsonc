@@ -2,6 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "msx-expert-xp800",
   "compatibility_date": "2026-07-27",
+  "routes": [{ "pattern": "msx.mvneves.dev", "custom_domain": true }],
+  "workers_dev": true,
 
   // Pure static site — no Worker script, no D1, no R2. Workers Static Assets serves
   // `dist/` straight from the edge. Nothing dynamic, so there is no `main` entrypoint.
@@ -17,6 +19,7 @@
 
   "env": {
     "staging": {
+      "routes": [],
       "preview_urls": false,
       "workers_dev": false,
       "triggers": { "crons": [] },
