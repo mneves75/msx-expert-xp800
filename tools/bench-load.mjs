@@ -70,6 +70,8 @@ const OUT_DIR = resolve(flag('out', '.scratch/bench'))
 const WIDTH = positiveInteger('width', '1440')
 const HEIGHT = positiveInteger('height', '900')
 const SCENE = !has('no-scene')
+const GAME = has('game')
+if (GAME && (!SCENE || WIDTH > 600)) throw new Error('--game needs the mobile HUD and a scene')
 const SCENE_TIMEOUT = positiveInteger('scene-timeout', '30000')
 const HOST_LOAD_AT_START = loadavg()
 
@@ -109,20 +111,15 @@ async function measure(url) {
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))
-  const transfer = { document: 0, script: 0, stylesheet: 0, other: 0, total: 0, requests: 0 }
-  page.on('response', async (res) => {
-    try {
-      const sizes = await res.request().sizes()
-      const bytes = (sizes.responseBodySize ?? 0) + (sizes.responseHeadersSize ?? 0)
-      const type = res.request().resourceType()
-      const bucket = type === 'document' ? 'document' : type === 'script' ? 'script' : type === 'stylesheet' ? 'stylesheet' : 'other'
-      transfer[bucket] += bytes
-      transfer.total += bytes
-      transfer.requests += 1
-    } catch {
-      /* request may be gone; byte accounting is diagnostic, never a gate */
-    }
+  // Await every size query before closing the context. Playwright reports
+  // HTTP message sizes, excluding transport overhead and TLS negotiation.
+  const sizes = []
+  page.on('response', (response) => {
+    const request = response.request()
+    const type = request.resourceType()
+    sizes.push(request.sizes().then(size => ({ type, size }), error => ({ error })))
   })
+  page.on('requestfailed', request => errors.push(request.failure()?.errorText))
 
   let sceneReadyMs = null
   try {
@@ -169,7 +166,26 @@ async function measure(url) {
     })
     if (nav === null) throw new Error('navigation timing is unavailable')
 
-    return { ok: true, status, ...nav, sceneReady: sceneReadyMs, transfer }
+    let gameReady = null
+    if (GAME) {
+      const start = Date.now()
+      await page.getByRole('button', { name: 'Jogar Super Cósmico' }).click()
+      await page.waitForFunction(() => window.__msx.interactions.getState().emulator === 'webmsx')
+      gameReady = Date.now() - start
+    }
+    const transfer = { document: 0, script: 0, stylesheet: 0, other: 0, total: 0, sent: 0, requests: 0 }
+    for (const { type, size, error } of await Promise.all(sizes)) {
+      if (error) throw error
+      const bucket = ['document', 'script', 'stylesheet'].includes(type) ? type : 'other'
+      const bytes = size.responseBodySize + size.responseHeadersSize
+      transfer[bucket] += bytes
+      transfer.total += bytes
+      transfer.sent += size.requestBodySize + size.requestHeadersSize
+      transfer.requests++
+    }
+    if (!transfer.document || errors.length) throw new Error(errors.join(' | ') || 'Missing document transfer')
+    transfer.combined = transfer.total + transfer.sent
+    return { ok: true, status, ...nav, sceneReady: sceneReadyMs, gameReady, transfer }
   } catch (error) {
     return { ok: false, error: String(error && error.message ? error.message : error) }
   } finally {
@@ -226,14 +242,10 @@ for (const path of PATHS) {
       firstContentfulPaint: stats(samples.map((s) => s.firstContentfulPaint)),
       msxReady: stats(samples.map((s) => s.sceneReady)),
     },
-    bytes: {
-      document: Math.round(first.transfer.document),
-      script: Math.round(first.transfer.script),
-      stylesheet: Math.round(first.transfer.stylesheet),
-      other: Math.round(first.transfer.other),
-      total: Math.round(first.transfer.total),
-      requests: first.transfer.requests,
-    },
+    gamePromotion: stats(samples.map(s => s.gameReady)),
+    bytes: Object.fromEntries(Object.keys(first.transfer).map(key => [
+      key, stats(samples.map(sample => sample.transfer[key])).median,
+    ])),
   }
 }
 
@@ -246,6 +258,7 @@ const report = {
   viewport: `${WIDTH}x${HEIGHT}`,
   measuredAt: new Date().toISOString(),
   sceneRequired: SCENE,
+  game: GAME,
   host: { platform: process.platform, logicalCpus: cpus().length, loadAverageAtStart: HOST_LOAD_AT_START, loadAverageAtEnd: loadavg() },
   results,
 }
@@ -271,8 +284,9 @@ for (const [path, r] of Object.entries(results)) {
   console.log(`  ${row('first contentful', r.scene.firstContentfulPaint)}`)
   console.log(`  ${row('__msxReady (scene)', r.scene.msxReady)}`)
   console.log(
-    `  bytes  doc ${r.bytes.document}  js ${r.bytes.script}  css ${r.bytes.stylesheet}  other ${r.bytes.other}  total ${r.bytes.total} over ${r.bytes.requests} requests`
+    `  bytes  doc ${r.bytes.document}  js ${r.bytes.script}  css ${r.bytes.stylesheet}  other ${r.bytes.other}  received ${r.bytes.total} sent ${r.bytes.sent} combined ${r.bytes.combined} over ${r.bytes.requests} requests`
   )
+  if (GAME) console.log(`  ${row('WebMSX promotion', r.gamePromotion)}`)
   console.log('')
 }
 console.log(`  shell = conexão fria: TTFB inclui os apertos de mão TCP/TLS, não é tempo de servidor.`)
