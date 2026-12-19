@@ -69,7 +69,7 @@ checks sample the implementation and do not establish full refinement.
 
 ## Verified models (0.5.0)
 
-Run `pnpm verify:formal` (`node tools/state-check.mjs --models`) or `node --test tools/guards.test.mjs` to check every `formal/*.tla` specification with `everystate` 0.4.13. Each model also passed a negative-control mutation confirming its invariant detects the injected bug.
+Run `pnpm verify:formal` (`node tools/state-check.mjs --models`) or `node --test tools/guards.test.mjs` to check every `formal/*.tla` specification with `everystate` 0.4.13 (the guard test skips only when the `everystate` binary is absent on the host). Each model also passed a negative-control mutation confirming its invariant detects the injected bug.
 
 | Model | States generated / distinct | Invariants verified | Code fix uncovered |
 | --- | ---: | --- | --- |

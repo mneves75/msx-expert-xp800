@@ -125,12 +125,17 @@ export function packThreeShaders(source) {
   })
 
   let tail = tailRaw
+  const libStart = tail.indexOf('const ShaderLib = {')
+  if (libStart === -1) throw new Error('Review changed Three ShaderLib layout')
+  const beforeLib = tail.slice(0, libStart)
+  let libSection = tail.slice(libStart)
   for (const libKey of UNUSED_SHADER_LIB) {
     const re = new RegExp(`(\\t${libKey}: \\{[\\s\\S]*?\\n\\t\\})`, 'm')
-    const libMatch = re.exec(tail)
+    const libMatch = re.exec(libSection)
     if (!libMatch) throw new Error(`Review changed Three ShaderLib entry: ${libKey}`)
-    tail = tail.replace(libMatch[1], `\t${libKey}: { uniforms: {}, vertexShader: "", fragmentShader: "" }`)
+    libSection = libSection.replace(libMatch[1], `\t${libKey}: { uniforms: {}, vertexShader: "", fragmentShader: "" }`)
   }
+  tail = beforeLib + libSection
 
   return head + `const ShaderChunk = {${chunkBody}\n};` + tail
 }
