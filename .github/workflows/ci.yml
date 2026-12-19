@@ -14,18 +14,27 @@ concurrency:
 
 jobs:
   build:
-    name: Typecheck, lint & build
+    # SwiftShader dominates verification. Separate runners avoid GPU contention.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: machine
+            name: Typecheck, lint & build
+          - group: interface
+            name: HUD, touch & graphics recovery
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # Actions pinned by commit SHA: a tag (v4, v6…) is mutable and can silently start
       # pointing at different code — the SHA cannot.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         # Version is read from packageManager in package.json.
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -34,17 +43,19 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Dependency security audit
+        if: matrix.group == 'machine'
         run: pnpm audit --audit-level moderate
 
       - name: Install verification browser
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
 
       - name: Build and offline verification
         env:
           MSX_SOFTWARE_RENDERER: '1'
-        run: pnpm verify:all
+        run: pnpm verify:all --ci-group=${{ matrix.group }}
 
       - name: Built-artifact leakage scan
+        if: matrix.group == 'machine'
         run: |
           # Any absolute home directory in the bundle means a local path was baked in.
           # Matches every contributor's machine, not just the one that wrote this step.

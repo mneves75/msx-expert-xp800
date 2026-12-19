@@ -1,6 +1,10 @@
 // SPEC §8 verification, corrected to the REAL InteractionsHandle API.
 import { launchBrowser, targetUrl, WEBMSX_URL } from './browser.mjs'
 const OFFLINE = process.argv.includes('--offline') || process.env.MSX_OFFLINE === '1'
+const group = process.env.MSX_CI_GROUP
+if (group !== undefined && (!OFFLINE || !['machine', 'interface'].includes(group))) {
+  throw new Error('Invalid offline interaction group')
+}
 const SOFTWARE = process.env.MSX_SOFTWARE_RENDERER === '1'
 const ANIMATION_TIMEOUT = SOFTWARE ? 120_000 : 30_000
 const READY_TIMEOUT = SOFTWARE ? 120_000 : 60_000
@@ -19,7 +23,7 @@ collectErrors(page)
 let blockedCdn = 0
 if (OFFLINE) await page.route(WEBMSX_URL, (route) => { blockedCdn += 1; return route.abort('failed') })
 console.log(`Mode: ${OFFLINE ? 'offline — CDN blocked; fallback required' : 'online — real CDN promotion required'}`)
-await page.goto(targetUrl(), { waitUntil: 'networkidle' })
+await page.goto(targetUrl(), { waitUntil: 'domcontentloaded' })
 await page.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
 // Functional CI keeps the real GPU pipeline and CSS viewport, at a smaller buffer.
 // Default-resolution visual/performance evidence belongs to shoot.mjs/profile.mjs.
@@ -42,6 +46,10 @@ const check = (id, name, pass, detail = '') => {
   console.log(`${pass ? '✓' : '✗'} ${id} ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
+if (group === 'interface') {
+  // Match the stationary desktop left by the machine probes.
+  await page.evaluate(() => window.__msx.interactions.setAutoRotate(false))
+} else {
 const out = await page.evaluate(async ({ offline, animationTimeout }) => {
   const itx = window.__msx.interactions
   const S = () => itx.getState()
@@ -477,6 +485,36 @@ const pointerAfter = await waitForKeyHeights(pointerBefore, false)
 check('I14', 'ponteiro real pressiona G e solta sua capa', pickedKey === 'KeyG' && travelResult(pointerBefore, pointerDuring, pointerAfter))
 await page.evaluate(() => { window.__msx.cameraRig.resetPose(true); window.__msx.hud.setChromeVisible(true) })
 
+}
+
+async function observeTyping(target, expected, type) {
+  await target.evaluate(() => {
+    const screen = window.__msx.interactions.screen
+    const original = screen.sendKey
+    window.__typedKeys = []
+    screen.sendKey = function (code, down) {
+      window.__typedKeys.push([code, down])
+      return original.call(this, code, down)
+    }
+    window.__restoreTyping = () => { screen.sendKey = original }
+  })
+  try {
+    await type()
+    // A physical key reaches the emulator only once its 3D switch closes.
+    await target.waitForFunction((keys) => keys.every((key) =>
+      window.__typedKeys.some(([code, down]) => code === key && !down)
+    ), expected, { timeout: ANIMATION_TIMEOUT })
+    return await target.evaluate(() => ({
+      power: window.__msx.interactions.getState().power.on,
+      downs: window.__typedKeys.filter(([, down]) => down).map(([code]) => code),
+      focused: document.activeElement?.classList.contains('hud__btn--primary') ?? false,
+    }))
+  } finally {
+    await target.evaluate(() => { window.__restoreTyping(); delete window.__restoreTyping; delete window.__typedKeys })
+  }
+}
+
+if (group !== 'machine') {
 // O painel mobile precisa continuar fechável depois de rolar: o cabeçalho fica visível,
 // tocar fora fecha e o grip aceita um gesto curto para baixo.
 const mobilePage = await browser.newPage({
@@ -495,7 +533,7 @@ await mobilePage.addInitScript(() => {
     return context
   }
 })
-await mobilePage.goto(targetUrl(), { waitUntil: 'networkidle' })
+await mobilePage.goto(targetUrl(), { waitUntil: 'domcontentloaded' })
 await mobilePage.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
 // O teste de suporte a WebGL2 abria um contexto que ficava vivo até o GC; navegadores
 // limitam contextos simultâneos e descartam o mais antigo — que pode ser o da cena.
@@ -639,23 +677,12 @@ await mobilePage.waitForFunction(() => window.__msx.interactions.screenRunning =
 await mobilePage.keyboard.press('Alt+KeyP')
 await mobilePage.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'open', null, { timeout: 5000 })
 await mobilePage.keyboard.press('Escape')
-await mobilePage.evaluate(() => {
-  const screen = window.__msx.interactions.screen
-  const original = screen.sendKey
-  window.__mobileTyped = []
-  screen.sendKey = function (code, down) { window.__mobileTyped.push([code, down]); return original.call(this, code, down) }
-  window.__restoreMobileTyped = () => { screen.sendKey = original }
-})
-await mobilePage.keyboard.press('Space', { delay: 120 })
-await mobilePage.waitForTimeout(600)
-const mobileShortcutExit = await mobilePage.evaluate(() => {
-  window.__restoreMobileTyped()
-  return {
-    sheet: document.querySelector('.hud')?.getAttribute('data-sheet'),
-    focusOnBody: document.activeElement === document.body,
-    spaceReachedMsx: window.__mobileTyped.some(([code, down]) => code === 'Space' && down),
-  }
-})
+const mobileTyping = await observeTyping(mobilePage, ['Space'], () => mobilePage.keyboard.press('Space', { delay: 120 }))
+const mobileShortcutExit = await mobilePage.evaluate(() => ({
+  sheet: document.querySelector('.hud')?.getAttribute('data-sheet'),
+  focusOnBody: document.activeElement === document.body,
+}))
+mobileShortcutExit.spaceReachedMsx = mobileTyping.downs.includes('Space')
 check('I35', 'Esc após Alt+P na folha mobile devolve o teclado ao MSX',
   mobileShortcutExit.sheet === 'closed' && mobileShortcutExit.focusOnBody && mobileShortcutExit.spaceReachedMsx,
   JSON.stringify(mobileShortcutExit))
@@ -678,20 +705,7 @@ await page.keyboard.press('Space')
 await page.evaluate(() => { document.activeElement?.blur?.(); window.__msx.interactions.setPower(false) })
 await page.click('.hud__btn--primary')
 await page.waitForFunction(() => window.__msx.interactions.screenRunning === true, null, { timeout: ANIMATION_TIMEOUT })
-await page.evaluate(() => {
-  const screen = window.__msx.interactions.screen
-  const original = screen.sendKey
-  window.__typedAfterClick = []
-  screen.sendKey = function (code, down) { window.__typedAfterClick.push([code, down]); return original.call(this, code, down) }
-  window.__restoreTyped = () => { screen.sendKey = original }
-})
-await page.keyboard.type('1 P', { delay: 120 })
-await page.waitForTimeout(800)
-const typedAfterClick = await page.evaluate(() => {
-  window.__restoreTyped()
-  const downs = window.__typedAfterClick.filter(([, down]) => down).map(([code]) => code)
-  return { power: window.__msx.interactions.getState().power.on, downs }
-})
+const typedAfterClick = await observeTyping(page, ['Digit1', 'Space', 'KeyP'], () => page.keyboard.type('1 P', { delay: 120 }))
 check('I25', 'clique no botão do HUD não engole a digitação do MSX',
   typedAfterClick.power === true && ['Digit1', 'Space', 'KeyP'].every((code) => typedAfterClick.downs.includes(code)),
   JSON.stringify(typedAfterClick))
@@ -702,20 +716,7 @@ await page.evaluate(() => window.__msx.interactions.setPower(false))
 await page.locator('.hud__btn--primary').focus()
 await page.click('.hud__btn--primary')
 await page.waitForFunction(() => window.__msx.interactions.screenRunning === true, null, { timeout: ANIMATION_TIMEOUT })
-await page.evaluate(() => {
-  const screen = window.__msx.interactions.screen
-  const original = screen.sendKey
-  window.__typedAfterFocusedClick = []
-  screen.sendKey = function (code, down) { window.__typedAfterFocusedClick.push([code, down]); return original.call(this, code, down) }
-  window.__restoreFocusedClick = () => { screen.sendKey = original }
-})
-await page.keyboard.type('1 P', { delay: 120 })
-await page.waitForTimeout(800)
-const typedAfterFocusedClick = await page.evaluate(() => {
-  window.__restoreFocusedClick()
-  const downs = window.__typedAfterFocusedClick.filter(([, down]) => down).map(([code]) => code)
-  return { power: window.__msx.interactions.getState().power.on, downs }
-})
+const typedAfterFocusedClick = await observeTyping(page, ['Digit1', 'Space', 'KeyP'], () => page.keyboard.type('1 P', { delay: 120 }))
 check('I25b', 'clique num botão já focado também devolve a digitação ao MSX',
   typedAfterFocusedClick.power === true && ['Digit1', 'Space', 'KeyP'].every((code) => typedAfterFocusedClick.downs.includes(code)),
   JSON.stringify(typedAfterFocusedClick))
@@ -723,24 +724,10 @@ check('I25b', 'clique num botão já focado também devolve a digitação ao MSX
 // Foco de teclado num botão (Tab) mantém Espaço/Enter no botão, mas letras e dígitos
 // seguem para o MSX — sem isso quem navega só por teclado não volta a digitar BASIC.
 await page.locator('.hud__btn--primary').focus()
-await page.evaluate(() => {
-  const screen = window.__msx.interactions.screen
-  const original = screen.sendKey
-  window.__typedOnFocus = []
-  screen.sendKey = function (code, down) { window.__typedOnFocus.push([code, down]); return original.call(this, code, down) }
-  window.__restoreTypedOnFocus = () => { screen.sendKey = original }
-})
 const powerBeforeFocusedTyping = await page.evaluate(() => window.__msx.interactions.getState().power.on)
-await page.keyboard.press('KeyP', { delay: 120 })
-await page.keyboard.press('Digit2', { delay: 120 })
-await page.waitForTimeout(800)
-const typedOnFocus = await page.evaluate(() => {
-  window.__restoreTypedOnFocus()
-  return {
-    power: window.__msx.interactions.getState().power.on,
-    downs: window.__typedOnFocus.filter(([, down]) => down).map(([code]) => code),
-    focused: document.activeElement?.classList.contains('hud__btn--primary') ?? false,
-  }
+const typedOnFocus = await observeTyping(page, ['KeyP', 'Digit2'], async () => {
+  await page.keyboard.press('KeyP', { delay: 120 })
+  await page.keyboard.press('Digit2', { delay: 120 })
 })
 check('I33', 'letras com foco de teclado num botão ainda chegam ao MSX',
   typedOnFocus.power === powerBeforeFocusedTyping && typedOnFocus.focused &&
@@ -761,19 +748,7 @@ const tabMoved = await page.evaluate((first) =>
   (document.activeElement?.textContent ?? '') !== first, firstControl)
 await page.keyboard.press('Escape')
 const escaped = await page.evaluate(() => document.activeElement === document.body)
-await page.evaluate(() => {
-  const screen = window.__msx.interactions.screen
-  const original = screen.sendKey
-  window.__typedAfterEscape = []
-  screen.sendKey = function (code, down) { window.__typedAfterEscape.push([code, down]); return original.call(this, code, down) }
-  window.__restoreEscape = () => { screen.sendKey = original }
-})
-await page.keyboard.press('KeyQ', { delay: 120 })
-await page.waitForTimeout(600)
-const afterEscape = await page.evaluate(() => {
-  window.__restoreEscape()
-  return window.__typedAfterEscape.some(([code, down]) => code === 'KeyQ' && down)
-})
+const afterEscape = (await observeTyping(page, ['KeyQ'], () => page.keyboard.press('KeyQ', { delay: 120 }))).downs.includes('KeyQ')
 // Um atalho que ninguém encontra não serve a quem depende dele.
 const panelShortcutListed = await page.evaluate(() => ({
   listed: [...document.querySelectorAll('.hud__shortcuts dt')].some((dt) => /P$/.test(dt.textContent?.trim() ?? '')),
@@ -881,6 +856,9 @@ check('I29', 'degrau adaptativo só redimensiona quando o DPR efetivo muda',
     adaptiveResizes.ceilingThenFour === 0 && adaptiveResizes.ratioAfterRestore === 0.5,
   JSON.stringify(adaptiveResizes))
 
+}
+
+if (group !== 'interface') {
 // Corridas de cartucho, ROM local e modificadores: cada caso falhava no código anterior.
 const lifecycle = await page.evaluate(async ({ offline, animationTimeout, webMsxUrl }) => {
   const itx = window.__msx.interactions
@@ -1008,6 +986,9 @@ check('I20', 'recusa de ROM grande persiste e chega ao leitor de tela',
 const retainedFields = await page.evaluate(() => window.__msx.retainedFieldBytes())
 check('I30', 'campos intermediários das texturas liberados após o boot', retainedFields === 0, `${retainedFields} bytes`)
 
+}
+
+if (group !== 'machine') {
 // Sem WebGL2 a única saída é o texto do véu de boot: precisa de contraste AA e ser
 // anunciado. A página descartável nega o contexto antes do bootstrap.
 const noWebGl = await browser.newPage({ viewport: { width: 1280, height: 720 } })
@@ -1017,7 +998,7 @@ await noWebGl.addInitScript(() => {
     return type === 'webgl2' ? null : original.call(this, type, ...rest)
   }
 })
-await noWebGl.goto(targetUrl(), { waitUntil: 'networkidle' })
+await noWebGl.goto(targetUrl(), { waitUntil: 'domcontentloaded' })
 // O bootstrap pode ainda não ter chegado ao teste de suporte (renderer por software).
 await noWebGl.waitForFunction(() => document.querySelector('#boot p')?.getAttribute('role') === 'alert', null,
   { timeout: ANIMATION_TIMEOUT }).catch(() => {})
@@ -1109,6 +1090,8 @@ const renderFailure = await page.evaluate(async () => {
   return !engine.isHealthy && window.__msxReady === false && reload?.checkVisibility() && document.activeElement === reload
 })
 check('I10', 'falha do PostFX interrompe a cena e oferece recarregar', renderFailure)
+
+}
 
 const unexpectedErrors = errs.filter((error) => !error.includes('__verify_render_failure__'))
 check(

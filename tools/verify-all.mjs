@@ -4,6 +4,11 @@ import { createServer } from 'vite'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const online = process.argv.includes('--online')
+const group = process.argv.find((arg) => arg.startsWith('--ci-group='))?.slice('--ci-group='.length)
+if (group !== undefined && (online || !['machine', 'interface'].includes(group))) {
+  throw new Error('Expected --ci-group=machine or --ci-group=interface in offline mode')
+}
+const fullBuild = !online && group !== 'interface'
 const port = Number(process.env.MSX_PORT ?? 0)
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('MSX_PORT must be 0–65535')
 let child = null
@@ -28,7 +33,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
 })
 
 try {
-  if (!online) {
+  if (fullBuild) {
     await run('pnpm', ['lint'])
     await run('pnpm', ['build'])
     await run(process.execPath, ['--test', 'tools/guards.test.mjs'])
@@ -48,8 +53,11 @@ try {
   if (!address || typeof address === 'string') throw new Error('Vite did not bind a TCP port')
   const env = { ...process.env, MSX_URL: `http://127.0.0.1:${address.port}/`, MSX_OFFLINE: online ? '0' : '1' }
   console.log(`Owned verification server: ${env.MSX_URL} (${online ? 'CDN required' : 'CDN blocked'})`)
+  if (group) env.MSX_CI_GROUP = group
+  else delete env.MSX_CI_GROUP // Inherited settings must never narrow a release run.
   const tools = online
     ? ['verify-interactions2.mjs', 'probe-game.mjs']
+    : !fullBuild ? ['verify-interactions2.mjs']
     : ['verify-keymap.mjs', 'verify-textures.mjs', 'verify-physics.mjs', 'verify-interactions2.mjs']
   for (const tool of tools) await run(process.execPath, [`tools/${tool}`], env)
 } catch (error) {
