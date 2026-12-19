@@ -29,6 +29,18 @@
  */
 
 import * as THREE from 'three'
+import {
+  type Canvas2D,
+  clamp,
+  createRng,
+  fitFont,
+  hashString,
+  makeCanvas as createCanvas,
+  msxBadge,
+  roundRectPath,
+  smooth01 as smoothstep,
+  texFromCanvas as createCanvasTex,
+} from './geom'
 
 import { yieldToMain } from '../core/cooperative'
 import type { InteractiveUserData, MaterialLibrary, ModuleContext, SceneModule } from '../core/types'
@@ -92,40 +104,7 @@ const SHELL_TILING = 60
 const BEVEL_SIZE = 0.0005
 const BEVEL_THICKNESS = 0.0006
 
-// ---------------------------------------------------------------------------
-// PRNG determinístico (local — este arquivo não depende de mais ninguém)
-// ---------------------------------------------------------------------------
-
-/** mulberry32. */
-function createRng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** FNV-1a — sementes estáveis a partir do id do cartucho. */
-function hashString(text: string): number {
-  let h = 2166136261 >>> 0
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h >>> 0
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v
-}
-
-function smoothstep(t: number): number {
-  const x = clamp(t, 0, 1)
-  return x * x * (3 - 2 * x)
-}
+// PRNG determinístico, clamp e smoothstep vivem em geom.ts.
 
 // ---------------------------------------------------------------------------
 // Ruído de valor (fibra do papel)
@@ -188,18 +167,8 @@ function fbm(
 // Canvas / texturas
 // ---------------------------------------------------------------------------
 
-interface Canvas2D {
-  readonly canvas: HTMLCanvasElement
-  readonly ctx: CanvasRenderingContext2D
-}
-
 function makeCanvas(width: number, height: number): Canvas2D {
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(width))
-  canvas.height = Math.max(1, Math.round(height))
-  const ctx = canvas.getContext('2d')
-  if (ctx === null) throw new Error('Cartridge: não foi possível obter o contexto 2D do canvas.')
-  return { canvas, ctx }
+  return createCanvas(width, height, 'Cartridge')
 }
 
 /** Recursos criados por este módulo — liberados em `dispose()`. */
@@ -211,16 +180,7 @@ const owned = {
 }
 
 function texFromCanvas(canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(canvas)
-  // Mapas de cor são conteúdo sRGB; rugosidade e normal são lineares (sem conversão).
-  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-  t.wrapS = THREE.ClampToEdgeWrapping
-  t.wrapT = THREE.ClampToEdgeWrapping
-  t.magFilter = THREE.LinearFilter
-  t.minFilter = THREE.LinearMipmapLinearFilter
-  t.generateMipmaps = true
-  t.anisotropy = 8
-  t.needsUpdate = true
+  const t = createCanvasTex(canvas, srgb, 8)
   owned.textures.push(t)
   return t
 }
@@ -259,74 +219,7 @@ function retileClone(
 // Desenho: primitivas de apoio
 // ---------------------------------------------------------------------------
 
-function roundRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const rr = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + rr, y)
-  ctx.lineTo(x + w - rr, y)
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rr)
-  ctx.lineTo(x + w, y + h - rr)
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h)
-  ctx.lineTo(x + rr, y + h)
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rr)
-  ctx.lineTo(x, y + rr)
-  ctx.quadraticCurveTo(x, y, x + rr, y)
-  ctx.closePath()
-}
-
-/**
- * Reduz o corpo da fonte até o texto caber em `maxWidth`.
- *
- * Devolve o mesmo valor da busca linear original (o menor `k` com
- * `size·0.94^k` coubando), mas salta direto para perto de `k` pela razão
- * medida uma única vez — a versão iterativa fazia até 40 `measureText` por
- * rótulo e era a maior tarefa única do boot depois das texturas.
- */
-function fitFont(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  size: number,
-  font: (px: number) => string,
-): number {
-  ctx.font = font(size)
-  const initial = ctx.measureText(text).width
-  if (initial <= maxWidth) return size
-
-  // Largura escala linearmente com o corpo → estimativa de k, com folga de 2
-  // passos para absorver arredondamento; depois caminha como a busca original.
-  const estimate = Math.ceil(Math.log(maxWidth / initial) / Math.log(0.94))
-  let k = Math.max(0, Math.min(40, estimate) - 2)
-  let px = size * Math.pow(0.94, k)
-  for (; k < 40; k++) {
-    ctx.font = font(px)
-    if (ctx.measureText(text).width <= maxWidth) break
-    px *= 0.94
-  }
-  return px
-}
-
-/** Selo MSX: caixa vermelha, tipo branco (SPEC §3.2 — #CC2229). */
-function msxBadge(ctx: CanvasRenderingContext2D, x: number, y: number, h: number): void {
-  const w = h * 1.95
-  ctx.save()
-  ctx.fillStyle = '#CC2229'
-  roundRectPath(ctx, x, y, w, h, h * 0.1)
-  ctx.fill()
-  ctx.fillStyle = '#FFFFFF'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.font = `bold ${Math.round(h * 0.6)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`
-  ctx.fillText('MSX', x + w * 0.5, y + h * 0.56)
-  ctx.restore()
-}
+// roundRectPath, fitFont e msxBadge vivem em geom.ts.
 
 // ---------------------------------------------------------------------------
 // Artes de etiqueta

@@ -74,19 +74,19 @@ export class WebMsxUnavailableError extends Error {
   }
 }
 
-function abortError(): DOMException {
+export function abortError(): DOMException {
   return new DOMException('Inicialização do emulador cancelada.', 'AbortError')
 }
 
-function throwIfAborted(signal: AbortSignal | undefined): void {
+export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) throw abortError()
 }
 
-function isAbortError(error: unknown): boolean {
+export function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
 
-function forwardAbort(
+export function forwardAbort(
   source: AbortSignal | undefined,
   target: AbortController,
 ): () => void {
@@ -97,7 +97,7 @@ function forwardAbort(
   return () => source.removeEventListener('abort', abort)
 }
 
-function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+export function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (signal === undefined) return promise
   if (signal.aborted) return Promise.reject(abortError())
   return new Promise<T>((resolve, reject) => {

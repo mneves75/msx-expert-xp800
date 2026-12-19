@@ -32,6 +32,8 @@ canvas {
   width: 100%;
   height: 100%;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Boot veil — covers the first-frame pop while the scene assembles. */
@@ -80,12 +82,26 @@ canvas {
   line-height: 1.5;
 }
 
+#graphics-recovery:modal {
+  overscroll-behavior: contain;
+}
+
 #graphics-recovery::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgb(0 0 0 / 65%);
+}
+
+#graphics-recovery h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  text-wrap: balance;
 }
 
 #graphics-recovery p {
   margin: 0 0 1rem;
+  text-wrap: pretty;
 }
 
 #graphics-recovery button {
@@ -97,4 +113,15 @@ canvas {
   color: #090a0c;
   font: inherit;
   cursor: pointer;
+}
+
+#graphics-recovery button:focus-visible {
+  outline: 2px solid #ecebe7;
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  #graphics-recovery button:focus-visible {
+    outline: 2px solid ButtonText;
+  }
 }

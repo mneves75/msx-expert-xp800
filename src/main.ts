@@ -304,9 +304,13 @@ class ApplicationOwner {
     if (this.recoveryDialog) return
     const dialog = document.createElement('dialog')
     dialog.id = 'graphics-recovery'
-    dialog.setAttribute('role', 'dialog')
-    dialog.setAttribute('aria-labelledby', 'graphics-message')
+    dialog.setAttribute('closedby', 'none')
+    dialog.setAttribute('aria-labelledby', 'graphics-title')
+    dialog.setAttribute('aria-describedby', 'graphics-message')
     dialog.addEventListener('cancel', (event) => event.preventDefault())
+    const heading = document.createElement('h1')
+    heading.id = 'graphics-title'
+    heading.textContent = 'Cena 3D interrompida'
     const message = document.createElement('p')
     message.id = 'graphics-message'
     message.textContent = 'A cena 3D parou de responder. Se recarregar, você perderá a partida e precisará abrir novamente qualquer ROM local.'
@@ -314,7 +318,7 @@ class ApplicationOwner {
     reload.type = 'button'
     reload.textContent = 'Recarregar página'
     reload.addEventListener('click', () => window.location.reload())
-    dialog.append(message, reload)
+    dialog.append(heading, message, reload)
     document.body.append(dialog)
     this.recoveryDialog = dialog
     dialog.showModal()
