@@ -21,6 +21,8 @@
 #                   Strict-Transport-Security with includeSubDomains, and a Content-Security-Policy
 #                   with frame-ancestors 'none' and object-src 'none'. tools/verify-prod.mjs checks
 #                   the full policy in a browser; this is the cheap guard that the file was deployed.
+#   encoding        a browser gets the entry script as Brotli, as public/_headers asks, and a client
+#                   that only accepts gzip never gets Brotli. Cloudflare does not document the first.
 # No schedules, bindings or secrets exist, so there are none to compare.
 #
 # Needs bash 3.2+, curl, sed, awk, tr and grep.
@@ -87,12 +89,18 @@ if [ "$status" = 200 ]; then
   # 200 text/html for a missing asset, so the status alone proves nothing.
   entry="$(printf '%s' "$html" | tr '\n' ' ' | { grep -oE '<script[^>]*src="/assets/[^"]*\.js"' || true; } | head -1 | sed -n 's/.*src="\([^"]*\)".*/\1/p')"
   if [ -n "$entry" ]; then
-    estatus="$(curl -sS --max-time 20 -D "$scratch/entry.headers" -o /dev/null -w '%{http_code}' "$base$entry" 2> /dev/null)" || estatus="000"
+    estatus="$(curl -sS --max-time 20 -H 'Accept-Encoding: gzip, deflate, br, zstd' -D "$scratch/entry.headers" -o /dev/null -w '%{http_code}' "$base$entry" 2> /dev/null)" || estatus="000"
     etype="$(header_value "$scratch/entry.headers" content-type 2> /dev/null || true)"
     case "$etype" in
       *javascript*) check "wiring: the entry script is served as JavaScript" "$(ok_if [ "$estatus" = 200 ])" "$entry: status $estatus, $etype" ;;
       *) check "wiring: the entry script is served as JavaScript" 0 "$entry: status $estatus, content-type '$etype'" ;;
     esac
+    encoding="$(header_value "$scratch/entry.headers" content-encoding 2> /dev/null || true)"
+    check "wiring: browsers receive the entry script as Brotli" "$(ok_if [ "$encoding" = br ])" "content-encoding '$encoding'"
+    gstatus="$(curl -sS --max-time 20 -H 'Accept-Encoding: gzip' -D "$scratch/gzip.headers" -o /dev/null -w '%{http_code}' "$base$entry" 2> /dev/null)" || gstatus="000"
+    encoding="$(header_value "$scratch/gzip.headers" content-encoding 2> /dev/null || true)"
+    case "$gstatus:$encoding" in 200: | 200:gzip) readable=1 ;; *) readable=0 ;; esac
+    check "wiring: a client without Brotli gets a body it can read" "$readable" "status $gstatus, content-encoding '$encoding'"
   else
     check "wiring: the entry script is served as JavaScript" 0 "the page references no /assets/*.js script"
   fi

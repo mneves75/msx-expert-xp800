@@ -146,7 +146,8 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
   schedules are off. Publish the GitHub releases for the verified tags.
 - **Other hosts:** serve `dist/` with SPA fallback and replicate the security and cache
   headers from [`public/_headers`](public/_headers) (Cloudflare and Netlify read that
-  file natively; elsewhere, port the CSP to your host's header mechanism).
+  file natively; elsewhere, port the CSP to your host's header mechanism). Leave out its
+  `Content-Encoding` line: only Cloudflare's runtime compresses the files to match it.
 - Verify a deployment with `node tools/verify-prod.mjs https://your-deploy.example/`.
 
 ## Architecture
