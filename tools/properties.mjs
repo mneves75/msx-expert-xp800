@@ -127,6 +127,7 @@ export async function verifyProperties(page) {
     const { CameraRig } = await import('/src/core/CameraRig.ts')
     const { Joystick } = await import('/src/models/Joystick.ts')
     const { createCrtMonitor } = await import('/src/models/CrtMonitor.ts')
+    const { CrtProcessor } = await import('/src/emulator/CrtShader.ts')
     const near = (value, expected, tolerance) => Math.abs(value - expected) <= tolerance
     for (const hz of [4, 8, 15, 60]) {
       const run = (seconds, update) => {
@@ -138,6 +139,7 @@ export async function verifyProperties(page) {
       const stick = new Joystick()
       const cap = new KeyboardModule()
       const screen = new ProceduralScreen()
+      const crt = new CrtProcessor(new three.Texture())
       try {
         let swung = 0 // Cable.step() ignores anything past 1/30 s
         controls.cables.push({ step: dt => { swung += Math.min(dt, 1 / 30); return false } })
@@ -168,11 +170,17 @@ export async function verifyProperties(page) {
         run(0.25, dt => cap.update(dt))
         requireState(near(depth, -0.0026, 2.6e-5), `${hz} fps keycap ${depth}`)
 
+        const gpu = { getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget() {}, render() {} }
+        for (let frame = 0; frame < 2; frame++) crt.render(gpu, 1 / hz, new three.Color())
+        const glow = crt.phosphorUniforms.uDecay.value.y
+        requireState(near(glow, Math.exp(-1 / hz / crt.tuning.persistence), 1e-9), `${hz} fps afterglow ${glow}`)
+
         await screen.start()
         run(2.25, dt => screen.update(dt))
         requireState(screen.mode === 'basic', `${hz} fps BASIC still in ${screen.mode}`)
         requireState(screen.accumulator < 1 / 60, `${hz} fps BASIC backlog ${screen.accumulator}`)
       } finally {
+        crt.dispose()
         screen.dispose()
         cap.dispose()
         stick.dispose()
