@@ -53,13 +53,11 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
 
+      # The runner image ships Chrome, so its system libraries are already there. Reinstalling
+      # them through apt took 10–67 s per job; a missing one would fail the browser launch.
       - name: Install verification browser
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --with-deps --only-shell chromium
-
-      - name: Install verification browser dependencies
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps chromium
+        run: pnpm exec playwright install --only-shell chromium
 
       - name: Build and offline verification
         env:
