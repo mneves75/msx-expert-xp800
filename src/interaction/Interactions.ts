@@ -322,6 +322,9 @@ interface KeyRig {
  */
 const MIN_KEY_HOLD_MS = 55
 
+/** Longest step the mechanics take at once. The cable solver ignores anything beyond it. */
+const MAX_MECHANICAL_STEP = 1 / 30
+
 /**
  * Physical-key remapping. Resolved by `KeyboardEvent.key` first, so a Brazilian ABNT2
  * board and a US board both reach the right MSX cap: on ABNT2 the Ç key reports
@@ -569,23 +572,27 @@ class Interactions implements InteractionsModule {
 
   update(dt: number): boolean {
     if (this.disposed) return false
-    const step = Math.min(Math.max(dt, 0), 1 / 15)
 
     this.picker?.update()
-    this.stepPowerSwitch(step)
-    this.stepSlots(step)
-    this.stepKeys(step)
-    this.stepHighlight(step)
+    // Contacts, detents and the cable solver need short steps, so a slow frame takes several.
+    const substeps = Math.max(1, Math.ceil(dt / MAX_MECHANICAL_STEP))
+    const step = dt / substeps
     let cablesAwake = false
-    for (const cable of this.cables) {
-      if (cable.step(step)) cablesAwake = true
+    for (let i = 0; i < substeps; i++) {
+      this.stepPowerSwitch(step)
+      this.stepSlots(step)
+      this.stepKeys(step)
+      for (const cable of this.cables) {
+        if (cable.step(step)) cablesAwake = true
+      }
     }
+    this.stepHighlight(dt)
 
     if (this.crt === null) {
       // No CRT module: keep an honest warm-up ramp of our own so the HUD's readout and
       // the front lamp still behave.
       const tau = this.powerOn ? 1.5 : 0.42
-      this.localWarmth += ((this.powerOn ? 1 : 0) - this.localWarmth) * (1 - Math.exp(-step / tau))
+      this.localWarmth += ((this.powerOn ? 1 : 0) - this.localWarmth) * (1 - Math.exp(-dt / tau))
       // Snap espelhando o do CrtMonitor: a exponencial nunca chega a zero sozinha.
       if (!this.powerOn && this.localWarmth < 0.0015) this.localWarmth = 0
     }
@@ -597,7 +604,7 @@ class Interactions implements InteractionsModule {
     const screenNeedsDrain = !this.powerOn && this.warmth > CRT_DRAIN_EPSILON
     if (this.screen !== null && (this.powerOn || screenNeedsDrain)) {
       try {
-        this.screen.update(step)
+        this.screen.update(dt)
         if (this.emulator !== this.screen.kind) {
           this.emulator = this.screen.kind
           this.publish()

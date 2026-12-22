@@ -86,7 +86,7 @@ pnpm install --frozen-lockfile
 pnpm setup:hooks                   # install the blocking ast-grep Git hook
 pnpm exec playwright install chromium
 pnpm dev                           # interactive Vite server on :5173
-pnpm verify:all                    # build, formal/guards, dist/ shader smoke and offline browser QA; owns its server
+pnpm verify:all                    # build, formal/guards and offline browser QA against dist/; owns its servers
 pnpm verify:formal                 # check all 6 TLA+ models in formal/ with everystate
 pnpm verify:online                 # separate real CDN emulator/game integration checks
 ```
@@ -102,8 +102,10 @@ runs every tool on installed Chrome. CI's bundled build remains the authoritativ
 
 CI divides the SwiftShader checks into machine and interface jobs. Run
 `MSX_SOFTWARE_RENDERER=1 pnpm verify:all` locally for the complete suite.
-Functional interaction checks retain both CSS viewports and the real rendering pipeline,
-but cap the drawing-buffer DPR at 0.25 and wait for actual animation/contact states.
+The interaction checks drive the production build, so they also prove the build-time
+shader and table transforms. They retain both CSS viewports and the real rendering
+pipeline, but cap the drawing-buffer DPR at 0.1, render the desk mirror only in the
+interface job, and wait for actual animation/contact states.
 Software startup and transitions each have a two-minute deadline. The CI job has a fifteen-minute cap.
 This mode is not evidence of default-resolution visual quality or frame cost; use the
 capture and profiling commands below for those questions.
@@ -148,6 +150,8 @@ capture harness depends on that contract; if you change camera or bootstrap code
 once the camera and every module settle. External changes must call
 `window.__msx.engine.requestRender(2)`; changed shadow casters also set
 `renderer.shadowMap.needsUpdate = true`. Render-coupled work belongs in `beforeRender()`.
+`dt` can reach 1/4 s: integrate all of it, in substeps where a solver needs them. A second
+clamp inside a module turns a slow frame into slow motion.
 Preserve these contracts, and measure active frame cost separately from idle work.
 
 After capturing, open the PNGs beside `reference/raw/`; an unseen change is not done. If

@@ -1683,11 +1683,8 @@ export class KeyboardModule implements SceneModule {
      * hoje, que é medido (2,6 mm em 9 classes de tecla) e não pode mudar.
      */
     const MAX_STABLE_STEP = 1 / 55
-    // Um quadro absurdo (aba restaurada, breakpoint) não deve virar dezenas de
-    // sub-passos: o curso satura, não acelera.
-    const frame = Math.min(dt, 1 / 10)
-    const substeps = Math.max(1, Math.ceil(frame / MAX_STABLE_STEP))
-    const step = frame / substeps
+    const substeps = Math.max(1, Math.ceil(dt / MAX_STABLE_STEP))
+    const step = dt / substeps
 
     for (const key of this.activeKeys) {
       let settled = false

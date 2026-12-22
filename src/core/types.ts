@@ -47,7 +47,8 @@ export interface SceneModule {
   /** Build geometry. Must be pure — no side effects outside the returned group. */
   build(ctx: ModuleContext): Promise<THREE.Group> | THREE.Group
   /**
-   * Per-frame update. `dt` in seconds. Optional.
+   * Per-frame update. `dt` in seconds, up to 1/4 s on a slow frame. Integrate all of it
+   * and subdivide where a solver needs short steps; a private clamp is slow motion. Optional.
    *
    * Return `false` to declare the module *settled* — nothing it owns will change
    * pixels this frame. When every module is settled (and the camera too) the Engine

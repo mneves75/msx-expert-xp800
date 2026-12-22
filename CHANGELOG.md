@@ -6,6 +6,14 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+### Changed
+
+- Run the interaction checks against the production build instead of the dev server, at a smaller drawing buffer, and stop reinstalling system libraries the CI runner already has. The machine checks fell from 366 s to 74 s and the interface checks from 134 s to 77 s, each pair measured on one runner.
+
+### Fixed
+
+- Keep animation in real time down to 4 fps. Frames slower than 1/15 s used to drop the rest of their time, so slow devices saw the CRT warm-up, cartridges, joystick and camera in slow motion. Rendering at 60 fps is bit-identical.
+
 ## [0.6.0] — 2026-12-19
 
 ### Changed

@@ -36,15 +36,19 @@ await page.goto(targetUrl(), { waitUntil: 'domcontentloaded' })
 await page.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
 // Functional CI keeps the real GPU pipeline and CSS viewport, at a smaller buffer.
 // Default-resolution visual/performance evidence belongs to shoot.mjs/profile.mjs.
+// Shading dominates a software frame, and no check here reads a pixel except I22. The
+// machine group only waits on mechanics, so after boot it also skips the desk mirror,
+// whose target has a fixed minimum size. The interface group keeps rendering it.
 if (SOFTWARE) {
-  const graphics = await page.evaluate(() => {
+  const graphics = await page.evaluate((mirror) => {
     const { engine } = window.__msx
-    engine.capPixelRatio(0.25)
+    engine.withPixelRatioCeiling(0.1)
+    if (!mirror) engine.modules.find((module) => module.name === 'Desk').setReflectionEnabled(false)
     const gl = engine.renderer.getContext()
     const info = gl.getExtension('WEBGL_debug_renderer_info')
-    return { renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
+    return { renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown', mirror,
       width: gl.drawingBufferWidth, height: gl.drawingBufferHeight, dpr: engine.renderer.getPixelRatio() }
-  })
+  }, group !== 'machine')
   if (!/swiftshader/i.test(graphics.renderer)) throw new Error('Requested SwiftShader renderer was not selected')
   console.log(`Functional software graphics: ${JSON.stringify(graphics)}`)
 }
@@ -1082,12 +1086,10 @@ const cycleContext = (withListener) => page.evaluate(async (keep) => {
   await restored
   if (!keep) canvas.addEventListener('webglcontextrestored', lighting.onContextRestored)
 }, withListener)
-const calibratedIbl = await page.evaluate(() => {
+await page.evaluate(() => {
   window.__msx.hud.setChromeVisible(false)
   window.__msx.interactions.setPower(false)
-  const intensity = window.__msx.scene.environmentIntensity
   window.__msx.scene.environmentIntensity = 3
-  return intensity
 })
 await page.waitForFunction(() => window.__msx.interactions.getState().power.warmth === 0, null, { timeout: ANIMATION_TIMEOUT })
 const lumaBefore = await sceneLuma()
@@ -1095,11 +1097,7 @@ await cycleContext(true)
 const lumaRestored = await sceneLuma()
 await cycleContext(false)
 const lumaWithoutIbl = await sceneLuma()
-await cycleContext(true)
-await page.evaluate((intensity) => {
-  window.__msx.scene.environmentIntensity = intensity
-  window.__msx.hud.setChromeVisible(true)
-}, calibratedIbl)
+await page.evaluate(() => window.__msx.hud.setChromeVisible(true))
 check('I22', 'contexto restaurado regenera a iluminação ambiente',
   Math.abs(lumaRestored - lumaBefore) < lumaBefore * 0.02 && lumaWithoutIbl < lumaBefore * 0.9,
   `antes=${lumaBefore.toFixed(1)} restaurado=${lumaRestored.toFixed(1)} controle-sem-IBL=${lumaWithoutIbl.toFixed(1)}`)
