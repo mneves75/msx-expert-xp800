@@ -1,5 +1,29 @@
 # Startup, transfer and frame pacing
 
+## Verification time after 0.6.0
+
+CI renders with SwiftShader on four shared cores, so frame cost and simulated time per
+frame decide how long the interaction checks take. Each row ran both versions back to back
+on one GitHub runner (2026-12-22), because runner hardware alone moved the same job by
+1.5×.
+
+| `pnpm verify:all --ci-group` | `95b6559` | After | Change |
+| --- | ---: | ---: | ---: |
+| `machine`, EPYC 7763 | 366 s | 73, 74 s | 5.0× |
+| `interface`, Xeon 8370C | 133, 134 s | 76, 78 s | 1.7× |
+| `interface`, EPYC 7763 | 137, 149 s | 79, 80 s | 1.8× |
+
+- `Engine` used to pass at most 1/15 s to a frame that took 680 ms, so animation ran about
+  ten times slower than real time and the CRT warm-up alone took 45 s. The limit is now
+  1/4 s and every module integrates all of it.
+- Stepping both builds by hand on one fake clock at 60 Hz gave 205 of 205 identical frames,
+  through power-up, all 15 poses, key presses, joystick, insertion, ejection and power-off.
+  The change is only visible below 40 fps.
+- A drawing-buffer DPR of 0.25 instead of 0.1 cost 23–33 s per job. The desk mirror, whose
+  render target has a fixed minimum size, cost 32–33 s in the machine job.
+- `playwright install-deps` took 10–67 s per job and installed nothing the runner lacked:
+  23 of 23 runs passed without it.
+
 ## 0.6.0 compared with 0.5.0, 0.4.1, 0.4.0 and 0.3.0
 
 Local production preview (`pnpm preview`, 1440×900, five cold Chrome runs, gzip):

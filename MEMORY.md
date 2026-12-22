@@ -124,6 +124,9 @@ all ten public files match the final build byte for byte. Release evidence is in
 - The keycap spring became unstable below about **51 fps** because the clamped
   semi-implicit Euler step exceeded `h < 0.828/ω` (**19.7 ms at ω = 42**). One NaN
   corrupted the shared `InstancedMesh`. Subdivide long frames; do not clamp to 1/30 s.
+- A frame-time clamp is also slow motion. With the former 1/15 s limit, a 680 ms software
+  frame advanced the scene by 66 ms, so CI waited 45 s for a 4.5 s tube warm-up. `Engine`
+  owns the only limit (1/4 s) and modules integrate everything they receive.
 - A stubborn surface defect may come from post-processing. The QWERTY glare survived
   material changes because bloom, not roughness, caused it. Isolate effects before
   changing calibrated materials.
@@ -152,7 +155,7 @@ all ten public files match the final build byte for byte. Release evidence is in
   product.
 - A check can measure the wrong instance or the wrong mode. An import without Vite's
   HMR `?t=` query loaded a second, empty texture module and reported 0 bytes; a resize
-  check passed on hardware but would fail under CI's fixed 0.25 software DPR. Plant the
+  check passed on hardware but would fail under CI's reduced software DPR. Plant the
   defect back and run the software mode before trusting a new check.
 - Rewriting Git history does not immediately remove an orphaned object from GitHub's API.
   Sensitive material must never enter a published repository in the first place.
