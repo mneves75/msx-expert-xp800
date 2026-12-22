@@ -27,11 +27,16 @@
  * for OS-level DNS and this process's own lazy init. The warm-up does not carry a
  * connection into the measured runs — see the shell tier above.
  *
+ * A fresh context does not empty the shader cache: Chrome and the operating system keep
+ * compiled shaders, so by default the scene tier is a **repeat visit**. `--cold-shaders`
+ * measures a first one, where the driver has compiled nothing yet.
+ *
  * Usage:
  *   node tools/bench-load.mjs                                   # local preview :4173
  *   node tools/bench-load.mjs --base https://example.workers.dev # the edge (authoritative)
  *   node tools/bench-load.mjs --runs 15 --label after-split
  *   node tools/bench-load.mjs --paths /,/nao-existe             # SPA fallback too
+ *   node tools/bench-load.mjs --paths / --runs 5 --cold-shaders # first visit
  *
  * Output: a table on stdout and `.scratch/bench/<label>.json` for A/B against a later run.
  */
@@ -73,6 +78,7 @@ const SCENE = !has('no-scene')
 const GAME = has('game')
 if (GAME && (!SCENE || WIDTH > 600)) throw new Error('--game needs the mobile HUD and a scene')
 const SCENE_TIMEOUT = positiveInteger('scene-timeout', '30000')
+const COLD_SHADERS = has('cold-shaders')
 const HOST_LOAD_AT_START = loadavg()
 
 const pct = (sorted, p) => {
@@ -99,6 +105,31 @@ const browser = await launchBrowser([
 ])
 
 /**
+ * Runs in the page. Adds a constant that changes on every run to each shader's output, too small
+ * to see but not removable by the compiler, so that no cache has the machine code for it.
+ */
+function makeShadersNew(salt) {
+  const gl = WebGL2RenderingContext.prototype
+  const { createShader, shaderSource } = gl
+  const fragments = new WeakSet()
+  let count = 0
+  gl.createShader = function (type) {
+    const shader = createShader.call(this, type)
+    if (shader !== null && type === this.FRAGMENT_SHADER) fragments.add(shader)
+    return shader
+  }
+  gl.shaderSource = function (shader, source) {
+    const output = fragments.has(shader) ? /#define gl_FragColor (\w+)/.exec(source)?.[1] : 'gl_Position'
+    if (output !== undefined) {
+      const end = source.lastIndexOf('}')
+      const tiny = `${(1 + salt + ++count / 1000).toFixed(7)}e-20`
+      source = `${source.slice(0, end)} ${output}.x += ${output}.y * ${tiny};\n${source.slice(end)}`
+    }
+    return shaderSource.call(this, shader, source)
+  }
+}
+
+/**
  * One cold-cache navigation. Returns the timing tiers in milliseconds relative to the
  * navigation start, plus the transferred byte counts that explain them.
  */
@@ -109,6 +140,7 @@ async function measure(url) {
     bypassCSP: false,
   })
   const page = await context.newPage()
+  if (COLD_SHADERS) await page.addInitScript(makeShadersNew, Math.random() * 8)
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))
   // Await every size query before closing the context. Playwright reports
@@ -263,6 +295,7 @@ const report = {
   viewport: `${WIDTH}x${HEIGHT}`,
   measuredAt: new Date().toISOString(),
   sceneRequired: SCENE,
+  coldShaders: COLD_SHADERS,
   game: GAME,
   host: { platform: process.platform, logicalCpus: cpus().length, loadAverageAtStart: HOST_LOAD_AT_START, loadAverageAtEnd: loadavg() },
   results,
@@ -274,7 +307,7 @@ await writeFile(outPath, `${JSON.stringify(report, null, 2)}\n`)
 
 const row = (name, s) => (s ? `${name.padEnd(22)} med ${String(s.median).padStart(8)} ms   p95 ${String(s.p95).padStart(8)} ms   min ${String(s.min).padStart(8)} ms` : `${name.padEnd(22)} —`)
 
-console.log(`\nbench-load · ${LABEL} · ${BASE} · ${RUNS} cold runs each\n`)
+console.log(`\nbench-load · ${LABEL} · ${BASE} · ${RUNS} runs each, cold HTTP cache, ${COLD_SHADERS ? 'cold' : 'warm'} shader cache\n`)
 for (const [path, r] of Object.entries(results)) {
   if (r.error) {
     console.log(`${path}  ✗ ${r.error}`)

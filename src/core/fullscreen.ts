@@ -2,12 +2,31 @@ import {
   BufferAttribute,
   BufferGeometry,
   Mesh,
+  NoBlending,
   OrthographicCamera,
   Scene,
-  type ShaderMaterial,
+  ShaderMaterial,
+  type IUniform,
   type WebGLRenderer,
   type WebGLRenderTarget,
 } from 'three'
+
+/** A material that overwrites its whole target, as every pass except AO does. */
+export function makePassMaterial(
+  vertexShader: string,
+  fragmentShader: string,
+  uniforms: Record<string, IUniform>,
+): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader,
+    blending: NoBlending,
+    depthWrite: false,
+    depthTest: false,
+    toneMapped: false,
+  })
+}
 
 /**
  * Shared fullscreen-triangle blit helper for the lean WebGL2 post-processing chain.

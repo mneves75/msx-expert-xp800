@@ -70,6 +70,13 @@ order and never deep-disposes their internals. The HUD consumes one typed intera
 subscription; do not add a second state store or event-discovery path.
 
 Use the UI SDK skill and the installed core documentation for shortcut changes. Keep the HUD's native controls.
+Boot requests shader programs only through `Warmup`, after the last light is registered.
+Three links a different program for each set of lights, material features and kind of
+target, so an earlier request, or one for the canvas, compiles programs no frame uses.
+Check I36 fails when boot links an unused program or misses a needed one. Every program
+delays a first visit, so give a new material the features of an existing one.
+`yieldToMain` must not use `scheduler.yield()`, which resumes ahead of the timers the
+warm-up depends on.
 When changing Three or N8AO, check the coefficient round trip during build, confirm the
 procedural AO module replaces the upstream table and compare production captures.
 See [state transitions](docs/state-machines.md) before changing emulator promotion.
@@ -133,7 +140,7 @@ Source inspection cannot judge this project. Use the tool whose trigger matches:
 | You changed / suspect… | Run | It tells you |
 |---|---|---|
 | HUD sizing, notices or focus | `node tools/layout-audit.mjs` against preview | Cache-disabled shifts and control movement at three widths |
-| Transfer size or startup | `node tools/bench-load.mjs --paths / --runs 5` against preview | Cold HTTP bytes in both directions, document and scene timings. Add `--game --width 390 --height 844` for WebMSX |
+| Transfer size or startup | `node tools/bench-load.mjs --paths / --runs 5` against preview | Cold HTTP bytes in both directions, document and scene timings. The shader cache stays warm, as on a repeat visit: add `--cold-shaders` for a first one. Add `--game --width 390 --height 844` for WebMSX |
 | Anything visible | `node tools/shoot.mjs` (15 poses; `--pose x,y` for a subset) | Renders + a lit-subject gate that fails the batch if the CRT is dark when it shouldn't be |
 | Interaction logic, power, cartridges, HUD state | `node tools/verify-interactions2.mjs` | Live behavioral checks (online mode requires actual WebMSX promotion) |
 | Keyboard layout or key mapping | `node tools/verify-keymap.mjs` | Every modeled key vs both screen sources (incl. `Ç` and `NumpadEqual`) |

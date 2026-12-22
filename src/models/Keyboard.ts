@@ -1313,7 +1313,7 @@ export class KeyboardModule implements SceneModule {
   private capAtlas: DecalMaps | null = null
   private shellMaterial: THREE.MeshPhysicalMaterial | null = null
   private panelMaterial: THREE.MeshPhysicalMaterial | null = null
-  private inUse: THREE.MeshStandardMaterial | null = null
+  private inUse: THREE.MeshPhysicalMaterial | null = null
   private readonly scratch = new THREE.Matrix4()
   private readonly quat = new THREE.Quaternion()
   private readonly one = new THREE.Vector3(1, 1, 1)
@@ -1604,7 +1604,7 @@ export class KeyboardModule implements SceneModule {
     const lensGeometry = new THREE.BoxGeometry(dx(26), 0.0011, dz(14))
     lensGeometry.translate(mx(1014), -0.00175, mz(528))
     this.geometries.push(lensGeometry)
-    const lens = new THREE.MeshStandardMaterial({
+    const lens = new THREE.MeshPhysicalMaterial({
       name: 'teclado-led',
       color: new THREE.Color(0x2a0f0d),
       roughness: 0.22,

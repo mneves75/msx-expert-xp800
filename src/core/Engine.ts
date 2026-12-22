@@ -590,17 +590,6 @@ export class Engine {
   // ── Sizing ──────────────────────────────────────────────────────────────────
 
   /**
-   * Re-deriva tamanho e pixel ratio do container real e propaga a renderer,
-   * câmera e pipeline. Para quem mexe temporariamente no tamanho do renderer
-   * (aquecimento de GPU no boot) e precisa restaurar o estado VERDADEIRO — a
-   * janela pode ter sido redimensionada no meio, então "restaurar o valor
-   * capturado antes" restauraria um tamanho velho.
-   */
-  syncViewport(): void {
-    this.handleResize()
-  }
-
-  /**
    * Teto permanente de pixel ratio — sobrevive a todo resize futuro. É o
    * mecanismo da qualidade adaptativa (rasterizador de software): mexer só em
    * `renderer.setPixelRatio` seria desfeito pelo próximo `handleResize`.
@@ -608,23 +597,6 @@ export class Engine {
   capPixelRatio(limit: number): void {
     this.maxPixelRatio = Math.min(this.maxPixelRatio, Math.max(0.25, limit))
     this.handleResize()
-  }
-
-  /**
-   * Teto TEMPORÁRIO, para o aquecimento do boot: devolve uma função que
-   * restaura o teto anterior. Passa pelo MESMO caminho de um resize de janela
-   * (handleResize → renderer + pipeline), o único que o postprocessing
-   * comprovadamente atravessa sem reter viewport velho — redimensionar o
-   * composer por fora deixava o passe final preso no retângulo pequeno.
-   */
-  withPixelRatioCeiling(limit: number): () => void {
-    const previous = this.maxPixelRatio
-    this.maxPixelRatio = Math.max(0.01, limit)
-    this.handleResize()
-    return () => {
-      this.maxPixelRatio = previous
-      this.handleResize()
-    }
   }
 
   private viewportSize(): { width: number; height: number; pixelRatio: number } {

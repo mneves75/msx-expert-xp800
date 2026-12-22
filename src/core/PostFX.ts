@@ -9,6 +9,7 @@ import {
   Vector2,
   Vector3,
   WebGLRenderTarget,
+  type Object3D,
   type PerspectiveCamera,
   type Scene,
   type ToneMapping,
@@ -16,6 +17,7 @@ import {
 } from 'three'
 import { yieldToMain } from './cooperative'
 import { FullscreenBlit, type PipelinePass } from './fullscreen'
+import { readPrograms, requestPrograms } from './programs'
 import { AoPass } from './AoPass'
 import { BloomPass, type BloomHandle } from './BloomPass'
 import { DepthOfFieldPass, type DepthOfFieldHandle } from './DepthOfFieldPass'
@@ -93,6 +95,18 @@ export interface PostFX {
   readonly passes: PostFXPasses
   readonly quality: PostFXQuality
   render(deltaTime?: number): void
+  /** Links the programs of the enabled effects while the main thread does something else. */
+  linkEffects(): Promise<void>
+  /**
+   * The same for the materials under `root`. Three links a different program for each set of
+   * lights and kind of target, so call this only once every light is in the scene. Any earlier
+   * request links programs that no frame uses.
+   */
+  linkScene(root: Object3D): Promise<void>
+  /** Draws each enabled effect once, and swaps SMAA for FXAA if this renderer rejects it. */
+  primeEffects(): void
+  /** Draws the scene into a corner of its real target, so the driver does all but the filling. */
+  primeScene(): void
   setSize(width: number, height: number): void
   setQuality(quality: PostFXQuality): void
   setAOEnabled(on: boolean): void
@@ -383,12 +397,7 @@ async function assemblePostFX(
   const lensAndTonePass: PipelinePass = { enabled: true }
 
   await maybeYield()
-  const antialiasPass = new AntialiasPass(
-    renderer,
-    blit,
-    profile.smaaPreset,
-    profile.smaaEdgeThreshold,
-  )
+  const antialiasPass = new AntialiasPass(blit, profile.smaaPreset, profile.smaaEdgeThreshold)
   antialiasPassRef = antialiasPass
 
   aoPass.enabled = profile.ao
@@ -511,6 +520,17 @@ async function assemblePostFX(
     renderer.autoClear = prevAutoClear
   }
 
+  /** The chain without the scene, so it depends on nothing a module builds. */
+  function renderEffects(): void {
+    const { enabled } = renderPass
+    renderPass.enabled = false
+    try {
+      renderPipeline()
+    } finally {
+      renderPass.enabled = enabled
+    }
+  }
+
   function applyCameraDependentSettings(): void {
     aoPass.setCamera(camera)
     dofPass.handle.mainCamera = camera
@@ -556,8 +576,12 @@ async function assemblePostFX(
   }
 
   const effects: PostFXEffects = {
-    smaa: antialiasPass.smaaHandle,
-    antialias: antialiasPass.handle,
+    get smaa(): SMAAHandle | null {
+      return antialiasPass.smaaHandle
+    },
+    get antialias(): SMAAHandle | FXAAHandle {
+      return antialiasPass.handle
+    },
     bloom: bloomPass.handle,
     depthOfField: dofPass.handle,
     chromaticAberration,
@@ -587,6 +611,29 @@ async function assemblePostFX(
     },
     render(deltaTime?: number): void {
       renderPipeline(deltaTime)
+    },
+    linkEffects: () => requestPrograms(renderer, renderEffects),
+    async linkScene(root: Object3D): Promise<void> {
+      renderer.setRenderTarget(sceneBuffer)
+      // With a target scene, Three adds the lights of both: a light under `root` counts twice.
+      const linked = renderer.compileAsync(root, camera, root === scene ? null : scene)
+      renderer.setRenderTarget(null)
+      await linked
+    },
+    primeEffects(): void {
+      antialiasPass.probe(renderer)
+      readPrograms(renderer)
+      renderEffects()
+    },
+    primeScene(): void {
+      sceneBuffer.viewport.set(0, 0, 32, 18)
+      try {
+        renderer.setRenderTarget(sceneBuffer)
+        renderer.render(scene, camera)
+      } finally {
+        sceneBuffer.viewport.set(0, 0, width, height)
+        renderer.setRenderTarget(null)
+      }
     },
     setSize: syncTargetSizes,
     setQuality(next: PostFXQuality): void {
