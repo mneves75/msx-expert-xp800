@@ -127,6 +127,10 @@ all ten public files match the final build byte for byte. Release evidence is in
 - A frame-time clamp is also slow motion. With the former 1/15 s limit, a 680 ms software
   frame advanced the scene by 66 ms, so CI waited 45 s for a 4.5 s tube warm-up. `Engine`
   owns the only limit (1/4 s) and modules integrate everything they receive.
+- A cold HTTP cache is not a first visit. Shader caches outlive the browser context, so every
+  startup time published up to 0.6.0 described a repeat visit. First visits took several times
+  longer, and 29 of the 79 programs they compiled were never used. Measure them with
+  `bench-load --cold-shaders`; `memory/2026-12-22.md` explains what makes them slow.
 - A stubborn surface defect may come from post-processing. The QWERTY glare survived
   material changes because bloom, not roughness, caused it. Isolate effects before
   changing calibrated materials.

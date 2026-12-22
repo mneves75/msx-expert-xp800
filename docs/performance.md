@@ -1,5 +1,39 @@
 # Startup, transfer and frame pacing
 
+## First visits after 0.6.0
+
+A browser and its operating system keep compiled shaders, so the `__msxReady` times in the
+older sections below are **repeat visits**. On a first visit the shader compiler decides how
+long the page takes. `node tools/bench-load.mjs --cold-shaders` measures that case: it adds
+an invisible constant, different on every run, to each shader.
+
+Both builds in turn, a new Chrome process each time, on 2026-12-22. Another workload kept
+the Mac overloaded (load average 540–1,000 on 18 cores), so the ratios matter here and the
+absolute times are far too high.
+
+| Until `__msxReady` | 0.6.0 (`95b6559`) | After | Change |
+| --- | ---: | ---: | ---: |
+| First visit, 1440×900, 5 pairs | 37.3 s (34.7–47.0) | 7.8 s (7.1–8.2) | 4.8× |
+| — main thread blocked by GL calls | 32.9 s | 1.1 s | 31× |
+| — longest task | 13.3 s | 1.3 s | 10× |
+| First visit, 390×844 phone emulation, 3 pairs | 27.2 s (27.1–29.3) | 5.4 s (5.3–5.4) | 5.0× |
+| Repeat visit, 1440×900, 5 pairs | 5.6 s (4.2–35.8) | 3.5 s (2.9–5.2) | 1.6× |
+
+- Boot linked 79 programs, one at a time and after building the scene. No frame used 29 of
+  them, because they were for the canvas or for a scene without its last light. It now links
+  52, in parallel, while the scene is still being built: 45 for the frames, 5 that draw the
+  studio environment once and 2 for meshes that stay hidden until needed.
+- The first turn of the camera used to compile 3 programs and upload 176 kB of buffers. Now
+  it finds everything in place: 0 programs, 0 uploads. Check I36 keeps it that way.
+- Frames right after the reveal are as smooth as before: over four pairs the slowest took
+  30–38 ms before and 30–36 ms after.
+- 198 of 205 frames stepped on one fake clock are identical to the previous build. The other
+  7 differ in a few bytes, by at most 11 of 255, because modules now join the scene in a
+  different order, which decides which of two surfaces at equal depth wins.
+- WebKit gains as well, with less evidence because it compiles more slowly under this load.
+  On repeat visits it took 2.7–2.8 s instead of 3.8–4.7 s (2 pairs). On first visits the new
+  build was ready after 46 and 55 s, while 0.6.0 was still compiling at 62 and 69 s.
+
 ## Verification time after 0.6.0
 
 CI renders with SwiftShader on four shared cores, so frame cost and simulated time per

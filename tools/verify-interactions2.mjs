@@ -84,7 +84,7 @@ const check = (id, name, pass, detail = '') => {
 
 if (group !== 'machine') {
   // A program that boot links but no frame draws makes the first visit wait for nothing: linking
-  // for the canvas or before the last light did that to 34 of 81. One that boot misses freezes
+  // for the canvas or before the last light did that to 29 of 79. One that boot misses freezes
   // the frame that first needs it. A single frame with nothing culled shows both.
   const programs = await page.evaluate(async () => {
     const { engine, scene } = window.__msx
