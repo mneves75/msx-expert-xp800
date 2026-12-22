@@ -120,7 +120,7 @@ interface Spring {
 }
 
 function stepSpring(spring: Spring, target: number, omega: number, zeta: number, dt: number): void {
-  const steps = Math.min(6, Math.max(1, Math.ceil(dt / (1 / 240))))
+  const steps = Math.max(1, Math.ceil(dt / (1 / 240)))
   const h = dt / steps
   const k = omega * omega
   const c = 2 * zeta * omega
@@ -524,15 +524,14 @@ export class Joystick implements SceneModule {
 
   update(dt: number): boolean {
     if (this.disposed) return false
-    const step = clamp(dt, 0, 1 / 15)
 
     // Sem curto-circuito: cada mola precisa da chance de fazer o snap de repouso.
     const xAtRest = settleSpring(this.tiltX, this.targetX)
     const yAtRest = settleSpring(this.tiltY, this.targetY)
     let busy = !(xAtRest && yAtRest)
     if (busy) {
-      stepSpring(this.tiltX, this.targetX, 26, 0.72, step)
-      stepSpring(this.tiltY, this.targetY, 26, 0.72, step)
+      stepSpring(this.tiltX, this.targetX, 26, 0.72, dt)
+      stepSpring(this.tiltY, this.targetY, 26, 0.72, dt)
       this.applyDeflection(false)
     }
 
@@ -540,7 +539,7 @@ export class Joystick implements SceneModule {
       const target = rig.pressed ? 1 : 0
       if (settleSpring(rig.spring, target)) continue
       busy = true
-      stepSpring(rig.spring, target, 62, 1, step)
+      stepSpring(rig.spring, target, 62, 1, dt)
       rig.mesh.position.y = rig.restY - clamp(rig.spring.value, -0.2, 1.15) * BUTTON_TRAVEL
     }
 

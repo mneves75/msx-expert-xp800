@@ -342,12 +342,10 @@ export class CameraRig {
     if (this.screenBounds && this.camera.aspect !== this.framedAspect) {
       this.frameScreen(this.screenBounds)
     }
-    const step = clamp(dt, 0, 0.1)
-
-    this.idleTime += step
+    this.idleTime += dt
     if (this.autoRotateEnabled && this.idleTime > this.idleDelay) {
       const ramp = smoothstep(0, this.autoRotateRamp, this.idleTime - this.idleDelay)
-      this.goalAzimuth += this.autoRotateSpeed * ramp * step
+      this.goalAzimuth += this.autoRotateSpeed * ramp * dt
     }
 
     this.clampGoals()
@@ -355,7 +353,7 @@ export class CameraRig {
     if (this.isSettled) return
 
     // Frame-rate independent exponential smoothing.
-    const k = 1 - Math.exp(-this.damping * step)
+    const k = 1 - Math.exp(-this.damping * dt)
     this.curAzimuth += shortestDelta(this.curAzimuth, this.goalAzimuth) * k
     this.curElevation += (this.goalElevation - this.curElevation) * k
     this.curDistance += (this.goalDistance - this.curDistance) * k

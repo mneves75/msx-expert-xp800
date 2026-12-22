@@ -120,6 +120,95 @@ export async function verifyProperties(page) {
     }
     keyboard.dispose()
 
+    // Time must not slow down with the picture. Clamped steps used to run every
+    // animation in slow motion below 15 fps, up to ten times on a software renderer.
+    const three = await import('/node_modules/.vite/deps/three.js')
+    const { Engine } = await import('/src/core/Engine.ts')
+    const { CameraRig } = await import('/src/core/CameraRig.ts')
+    const { Joystick } = await import('/src/models/Joystick.ts')
+    const { createCrtMonitor } = await import('/src/models/CrtMonitor.ts')
+    const near = (value, expected, tolerance) => Math.abs(value - expected) <= tolerance
+    for (const hz of [4, 8, 15, 60]) {
+      const run = (seconds, update) => {
+        for (let frame = 0; frame < Math.round(seconds * hz); frame++) update(1 / hz)
+      }
+      const controls = createInteractions({ renderer: { shadowMap: {} } })
+      const monitor = createCrtMonitor()
+      const rig = new CameraRig(new three.PerspectiveCamera(), document.createElement('div'))
+      const stick = new Joystick()
+      const cap = new KeyboardModule()
+      const screen = new ProceduralScreen()
+      try {
+        let swung = 0 // Cable.step() ignores anything past 1/30 s
+        controls.cables.push({ step: dt => { swung += Math.min(dt, 1 / 30); return false } })
+        controls.powerOn = true
+        run(3, dt => controls.update(dt))
+        requireState(near(swung, 3, 1e-9), `${hz} fps cable ${swung}`)
+        requireState(near(controls.localWarmth, 1 - Math.exp(-3 / 1.5), 1e-9), `${hz} fps lamp ${controls.localWarmth}`)
+
+        monitor.setPower(true)
+        run(3, dt => monitor.update(dt))
+        requireState(near(monitor.power.warmth, 1 - Math.exp(-3 / 1.45), 1e-9), `${hz} fps tube ${monitor.power.warmth}`)
+
+        rig.jumpTo({ azimuth: 0, elevation: 20, distance: 1, target: [0, 0, 0] })
+        rig.goalAzimuth = 1
+        run(1, dt => rig.update(dt))
+        requireState(near(rig.curAzimuth, 1 - Math.exp(-9), 1e-9), `${hz} fps camera ${rig.curAzimuth}`)
+
+        stick.setDirection(1, 0)
+        run(0.25, dt => stick.update(dt))
+        requireState(near(stick.tiltX.value, 1, 0.03), `${hz} fps joystick ${stick.tiltX.value}`)
+
+        let depth = 0
+        cap.keys.set('KeyA', {
+          mesh: { instanceMatrix: {}, setMatrixAt: (_, matrix) => { depth = matrix.elements[13] } },
+          index: 0, seat: { x: 0, y: 0, z: 0 }, yaw: 0, travel: 0, velocity: 0, target: 0,
+        })
+        cap.pressKey('KeyA')
+        run(0.25, dt => cap.update(dt))
+        requireState(near(depth, -0.0026, 2.6e-5), `${hz} fps keycap ${depth}`)
+
+        await screen.start()
+        run(2.25, dt => screen.update(dt))
+        requireState(screen.mode === 'basic', `${hz} fps BASIC still in ${screen.mode}`)
+        requireState(screen.accumulator < 1 / 60, `${hz} fps BASIC backlog ${screen.accumulator}`)
+      } finally {
+        screen.dispose()
+        cap.dispose()
+        stick.dispose()
+        rig.dispose()
+        monitor.dispose()
+        controls.dispose()
+      }
+    }
+
+    // The frame loop hands over that time, and drops a stall instead of replaying it.
+    const host = document.createElement('div')
+    host.style.cssText = 'width:16px;height:9px'
+    document.body.append(host)
+    const nextFrame = window.requestAnimationFrame
+    let clock = 1000
+    window.requestAnimationFrame = () => 0
+    performance.now = () => clock
+    const engine = new Engine({ container: host })
+    try {
+      let simulated = 0
+      engine.setMaterials({})
+      await engine.register({ name: 'probe', build: () => new three.Group(), update: dt => { simulated += dt; return false } })
+      engine.start()
+      for (const [ms, frames, expected] of [[250, 12, 3], [100, 30, 3], [16, 125, 2], [10_000, 1, 0.25]]) {
+        engine.tick()
+        simulated = 0
+        for (let frame = 0; frame < frames; frame++) { clock += ms; engine.tick() }
+        requireState(near(simulated, expected, 1e-6), `${frames} frames of ${ms} ms simulated ${simulated} s`)
+      }
+    } finally {
+      engine.dispose()
+      host.remove()
+      delete performance.now
+      window.requestAnimationFrame = nextFrame
+    }
+
     // A resolution reduction must use the original effective ratio, including
     // when an operator jumps directly between the two reduced tiers.
     for (const base of [0.25, 1, 1.5, 2]) {

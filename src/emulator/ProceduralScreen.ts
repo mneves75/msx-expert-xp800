@@ -376,11 +376,9 @@ export class ProceduralScreen implements ScreenSource {
     if (this.running) {
       this.accumulator += Math.min(dt, 0.25)
       const frame = 1 / 60
-      let ticks = 0
-      while (this.accumulator >= frame && ticks < 8) {
+      while (this.accumulator >= frame) {
         this.accumulator -= frame
         this.tick(frame)
-        ticks++
       }
       if (this.dirty) this.flushFrame()
     }

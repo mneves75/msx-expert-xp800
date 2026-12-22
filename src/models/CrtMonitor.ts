@@ -2068,12 +2068,10 @@ class CrtMonitor implements CrtMonitorModule {
   // -------------------------------------------------------------------------
 
   public update(dt: number): boolean {
-    const step = Math.max(0, Math.min(dt, 0.1))
-
     // Rampa de aquecimento: sobe devagar (o catodo leva ~1,5 s), cai rápido.
     const tau = this.powerOn ? WARMUP.rise : WARMUP.fall
     const target = this.powerOn ? 1 : 0
-    const k = 1 - Math.exp(-step / tau)
+    const k = 1 - Math.exp(-dt / tau)
     this.warmth += (target - this.warmth) * k
     if (!this.powerOn && this.warmth < 0.0015) this.warmth = 0
 
@@ -2092,7 +2090,7 @@ class CrtMonitor implements CrtMonitorModule {
     if (this.rocker !== null) {
       // Basculante: a metade de cima afunda quando ligado.
       const goal = this.powerOn ? -0.16 : 0.16
-      this.rocker.rotation.x += (goal - this.rocker.rotation.x) * (1 - Math.exp(-step / 0.05))
+      this.rocker.rotation.x += (goal - this.rocker.rotation.x) * (1 - Math.exp(-dt / 0.05))
       // Snap: a exponencial nunca chega; 1e-4 rad é sub-pixel em qualquer pose.
       if (Math.abs(goal - this.rocker.rotation.x) < 1e-4) this.rocker.rotation.x = goal
       else rockerMoving = true

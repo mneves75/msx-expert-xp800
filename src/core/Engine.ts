@@ -21,6 +21,11 @@ export const SHADOW_MAP_SIZE = 2048
 const WARM_FRAMES = 12
 const TARGET_PRESENTATION_MS = 1000 / 60
 const MAX_DRAWING_BUFFER_PIXELS = 2560 * 1440
+/**
+ * Longest step one frame may simulate. Modules integrate all of it, so motion keeps real
+ * time down to 4 fps. Past that (a restored tab, a breakpoint) time is dropped, not replayed.
+ */
+const MAX_FRAME_SECONDS = 1 / 4
 
 /**
  * Anything that can take over presentation from `renderer.render()`.
@@ -445,9 +450,8 @@ export class Engine {
       }
     }
 
-    // Clamp so a backgrounded tab does not resume with a multi-second step.
     this.timer.update(tickAt)
-    const dt = Math.min(this.timer.getDelta(), 1 / 15)
+    const dt = Math.min(this.timer.getDelta(), MAX_FRAME_SECONDS)
     const elapsed = this.timer.getElapsed()
 
     // Rig e updates rodam SEMPRE — custam microssegundos e carregam os relógios de
@@ -495,7 +499,7 @@ export class Engine {
     this.presentationBudgetMs = Math.max(0, this.presentationBudgetMs - TARGET_PRESENTATION_MS)
     if (this.framesRequested > 0) this.framesRequested -= 1
     const presentationDt =
-      this.presentedAt > 0 ? Math.min((tickAt - this.presentedAt) / 1000, 1 / 15) : dt
+      this.presentedAt > 0 ? Math.min((tickAt - this.presentedAt) / 1000, MAX_FRAME_SECONDS) : dt
 
     for (const module of this.modules) {
       if (!module.beforeRender || this.mutedUpdates.has(module)) continue
