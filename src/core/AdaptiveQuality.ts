@@ -125,8 +125,8 @@ export function createAdaptiveQuality(
     const presentedAt = engine.lastPresentedAt
     if (presentedAt <= 0 || presentedAt === lastSampledPresentation) return
 
-    // Relógio próprio: o dt do Engine é clampado em 1/15 s e mascararia a
-    // severidade real de um quadro de 200 ms. `lastPresentedAt` só avança depois
+    // Relógio próprio: o dt do Engine é limitado a 1/4 s e mascararia a
+    // severidade real de um quadro de 600 ms. `lastPresentedAt` só avança depois
     // de render bem-sucedido, então ticks pulados pelo teto de 60 Hz não entram.
     const now = performance.now()
     const delta = lastSampledPresentation > 0 ? presentedAt - lastSampledPresentation : 0

@@ -629,7 +629,7 @@ export class CrtProcessor {
    */
   public render(renderer: THREE.WebGLRenderer, dt: number, sourceAverage?: THREE.Color): void {
     if (this.disposed) return
-    const step = Math.min(Math.max(dt, 1 / 480), 1 / 15)
+    const step = Math.max(dt, 1 / 480)
     this.elapsed += step
     this.frame += 1
 
