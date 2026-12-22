@@ -99,14 +99,34 @@ const wallRows = (s) => s.rows.filter((n) => n > s.width * 0.3).length
 const diffOf = (x, y, list) =>
   x[list].map((n, i) => Math.abs(n - y[list][i])).reduce((p, q) => p + q, 0)
 
-async function waitState(name, predicate, timeoutMs, pollMs = 300) {
+async function waitState(predicate, timeoutMs, pollMs = 300) {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const s = await scan()
-    if (s && predicate(s)) return s
+    if (s && await predicate(s)) return s
     if (Date.now() > deadline) return null
     await page.waitForTimeout(pollMs)
   }
+}
+
+/**
+ * Linha de texto em que está a sonda. Ela nasce na 12 e só sai dali se alguém a virar, então a
+ * resposta não depende do instante da leitura nem da velocidade da máquina. A fonte deixa um
+ * pixel vazio entre as linhas, e o '@' tem mais tinta que a estrela. A linha 11 fica de fora
+ * porque recebe o texto de fim de jogo.
+ */
+function shipRow(s) {
+  const lines = []
+  let sum = 0
+  for (const n of [...s.rows, 0]) {
+    if (n > 0) sum += n
+    else if (sum > 0) {
+      lines.push(sum)
+      sum = 0
+    }
+  }
+  const field = lines.map((n, row) => (row >= 2 && row <= 22 && row !== 11 ? n : 0))
+  return field.indexOf(Math.max(...field))
 }
 
 let failures = 0
@@ -123,7 +143,7 @@ const splashReady = (s) => {
   lastInk = ink(s)
   return ink(s) > 1500 && wallRows(s) === 0 && stable
 }
-const splash = await waitState('splash', splashReady, 10_000)
+const splash = await waitState(splashReady, 10_000)
 check('splash do jogo visível', splash !== null, splash ? `ink=${ink(splash)}` : 'timeout')
 if (splash === null) {
   await browser.close()
@@ -134,7 +154,7 @@ if (splash === null) {
 // C-BIOS ainda não registra teclas (ver cabeçalho).
 await page.waitForTimeout(2_000)
 await touch('Space')
-const field = await waitState('field', (s) => wallRows(s) >= 2, 4_000)
+const field = await waitState((s) => wallRows(s) >= 2, 4_000)
 check('campo com paredes', field !== null, field ? `wallRows=${wallRows(field)}` : 'timeout')
 if (field === null) {
   await browser.close()
@@ -159,23 +179,18 @@ check('fim de jogo mantém as paredes', wallRows(over2) >= 2, `wallRows=${wallRo
 // 5. Reinício: tecla → campo redesenhado (a linha de FIM DE JOGO some).
 await touch('Space')
 const restarted = await waitState(
-  'restart',
   (s) => wallRows(s) >= 2 && diffOf(s, over2, 'rows') > 0,
   4_000,
 )
 check('reinicia a partida', restarted !== null)
-// A ROM ainda desenha o placar depois das paredes. Só aceita direção no
-// laço do jogo. Exija um passo horizontal antes de enviar um único toque.
-const running = restarted && await waitState('horizontal', (s) =>
-  wallRows(s) >= 2 && diffOf(s, restarted, 'cols') > 0 && diffOf(s, restarted, 'rows') === 0, 2_000, 40)
-await touch('ArrowDown')
-const turning = running && await waitState('turn', (s) =>
-  wallRows(s) >= 2 && diffOf(s, running, 'rows') > 0, 2_000, 40)
-const turned = turning && await waitState('vertical', (s) =>
-  wallRows(s) >= 2 && diffOf(s, turning, 'rows') > 0 && diffOf(s, turning, 'cols') === 0, 2_000, 40)
-check('direcional por toque vira a sonda', !!turned, turned
-  ? `rowDiff=${diffOf(turning, turned, 'rows')} colDiff=${diffOf(turning, turned, 'cols')}`
-  : !running ? 'sem avanço horizontal' : !turning ? 'sem curva' : 'sem avanço vertical')
+// Um toque vale só se cair dentro da partida, que dura 2 s: toca até virar, como um jogador.
+// Um toque depois do fim apenas começa outra partida.
+const turned = await waitState(async (s) => {
+  if (shipRow(s) > 12) return true
+  await touch('ArrowDown')
+  return false
+}, 15_000, 40)
+check('direcional por toque vira a sonda', turned !== null, turned ? `linha=${shipRow(turned)}` : 'não saiu da linha 12')
 
 // 6. Morrer com a seta AINDA pressionada — o caso comum. O auto-repeat da BIOS
 // reenfileira caracteres depois de um KILBUF isolado; a ROM espera o direcional
@@ -195,15 +210,13 @@ await page.keyboard.up('ArrowDown')
 await page.waitForTimeout(300)
 await tap('Space')
 const afterHold = await waitState(
-  'restart-pos-segurada',
   (s) => wallRows(s) >= 2 && diffOf(s, held2, 'rows') > 0,
   4_000,
 )
 check('reinicia após soltar a seta', afterHold !== null)
 
-// 7. O manche 3D pilota o jogo: arrastar o stick para baixo vira a sonda para
-// baixo. Rumo horizontal não muda somas por LINHA (baseline zero), então
-// qualquer rowDiff após o arrasto prova movimento vertical vindo do joystick.
+// 7. O manche 3D pilota o jogo. Puxá-lo para baixo com a partida encerrada começa outra já
+// virada para baixo, e a sonda para na parede: a tela final mostra se o manche funcionou.
 await page.setViewportSize({ width: 1280, height: 720 })
 await page.waitForFunction(() => Math.abs(window.__msx.engine.camera.aspect - 1280 / 720) < 0.001)
 const stick = await page.evaluate(() => {
@@ -239,33 +252,17 @@ if (stick === null) {
     await browser.close()
     process.exit(1)
   }
-  // O passo é auto-suficiente contra corridas: espera a partida corrente morrer
-  // (vida máxima ~2,1 s até a parede direita), reinicia com o mouse JÁ sobre o
-  // manche e engata o arrasto imediatamente — a medição cai no início da vida.
   const px = stick.x * 1280
   const py = stick.y * 720
-  await page.waitForTimeout(3500) // garante fim da partida do passo anterior
-  const preJoy = await scan()
+  await page.waitForTimeout(3500) // fim da partida do passo anterior, que ninguém virou
+  const straight = shipRow(await scan())
   await page.mouse.move(px, py)
-  await tap('Space') // reinicia
-  const fresh = await waitState(
-    'joy-restart',
-    (s) => wallRows(s) >= 2 && diffOf(s, preJoy, 'rows') > 0,
-    4_000,
-  )
-  check('partida nova para o teste do manche', fresh !== null)
   await page.mouse.down()
   await page.mouse.move(px, py + 100, { steps: 10 }) // 90 px = deflexão cheia
-  await page.waitForTimeout(250)
-  const j1 = await scan()
-  await page.waitForTimeout(300)
-  const j2 = await scan()
+  const dived = await waitState((s) => shipRow(s) === 22, 10_000)
   await page.mouse.up()
-  check(
-    'manche 3D vira a sonda (setas via GTSTCK)',
-    diffOf(j1, j2, 'rows') > 0,
-    `rowDiff=${diffOf(j1, j2, 'rows')}`,
-  )
+  check('manche 3D vira a sonda (setas via GTSTCK)', straight === 12 && dived !== null,
+    `linha ${straight} → ${dived ? shipRow(dived) : 'nenhuma mudança'}`)
 }
 
 if (errors.length > 0) {
