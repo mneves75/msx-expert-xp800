@@ -4,15 +4,14 @@ import {
   HalfFloatType,
   LinearFilter,
   NearestFilter,
-  NoBlending,
   NoColorSpace,
   RGBAFormat,
-  ShaderMaterial,
   Vector2,
   WebGLRenderTarget,
+  type ShaderMaterial,
   type WebGLRenderer,
 } from 'three'
-import type { FullscreenBlit, PipelinePass } from './fullscreen'
+import { makePassMaterial, type FullscreenBlit, type PipelinePass } from './fullscreen'
 import { buildSmaaAreaData, buildSmaaSearchData } from './smaaTables'
 
 export enum SMAAPreset {
@@ -573,186 +572,104 @@ function makeAARenderTarget(): WebGLRenderTarget {
   })
 }
 
-/**
- * Lean SMAA 1x pass using procedurally generated lookup tables, with a
- * fail-safe shader probe that falls back to FXAA if SMAA fails to compile.
- */
+/** Lean SMAA 1x pass using procedurally generated lookup tables, or FXAA after a failed {@link probe}. */
 export class AntialiasPass implements PipelinePass {
   public enabled = true
-  public readonly isSmaa: boolean
-  public readonly smaaHandle: SMAAHandle | null
-  public readonly handle: SMAAHandle | FXAAHandle
+  public smaaHandle: SMAAHandle | null
+  public handle: SMAAHandle | FXAAHandle
 
   private readonly resolution = new Vector2(1, 1)
   private readonly texelSize = new Vector2(1, 1)
   private readonly savedClear = new Color()
-  private edgeThreshold: number
-  private currentPreset: SMAAPreset
-
-  private edgeTarget: WebGLRenderTarget | null = null
-  private weightsTarget: WebGLRenderTarget | null = null
-  private areaTexture: DataTexture | null = null
-  private searchTexture: DataTexture | null = null
-  private edgeMat: ShaderMaterial | null = null
-  private weightsMat: ShaderMaterial | null = null
-  private blendMat: ShaderMaterial | null = null
+  private readonly edgeTarget = makeAARenderTarget()
+  private readonly weightsTarget = makeAARenderTarget()
+  private readonly areaTexture = makeLookupTexture(buildSmaaAreaData(), 160, 560, true, false)
+  private readonly searchTexture = makeLookupTexture(buildSmaaSearchData(), 64, 16, false, true)
+  private readonly edgeMat: ShaderMaterial
+  private readonly weightsMat: ShaderMaterial
+  private readonly blendMat: ShaderMaterial
   private fxaaMat: ShaderMaterial | null = null
 
   public constructor(
-    renderer: WebGLRenderer,
     private readonly blit: FullscreenBlit,
-    preset: SMAAPreset,
+    private currentPreset: SMAAPreset,
     edgeThreshold: number,
   ) {
-    this.currentPreset = preset
-    this.edgeThreshold = edgeThreshold
-
-    const areaTex = makeLookupTexture(buildSmaaAreaData(), 160, 560, true, false)
-    const searchTex = makeLookupTexture(buildSmaaSearchData(), 64, 16, false, true)
-    const edgeMat = new ShaderMaterial({
-      uniforms: {
-        inputBuffer: { value: null },
-        texelSize: { value: this.texelSize },
-        edgeThreshold: { value: edgeThreshold },
-      },
-      vertexShader: EDGE_VERT,
-      fragmentShader: EDGE_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
+    const texelSize = { value: this.texelSize }
+    const threshold = { value: edgeThreshold }
+    this.edgeMat = makePassMaterial(EDGE_VERT, EDGE_FRAG, {
+      inputBuffer: { value: null },
+      texelSize,
+      edgeThreshold: threshold,
     })
-    const weightsMat = new ShaderMaterial({
-      defines: buildWeightsDefines(PRESETS[preset]),
-      uniforms: {
-        inputBuffer: { value: null },
-        searchTexture: { value: searchTex },
-        areaTexture: { value: areaTex },
-        texelSize: { value: this.texelSize },
-        resolution: { value: this.resolution },
-      },
-      vertexShader: WEIGHTS_VERT,
-      fragmentShader: WEIGHTS_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
+    this.weightsMat = makePassMaterial(WEIGHTS_VERT, WEIGHTS_FRAG, {
+      inputBuffer: { value: null },
+      searchTexture: { value: this.searchTexture },
+      areaTexture: { value: this.areaTexture },
+      texelSize,
+      resolution: { value: this.resolution },
     })
-    const blendMat = new ShaderMaterial({
-      uniforms: {
-        inputBuffer: { value: null },
-        weightMap: { value: null },
-        texelSize: { value: this.texelSize },
-      },
-      vertexShader: BLEND_VERT,
-      fragmentShader: BLEND_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
+    this.weightsMat.defines = buildWeightsDefines(PRESETS[currentPreset])
+    this.blendMat = makePassMaterial(BLEND_VERT, BLEND_FRAG, {
+      inputBuffer: { value: null },
+      weightMap: { value: null },
+      texelSize,
     })
-
-    if (this.probe(renderer, edgeMat, weightsMat, blendMat)) {
-      this.isSmaa = true
-      this.areaTexture = areaTex
-      this.searchTexture = searchTex
-      this.edgeTarget = makeAARenderTarget()
-      this.weightsTarget = makeAARenderTarget()
-      this.edgeMat = edgeMat
-      this.weightsMat = weightsMat
-      this.blendMat = blendMat
-
-      const self = this
-      const smaaHandle: SMAAHandle = {
-        edgeDetectionMaterial: {
-          get edgeDetectionThreshold(): number {
-            return self.edgeThreshold
-          },
-          set edgeDetectionThreshold(value: number) {
-            self.edgeThreshold = value
-            if (self.edgeMat !== null) self.edgeMat.uniforms['edgeThreshold']!.value = value
-          },
+    this.smaaHandle = this.handle = {
+      edgeDetectionMaterial: {
+        get edgeDetectionThreshold(): number {
+          return threshold.value
         },
-        applyPreset(next: SMAAPreset): void {
-          self.applyPreset(next)
+        set edgeDetectionThreshold(value: number) {
+          threshold.value = value
         },
-      }
-      this.smaaHandle = smaaHandle
-      this.handle = smaaHandle
-    } else {
-      console.warn('[PostFX] SMAA incompatível com este renderer; usando FXAA.')
-      areaTex.dispose()
-      searchTex.dispose()
-      edgeMat.dispose()
-      weightsMat.dispose()
-      blendMat.dispose()
-
-      this.isSmaa = false
-      this.smaaHandle = null
-      this.fxaaMat = new ShaderMaterial({
-        uniforms: {
-          inputBuffer: { value: null },
-          texelSize: { value: this.texelSize },
-        },
-        vertexShader: FXAA_VERT,
-        fragmentShader: FXAA_FRAG,
-        blending: NoBlending,
-        depthWrite: false,
-        depthTest: false,
-        toneMapped: false,
-      })
-      this.handle = { kind: 'fxaa' }
+      },
+      applyPreset: (next) => this.applyPreset(next),
     }
   }
 
-  private probe(
-    renderer: WebGLRenderer,
-    edgeMat: ShaderMaterial,
-    weightsMat: ShaderMaterial,
-    blendMat: ShaderMaterial,
-  ): boolean {
-    let shaderFailed = false
-    const prevCheck = renderer.debug.checkShaderErrors
-    const prevHandler = renderer.debug.onShaderError
-    const prevTarget = renderer.getRenderTarget()
-    const prevFace = renderer.getActiveCubeFace()
-    const prevMip = renderer.getActiveMipmapLevel()
-    const probeA = new WebGLRenderTarget(16, 16, { depthBuffer: false, stencilBuffer: false })
-    const probeB = new WebGLRenderTarget(16, 16, { depthBuffer: false, stencilBuffer: false })
-    const probeC = new WebGLRenderTarget(16, 16, { depthBuffer: false, stencilBuffer: false })
-    try {
-      renderer.debug.checkShaderErrors = true
-      renderer.debug.onShaderError = (gl, program, vs, fs) => {
-        shaderFailed = true
-        prevHandler?.(gl, program, vs, fs)
-      }
-      this.resolution.set(16, 16)
-      this.texelSize.set(1 / 16, 1 / 16)
-      edgeMat.uniforms['inputBuffer']!.value = probeA.texture
-      this.blit.render(renderer, edgeMat, probeB)
-      weightsMat.uniforms['inputBuffer']!.value = probeB.texture
-      this.blit.render(renderer, weightsMat, probeA)
-      blendMat.uniforms['inputBuffer']!.value = probeB.texture
-      blendMat.uniforms['weightMap']!.value = probeA.texture
-      this.blit.render(renderer, blendMat, probeC)
-      return !shaderFailed
-    } catch {
-      return false
-    } finally {
-      renderer.debug.checkShaderErrors = prevCheck
-      renderer.debug.onShaderError = prevHandler
-      renderer.setRenderTarget(prevTarget, prevFace, prevMip)
-      probeA.dispose()
-      probeB.dispose()
-      probeC.dispose()
+  public get isSmaa(): boolean {
+    return this.fxaaMat === null
+  }
+
+  /**
+   * Draws once, before any real frame, and switches to FXAA if this renderer rejects a SMAA
+   * program. That keeps the scene alive on incompatible Safari/Metal paths.
+   */
+  public probe(renderer: WebGLRenderer): void {
+    const { checkShaderErrors, onShaderError } = renderer.debug
+    const input = makeAARenderTarget()
+    let failed = false
+    renderer.debug.checkShaderErrors = true
+    renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+      failed = true
+      onShaderError?.(gl, program, vertex, fragment)
     }
+    try {
+      this.render(renderer, input, null)
+    } catch {
+      failed = true
+    } finally {
+      renderer.debug.checkShaderErrors = checkShaderErrors
+      renderer.debug.onShaderError = onShaderError
+      input.dispose()
+    }
+    if (!failed) return
+
+    console.warn('[PostFX] SMAA incompatível com este renderer; usando FXAA.')
+    this.dispose()
+    this.fxaaMat = makePassMaterial(FXAA_VERT, FXAA_FRAG, {
+      inputBuffer: { value: null },
+      texelSize: { value: this.texelSize },
+    })
+    this.smaaHandle = null
+    this.handle = { kind: 'fxaa' }
   }
 
   public applyPreset(preset: SMAAPreset): void {
-    if (!this.isSmaa || this.weightsMat === null) return
+    if (!this.isSmaa) return
     const cfg = PRESETS[preset]
-    this.edgeThreshold = cfg.threshold
-    if (this.edgeMat !== null) this.edgeMat.uniforms['edgeThreshold']!.value = cfg.threshold
+    this.edgeMat.uniforms['edgeThreshold']!.value = cfg.threshold
     if (preset === this.currentPreset) return
     this.currentPreset = preset
     this.weightsMat.defines = buildWeightsDefines(cfg)
@@ -764,8 +681,8 @@ export class AntialiasPass implements PipelinePass {
     const h = Math.max(1, Math.floor(height))
     this.resolution.set(w, h)
     this.texelSize.set(1 / w, 1 / h)
-    this.edgeTarget?.setSize(w, h)
-    this.weightsTarget?.setSize(w, h)
+    this.edgeTarget.setSize(w, h)
+    this.weightsTarget.setSize(w, h)
   }
 
   public render(
@@ -782,18 +699,13 @@ export class AntialiasPass implements PipelinePass {
         mat.needsUpdate = true
       }
     }
-    if (!this.isSmaa) {
-      const fxaa = this.fxaaMat!
-      setEncode(fxaa)
-      fxaa.uniforms['inputBuffer']!.value = inputBuffer.texture
-      this.blit.render(renderer, fxaa, outputBuffer)
+    const { fxaaMat, edgeTarget, weightsTarget, edgeMat, weightsMat, blendMat } = this
+    if (fxaaMat !== null) {
+      setEncode(fxaaMat)
+      fxaaMat.uniforms['inputBuffer']!.value = inputBuffer.texture
+      this.blit.render(renderer, fxaaMat, outputBuffer)
       return
     }
-    const edgeTarget = this.edgeTarget!
-    const weightsTarget = this.weightsTarget!
-    const edgeMat = this.edgeMat!
-    const weightsMat = this.weightsMat!
-    const blendMat = this.blendMat!
     setEncode(blendMat)
 
     const prevTarget = renderer.getRenderTarget()
@@ -821,13 +733,13 @@ export class AntialiasPass implements PipelinePass {
   }
 
   public dispose(): void {
-    this.edgeTarget?.dispose()
-    this.weightsTarget?.dispose()
-    this.areaTexture?.dispose()
-    this.searchTexture?.dispose()
-    this.edgeMat?.dispose()
-    this.weightsMat?.dispose()
-    this.blendMat?.dispose()
+    this.edgeTarget.dispose()
+    this.weightsTarget.dispose()
+    this.areaTexture.dispose()
+    this.searchTexture.dispose()
+    this.edgeMat.dispose()
+    this.weightsMat.dispose()
+    this.blendMat.dispose()
     this.fxaaMat?.dispose()
   }
 }

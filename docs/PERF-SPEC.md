@@ -8,6 +8,12 @@ it as a net regression (24.6 s vs 19.9 s baseline on the iOS simulator): the pro
 it links are invalidated by light/shadow specializations, so boot paid generation
 twice. This document's pass-cost numbers are unaffected.
 
+Addendum (2026-12-22): `compileAsync` is back because the reason it failed is gone. In
+beta4 each module's programs were requested before the monitor's LED existed, and for the
+canvas while frames draw into an HDR target. Either one yields a different program. Boot
+now registers every light first and requests programs for the real target, and check I36
+fails if one is linked in vain. Measurements: [performance.md](performance.md).
+
 Status: **implemented** (2026-08-07, v0.2.0-beta3). Phase 1 and Phase 2 landed as
 specified: `n8ao@2.0.0` replaced NormalPass+SSAOEffect, `setAOEnabled` +
 `QualityProfile.ao` are the single toggle, and the AO-off rung sits at tier 2 of the

@@ -1,9 +1,8 @@
 import './ui/boot.css'
-import { Box3, Matrix4, Texture, Vector3 } from 'three'
-import type { Object3D, Scene } from 'three'
+import { Box3, Matrix4, Vector3 } from 'three'
+import type { Scene } from 'three'
 import { Engine, isWebGL2Available, type AppContext } from './core/Engine'
 import type { CameraPose, CameraRig } from './core/CameraRig'
-import type { SceneModule } from './core/types'
 import { createMaterialLibrary, type ManagedMaterialLibrary } from './core/Materials'
 import { lightingModule } from './core/Lighting'
 import { createPostFX, type PostFX } from './core/PostFX'
@@ -17,6 +16,7 @@ import { joystick } from './models/Joystick'
 import { createInteractions, type InteractionsModule } from './interaction/Interactions'
 import { createHud, type HudHandle } from './ui/Hud'
 import { afterFirstPaint, yieldToMain } from './core/cooperative'
+import { Warmup } from './core/warmup'
 import { retainedFieldBytes } from './textures/procedural'
 
 /**
@@ -94,54 +94,6 @@ function showBootMessage(message: string): void {
 // ─── Registration ────────────────────────────────────────────────────────────────
 
 /**
- * Build one required module into the scene. A rejection aborts the bootstrap so
- * window.__msxReady can never describe a partial reconstruction.
- */
-async function register(engine: Engine, module: SceneModule): Promise<void> {
-  // Fronteira de tarefa entre módulos: junto com os geradores cooperativos das
-  // texturas, é o que mantém o boot em fatias curtas (TBT ≈ 0) em vez de uma
-  // tarefa longa única por módulo.
-  await yieldToMain()
-  await engine.register(module)
-}
-
-/**
- * Sobe as texturas da cena para a GPU uma a uma, cada upload na sua própria
- * fatia. Sem isto o primeiro quadro paga todos os `texImage2D` de uma vez —
- * era a maior tarefa única do boot depois da geração procedural.
- */
-async function preuploadTextures(engine: Engine): Promise<void> {
-  const seen = new Set<Texture>()
-  const collect = (value: unknown): void => {
-    if (value instanceof Texture) seen.add(value)
-  }
-  engine.scene.traverse((object) => {
-    const mesh = object as { material?: unknown }
-    const material = mesh.material
-    const list = Array.isArray(material) ? material : material !== undefined ? [material] : []
-    for (const mat of list) {
-      if (mat && typeof mat === 'object') {
-        for (const slot of Object.values(mat)) collect(slot)
-      }
-    }
-  })
-  collect(engine.scene.environment)
-  collect(engine.scene.background)
-  let sliceStart = performance.now()
-  for (const texture of seen) {
-    try {
-      engine.renderer.initTexture(texture)
-    } catch {
-      // Upload adiantado é otimização: se falhar, o three sobe no primeiro uso.
-    }
-    if (performance.now() - sliceStart >= 8) {
-      await yieldToMain()
-      sliceStart = performance.now()
-    }
-  }
-}
-
-/**
  * WebGL rodando em rasterizador de software (SwiftShader/llvmpipe — VMs,
  * desktops remotos, auditores headless sem GPU). Nesses clientes um quadro
  * 1080p custa 200–300 ms de CPU: o app "roda" a 3 fps e cada quadro é uma
@@ -163,99 +115,14 @@ function isSoftwareRenderer(renderer: { getContext(): WebGLRenderingContext | We
   }
 }
 
-/**
- * Sobe buffers de geometria, mapas de sombra e programas para a GPU em lotes:
- * revela os meshes aos poucos, um render curto por lote, tudo atrás do véu
- * opaco. Sem isto o primeiro quadro real pagava o upload dos ~900k triângulos
- * e o primeiro passe de sombra/transmissão de uma vez — a última tarefa longa
- * do boot (~500 ms medidos). Renders anteriores ficam quentes, então o custo
- * de re-renderizar o já revelado é só submissão.
- */
-async function warmSceneBuffers(engine: Engine, isCancelled: () => boolean): Promise<void> {
-  const drawables: Object3D[] = []
-  engine.scene.traverse((object) => {
-    if ((object as { isMesh?: boolean }).isMesh === true) drawables.push(object)
-  })
-  // Meshes deliberadamente invisíveis (proxies de picking etc.) ficam de fora.
-  const targets = drawables.filter((mesh) => mesh.visible)
-  try {
-    // Tudo que muda estado fica DENTRO do try: um throw em qualquer ponto passa
-    // pelo finally, que devolve visibilidade e tamanho — nunca uma cena apagada.
-    for (const mesh of targets) mesh.visible = false
-    // Upload e compile independem da resolução; a rasterização não. Num ambiente
-    // sem GPU (Lighthouse/CI rodam em SwiftShader) cada quadro de aquecimento em
-    // resolução cheia custaria centenas de ms de CPU — em 32×18 custa quase nada.
-    engine.renderer.setPixelRatio(1)
-    engine.renderer.setSize(32, 18, false)
-    const CHUNK = 16
-    for (let i = 0; i < targets.length; i += CHUNK) {
-      // Um descarte (HMR) pode chegar durante qualquer fatia: parar de renderizar
-      // imediatamente — o `finally` ainda restaura visibilidade e tamanho.
-      if (isCancelled()) return
-      if (i > 0) {
-        const prevEnd = i
-        for (let j = i - CHUNK; j < prevEnd; j++) targets[j]!.visible = false
-      }
-      const end = Math.min(i + CHUNK, targets.length)
-      for (let j = i; j < end; j++) targets[j]!.visible = true
-      engine.renderer.render(engine.scene, engine.camera)
-      await yieldToMain()
-    }
-  } finally {
-    for (const mesh of targets) mesh.visible = true
-    try {
-      // Re-deriva do container em vez de restaurar o valor capturado: a janela
-      // pode ter sido redimensionada durante as fatias. No-op se descartado.
-      engine.syncViewport()
-    } catch (error) {
-      console.warn('[main] restauração de tamanho pós-aquecimento falhou:', error)
-    }
-  }
-}
-
-async function warmDeferredAOPass(
-  engine: Engine,
-  postFX: PostFX,
-  adaptiveQuality: AdaptiveQualityHandle,
-  isCancelled: () => boolean,
-): Promise<void> {
-  if (isCancelled() || adaptiveQuality.tier >= 2) return
-
-  const warmPasses = postFX.composer.passes
-  const enabledBefore = warmPasses.map((pass) => pass.enabled)
-  let restoreRatio: (() => void) | null = null
-  let warmed = false
-  try {
-    restoreRatio = engine.withPixelRatioCeiling(0.12)
-    for (const pass of warmPasses) pass.enabled = false
-    postFX.passes.ao.enabled = true
-    postFX.composer.render(0)
-    warmed = true
-  } catch (error) {
-    console.warn('[main] aquecimento adiado do AO falhou — AO permanecerá desligado:', error)
-  } finally {
-    warmPasses.forEach((pass, index) => {
-      pass.enabled = enabledBefore[index] ?? true
-    })
-    try {
-      restoreRatio?.()
-    } catch (error) {
-      warmed = false
-      console.warn('[main] resize pós-aquecimento do AO falhou — AO permanecerá desligado:', error)
-    }
-  }
-
-  if (!warmed || isCancelled() || adaptiveQuality.tier >= 2) return
-  await yieldToMain()
-  if (isCancelled() || adaptiveQuality.tier >= 2) return
-
-  try {
-    postFX.setAOEnabled(true)
-    engine.requestRender(2)
-  } catch (error) {
-    postFX.setAOEnabled(false)
-    console.warn('[main] ativação adiada do AO falhou — AO permanecerá desligado:', error)
-  }
+/** Liga o AO depois do primeiro quadro, sem que nenhum quadro espere pela compilação dele. */
+async function enableDeferredAO(postFX: PostFX, isCancelled: () => boolean): Promise<void> {
+  if (isCancelled()) return
+  postFX.setAOEnabled(true)
+  const linked = postFX.linkEffects()
+  postFX.setAOEnabled(false)
+  await linked
+  if (!isCancelled()) postFX.setAOEnabled(true)
 }
 
 // ─── Application ownership ──────────────────────────────────────────────────────
@@ -447,36 +314,6 @@ async function bootstrap(): Promise<void> {
     const deferAOWarm =
       window.matchMedia('(pointer: coarse)').matches && navigator.webdriver !== true
 
-    // Pré-aquecimento cooperativo das texturas caras: o trabalho é o mesmo,
-    // mas em tarefas curtas — os builds abaixo acham tudo em cache. Falhar
-    // aqui não é fatal: o caminho síncrono continua existindo.
-    performance.mark('msx:prewarm')
-    try {
-      await materials.prewarm()
-    } catch (error) {
-      console.warn('[main] pré-aquecimento de texturas falhou — geração síncrona:', error)
-    }
-    if (application.isDisposed) return
-
-    // Lighting first: every model samples `scene.environment` while building.
-    await register(engine, lightingModule)
-    if (application.isDisposed) return
-
-    // Back to front, so the scene graph reads the way the set is laid out.
-    await register(engine, deskModule)
-    if (application.isDisposed) return
-    await register(engine, MainUnit)
-    if (application.isDisposed) return
-    await register(engine, createKeyboard())
-    if (application.isDisposed) return
-    await register(engine, crtMonitorModule)
-    if (application.isDisposed) return
-    await register(engine, CartridgeModule)
-    if (application.isDisposed) return
-    await register(engine, joystick)
-    if (application.isDisposed) return
-
-    performance.mark('msx:modules-done')
     let postFX: PostFX
     let postFXCandidate: PostFX | null = null
     try {
@@ -497,32 +334,6 @@ async function bootstrap(): Promise<void> {
       }
       throw new Error('Falha ao instalar o pós-processamento obrigatório.', { cause: error })
     }
-
-    // Interaction layer: it is itself a SceneModule (it owns the hover highlight and the
-    // cables), and its `build()` binds to the models already in the scene.
-    const interactions: InteractionsModule = createInteractions(ctx)
-    await register(engine, interactions)
-
-    if (application.isDisposed) return
-
-    performance.mark('msx:postfx-done')
-    try {
-      await preuploadTextures(engine)
-    } catch (error) {
-      console.warn('[main] pré-upload de texturas falhou — upload no primeiro uso:', error)
-    }
-
-    if (application.isDisposed) return
-
-    // Aquece geometria e cada passe do composer em fatias curtas — atrás do véu
-    // opaco, então nenhum quadro de aquecimento é visível. Sem isto o primeiro
-    // quadro pagava TODOS os compiles de uma vez. Nada de `renderer.compileAsync`
-    // aqui: foi tentado (submissão fatiada por módulo sob
-    // KHR_parallel_shader_compile) e MEDIDO pior no iOS — A/B frio no simulador
-    // 2026-08-10: 24,6 s contra 19,9 s do caminho fatiado. Os programas que ele
-    // liga não são os que os renders reais usam (especializações de luz/sombra
-    // recompilam), então o boot pagava a geração duas vezes.
-    performance.mark('msx:preupload-done')
     const softwareRenderer = isSoftwareRenderer(engine.renderer)
     if (softwareRenderer) {
       postFX.setQuality('low')
@@ -530,52 +341,52 @@ async function bootstrap(): Promise<void> {
       engine.capPixelRatio(0.5)
       console.info('[main] rasterizador de software detectado — resolução e qualidade reduzidas.')
     }
+    if (deferAOWarm) postFX.setAOEnabled(false)
 
+    // O compilador de shaders do driver trabalha ao lado do main thread, desde já. Aquecer é
+    // otimização: se falhar, o three compila e sobe tudo no primeiro uso.
+    const warmup = new Warmup(engine, postFX, () => application.isDisposed)
+    const effectsLinked = postFX.linkEffects()
+    lightingModule.linkEnvironment(engine.renderer)
+
+    // Pré-aquecimento cooperativo das texturas caras: o trabalho é o mesmo,
+    // mas em tarefas curtas — os builds abaixo acham tudo em cache. Falhar
+    // aqui não é fatal: o caminho síncrono continua existindo.
+    performance.mark('msx:prewarm')
     try {
-      await warmSceneBuffers(engine, () => application.isDisposed)
+      await materials.prewarm()
     } catch (error) {
-      console.warn('[main] aquecimento da geometria falhou — upload no primeiro uso:', error)
-    }
-    if (application.isDisposed) return
-    performance.mark('msx:scenewarm-done')
-
-    if (postFX !== null) {
-      const warmPasses = postFX.composer.passes
-      const enabledBefore = warmPasses.map((pass) => pass.enabled)
-      // Compilar passes não depende da resolução: o aquecimento roda com um teto
-      // temporário de pixel ratio, pelo MESMO caminho de um resize de janela.
-      // Chamar `postFX.resize` pequeno e restaurar por fora deixava o passe
-      // final do composer preso no retângulo pequeno (medido: cena num canto
-      // 256×144 e gate visual vermelho).
-      const restoreRatio = engine.withPixelRatioCeiling(0.12)
-      try {
-        for (const pass of warmPasses) pass.enabled = false
-        for (const pass of warmPasses) {
-          if (application.isDisposed) break
-          if (deferAOWarm && pass === postFX.passes.ao) continue
-          pass.enabled = true
-          postFX.composer.render(0)
-          pass.enabled = false
-          await yieldToMain()
-        }
-      } catch (error) {
-        console.warn('[main] aquecimento do pós-processamento falhou — compila no primeiro uso:', error)
-      } finally {
-        warmPasses.forEach((pass, index) => {
-          pass.enabled = enabledBefore[index] ?? true
-        })
-        // Nunca deixar o `finally` lançar: um descarte concorrente durante o
-        // aquecimento tornaria o resize inválido e abortaria o bootstrap inteiro.
-        try {
-          restoreRatio()
-        } catch (error) {
-          console.warn('[main] resize pós-aquecimento falhou:', error)
-        }
-      }
+      console.warn('[main] pré-aquecimento de texturas falhou — geração síncrona:', error)
     }
 
+    // Lighting first: every model samples `scene.environment` while building. The monitor
+    // follows because its LED is the only other light, and programs depend on the light count:
+    // from here on, each module's programs can be requested as soon as it is built.
+    const interactions: InteractionsModule = createInteractions(ctx)
+    for (const module of [
+      lightingModule,
+      crtMonitorModule,
+      deskModule,
+      MainUnit,
+      createKeyboard(),
+      CartridgeModule,
+      joystick,
+      // Last: it owns the hover highlight and the cables, and binds to the models above.
+      interactions,
+    ]) {
+      // Fronteira de tarefa entre módulos: mantém o boot em fatias curtas.
+      await yieldToMain()
+      if (application.isDisposed) return
+      const group = await engine.register(module)
+      if (application.isDisposed) return
+      if (module === lightingModule) continue
+      if (module === crtMonitorModule) warmup.add(effectsLinked, () => postFX.primeEffects())
+      warmup.addScene(module === crtMonitorModule ? engine.scene : group)
+    }
+    performance.mark('msx:modules-done')
+    await warmup.done
     if (application.isDisposed) return
-    performance.mark('msx:fxwarm-done')
+    performance.mark('msx:warm-done')
 
     const hudCandidate = createHud(interactions)
     const hud: HudHandle | null = application.ownHud(hudCandidate) ? hudCandidate : null
@@ -597,6 +408,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (application.isDisposed || activeApplication !== application) return
+    // O degrau travado acima religa o AO; ele só entra depois do primeiro quadro.
     if (deferAOWarm) postFX.setAOEnabled(false)
 
     window.__msx = {
@@ -618,18 +430,15 @@ async function bootstrap(): Promise<void> {
       if (hud !== null) delete hud.element.dataset['boot']
       hideBootVeil()
       if (deferAOWarm) {
+        const cancelled = (): boolean =>
+          application.isDisposed || adaptiveQuality === null || adaptiveQuality.tier >= 2
         const warmAO = (): void => {
-          if (
-            application.isDisposed ||
-            activeApplication !== application ||
-            adaptiveQuality === null ||
-            adaptiveQuality.tier >= 2
-          ) {
-            return
-          }
-          void warmDeferredAOPass(engine, postFX, adaptiveQuality, () =>
-            application.isDisposed || activeApplication !== application,
-          )
+          enableDeferredAO(postFX, cancelled)
+            .then(() => engine.requestRender(2))
+            .catch((error: unknown) => {
+              postFX.setAOEnabled(false)
+              console.warn('[main] ativação adiada do AO falhou — AO permanecerá desligado:', error)
+            })
         }
         if (typeof window.requestIdleCallback === 'function') {
           // Sem timeout um thread ocupado adia o ócio indefinidamente, e a escada adaptativa

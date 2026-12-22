@@ -15,31 +15,20 @@
 /** Orçamento de uma fatia, em ms reais. 8 ms aqui ≈ 32 ms num celular 4× mais lento. */
 const SLICE_BUDGET_MS = 8
 
-interface SchedulerLike {
-  readonly yield?: () => Promise<void>
-}
-
-const channel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null
+const channel = new MessageChannel()
 const pending: Array<() => void> = []
-if (channel !== null) {
-  channel.port1.onmessage = () => pending.shift()?.()
-}
+channel.port1.onmessage = () => pending.shift()?.()
 
 /**
- * Uma macrotask adiante. Prefere `scheduler.yield()` (retoma com prioridade);
- * o fallback usa MessageChannel porque `setTimeout` aninhado sofre clamp de
- * ~4 ms e centenas de fatias virariam segundos de espera.
+ * Uma macrotask adiante. MessageChannel porque `setTimeout` aninhado sofre clamp de ~4 ms e
+ * centenas de fatias virariam segundos de espera. `scheduler.yield()` não serve: retoma antes
+ * dos timers já vencidos, e o aquecimento da GPU, que depende deles, só andaria no fim do boot.
  */
 export function yieldToMain(): Promise<void> {
-  const scheduler = (globalThis as { scheduler?: SchedulerLike }).scheduler
-  if (scheduler?.yield !== undefined) return scheduler.yield()
-  if (channel !== null) {
-    return new Promise((resolve) => {
-      pending.push(resolve)
-      channel.port2.postMessage(null)
-    })
-  }
-  return new Promise((resolve) => setTimeout(resolve, 0))
+  return new Promise((resolve) => {
+    pending.push(resolve)
+    channel.port2.postMessage(null)
+  })
 }
 
 /**

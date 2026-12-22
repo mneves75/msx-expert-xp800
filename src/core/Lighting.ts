@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
+import { requestPrograms } from './programs'
 import type { ModuleContext, PowerState, SceneModule } from './types.ts'
 
 /**
@@ -323,12 +324,6 @@ export interface LightingOptions {
   readonly shadowMapSize?: number
   /** Half-extent (m) of the key's ortho shadow frustum around the origin. Default 0.85. */
   readonly shadowExtent?: number
-  /**
-   * Apply tone mapping / shadow-map settings to the renderer, but only where they are
-   * still at three.js defaults, so an Engine that configures them first always wins.
-   * Default true.
-   */
-  readonly configureRenderer?: boolean
   /** Override the CRT phosphor spill colour. */
   readonly screenColour?: THREE.ColorRepresentation
   /** Seconds. Time constant of the screen-light smoothing. Default 0.09. */
@@ -343,6 +338,8 @@ export interface LightingOptions {
  * and the CRT need.
  */
 export interface LightingRig extends SceneModule {
+  /** Links, ahead of `build`, the programs it draws the environment with. */
+  linkEnvironment(renderer: THREE.WebGLRenderer): void
   /** Null until `build()` has run. */
   readonly group: THREE.Group | null
   /** Null until `build()` has run. */
@@ -499,6 +496,7 @@ function buildEnvironmentScene(whiteBalance: number): DisposableEnvScene {
   // --- The void itself: an inverted box carrying a vertical gradient.
   const shellGeo = new THREE.BoxGeometry(24, 24, 24)
   const shellMat = new THREE.ShaderMaterial({
+    name: 'studio-env-shell',
     uniforms: {
       uFloor: { value: ENV_SHELL.floor.clone() },
       uHorizon: { value: ENV_SHELL.horizon.clone() },
@@ -525,6 +523,7 @@ function buildEnvironmentScene(whiteBalance: number): DisposableEnvScene {
   for (const spec of ENV_SOFTBOXES) {
     const geo = new THREE.PlaneGeometry(spec.width, spec.height)
     const mat = new THREE.ShaderMaterial({
+      name: 'studio-env-softbox',
       uniforms: {
         uColour: { value: balancedLightColour(spec.kelvin, whiteBalance, colour.clone()) },
         uRadiance: { value: spec.radiance },
@@ -613,10 +612,11 @@ class StudioLighting implements LightingRig {
   private readonly shadowsEnabled: boolean
   private readonly shadowMapSize: number
   private readonly shadowExtent: number
-  private readonly configureRenderer: boolean
   private readonly screenResponse: number
   private readonly backdropEnabled: boolean
 
+  private studio: DisposableEnvScene | null = null
+  private pmrem: THREE.PMREMGenerator | null = null
   private scene: THREE.Scene | null = null
   private renderer: THREE.WebGLRenderer | null = null
   private envRenderTarget: THREE.WebGLRenderTarget | null = null
@@ -640,7 +640,6 @@ class StudioLighting implements LightingRig {
     this.shadowsEnabled = options.shadows ?? true
     this.shadowMapSize = options.shadowMapSize ?? 2048
     this.shadowExtent = options.shadowExtent ?? DEFAULT_SHADOW_EXTENT
-    this.configureRenderer = options.configureRenderer ?? true
     this.screenResponse = Math.max(1e-3, options.screenResponse ?? 0.09)
     this.backdropEnabled = options.backdrop ?? true
 
@@ -649,6 +648,10 @@ class StudioLighting implements LightingRig {
   }
 
   // -------------------------------------------------------------------------
+
+  public linkEnvironment(renderer: THREE.WebGLRenderer): void {
+    void requestPrograms(renderer, () => this.captureStudio(renderer).dispose())
+  }
 
   public build(ctx: ModuleContext): THREE.Group {
     // Rebuilding is legal (hot reload, renderer swap); never leak the old rig.
@@ -659,7 +662,6 @@ class StudioLighting implements LightingRig {
 
     this.scene = ctx.scene
     this.renderer = ctx.renderer
-    this.applyRendererDefaults(ctx.renderer)
 
     const group = new THREE.Group()
     group.name = 'studio-lighting'
@@ -841,6 +843,7 @@ class StudioLighting implements LightingRig {
       this.scene.environment = null
     }
     this.envRenderTarget?.dispose()
+    this.releaseStudio()
 
     this.envRenderTarget = null
     this.environmentTexture = null
@@ -906,16 +909,25 @@ class StudioLighting implements LightingRig {
    * so image-based lighting is real pre-filtered radiance rather than a flat ambient.
    */
   private generateEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
-    const env = buildEnvironmentScene(this.whiteBalance)
-    const pmrem = new THREE.PMREMGenerator(renderer)
-    // A whisker of pre-blur kills the cube-face aliasing on the softbox edges before
-    // the roughness convolution runs.
-    const target = pmrem.fromScene(env.scene, 0.02, 0.1, 60)
-    pmrem.dispose()
-    env.dispose()
+    const target = this.captureStudio(renderer)
+    this.releaseStudio()
     this.envRenderTarget = target
     target.texture.name = 'studio-env'
     return target.texture
+  }
+
+  private captureStudio(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+    this.studio ??= buildEnvironmentScene(this.whiteBalance)
+    this.pmrem ??= new THREE.PMREMGenerator(renderer)
+    // A whisker of pre-blur kills the cube-face aliasing on the softbox edges before
+    // the roughness convolution runs.
+    return this.pmrem.fromScene(this.studio.scene, 0.02, 0.1, 60)
+  }
+
+  private releaseStudio(): void {
+    this.pmrem?.dispose()
+    this.studio?.dispose()
+    this.pmrem = this.studio = null
   }
 
   /**
@@ -958,33 +970,6 @@ class StudioLighting implements LightingRig {
     shadow.radius = 8
     shadow.blurSamples = 20
     shadow.intensity = 1.0
-  }
-
-  /**
-   * Touch the renderer only where it is still at three.js defaults. If the Engine has
-   * already picked a tone mapper or shadow type, that choice stands.
-   */
-  private applyRendererDefaults(renderer: THREE.WebGLRenderer): void {
-    if (!this.configureRenderer) return
-
-    if (this.shadowsEnabled) {
-      renderer.shadowMap.enabled = true
-      // r185 deprecated PCFSoftShadowMap: plain PCF now does a radius-scaled 5-tap
-      // Vogel disk on top of hardware 2x2 comparison filtering, so softness comes from
-      // `shadow.radius` instead of the map type. Only lift the unfiltered default.
-      if (renderer.shadowMap.type === THREE.BasicShadowMap) {
-        renderer.shadowMap.type = THREE.PCFShadowMap
-      }
-    }
-
-    if (renderer.toneMapping === THREE.NoToneMapping) {
-      // SPEC §6: AgX or ACES. AgX holds highlight hue far better on the CRT bloom.
-      renderer.toneMapping = THREE.AgXToneMapping
-      renderer.toneMappingExposure = 1.0
-    }
-    if (renderer.outputColorSpace !== THREE.SRGBColorSpace) {
-      renderer.outputColorSpace = THREE.SRGBColorSpace
-    }
   }
 }
 

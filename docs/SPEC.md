@@ -265,13 +265,21 @@ browsers. Provenance: `PostFX.ts`, verified on Chromium and Safari/iOS 26.5/27 o
 2026-08-07.
 
 On coarse-pointer devices the AO pass — the largest shader program in the app — is not
-compiled during boot: the scene reveals without AO and the pass warms and joins the
-chain during idle time immediately after readiness, unless the adaptive ladder has
-already reached its AO-off tier (the ladder stays authoritative and monotone-down).
-Automation (`navigator.webdriver`) and fine-pointer devices keep AO from the first
-frame so captures stay deterministic. Provenance: `main.ts` deferred AO warm-up,
-measured on the iOS 27 simulator on 2026-08-10 (shader compilation was 73–85% of the
-cold boot; AO re-enabled ~0.5 s after reveal).
+compiled during boot: the scene reveals without AO, its programs link in the background
+from the first idle moment, and the pass joins the chain once they are ready, unless the
+adaptive ladder has already reached its AO-off tier (the ladder stays authoritative and
+monotone-down). Automation (`navigator.webdriver`) and fine-pointer devices keep AO from
+the first frame so captures stay deterministic. Provenance: `enableDeferredAO` in
+`main.ts`; shader compilation was 73–85% of the cold boot on the iOS 27 simulator on
+2026-08-10.
+
+Boot prepares every other program behind the veil (`src/core/warmup.ts`). Three links a
+different program for each set of lights, material features and kind of render target. So
+the lights come first (studio rig, then the monitor with its LED), each later module's
+programs are requested as soon as it is built, and always for the HDR target that frames
+draw into. One draw per module then makes the driver generate the machine code. For the
+same reason metals carry an ambient-occlusion map at intensity 0 and the keyboard's LED
+lens is a physical material: they share the plastics' programs, and no pixel changes.
 
 Restraint is the rule: if a viewer can *name* the effect, it is turned up too high.
 

@@ -315,6 +315,10 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): ManagedMat
         m.normalMap = n
         m.normalScale = new THREE.Vector2(0.5, 0.5)
         m.roughnessMap = r
+        // Com intensidade 0 o mapa não muda nada, e o metal usa os mesmos programas do plástico:
+        // na primeira visita, cada programa a menos poupa cerca de 0,1 s de compilação.
+        m.aoMap = r
+        m.aoMapIntensity = 0
         return m
       }),
 

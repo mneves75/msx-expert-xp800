@@ -20,6 +20,28 @@ await page.addInitScript(() => {
     return context
   }
 })
+// Which programs were linked, and which of them were drawn before and after the scene was ready.
+await page.addInitScript(() => {
+  const gl = WebGL2RenderingContext.prototype
+  const names = new WeakMap()
+  const programs = new Map()
+  window.__programs = programs
+  let current
+  const before = (method, hook) => {
+    const original = gl[method]
+    gl[method] = function (...args) {
+      hook(...args)
+      return original.apply(this, args)
+    }
+  }
+  before('shaderSource', (shader, source) => names.set(shader, /#define SHADER_NAME (.*)/.exec(source)?.[1] ?? 'sem nome'))
+  before('attachShader', (program, shader) => programs.set(program, { name: names.get(shader) }))
+  before('linkProgram', (program) => { programs.get(program).late = window.__msxReady === true })
+  before('useProgram', (program) => { current = programs.get(program) })
+  for (const draw of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+    before(draw, () => { if (current) current[window.__msxReady === true ? 'drawnAfter' : 'drawnBefore'] = true })
+  }
+})
 const errs = []
 const collectErrors = (target) => {
   target.on('pageerror', (error) => errs.push(String(error)))
@@ -42,7 +64,8 @@ await page.waitForFunction(() => window.__msxReady === true, null, { timeout: RE
 if (SOFTWARE) {
   const graphics = await page.evaluate((mirror) => {
     const { engine } = window.__msx
-    engine.withPixelRatioCeiling(0.1)
+    engine.maxPixelRatio = 0.1
+    engine.handleResize()
     if (!mirror) engine.modules.find((module) => module.name === 'Desk').setReflectionEnabled(false)
     const gl = engine.renderer.getContext()
     const info = gl.getExtension('WEBGL_debug_renderer_info')
@@ -57,6 +80,33 @@ const R = []
 const check = (id, name, pass, detail = '') => {
   R.push({ id, pass })
   console.log(`${pass ? '✓' : '✗'} ${id} ${name}${detail ? ` — ${detail}` : ''}`)
+}
+
+if (group !== 'machine') {
+  // A program that boot links but no frame draws makes the first visit wait for nothing: linking
+  // for the canvas or before the last light did that to 29 of 79. One that boot misses freezes
+  // the frame that first needs it. A single frame with nothing culled shows both.
+  const programs = await page.evaluate(async () => {
+    const { engine, scene } = window.__msx
+    const culled = []
+    scene.traverse((object) => { if (object.frustumCulled) culled.push(object) })
+    for (const object of culled) object.frustumCulled = false
+    engine.renderer.shadowMap.needsUpdate = true
+    const last = engine.lastPresentedAt
+    engine.requestRender(2)
+    while (engine.isHealthy && engine.lastPresentedAt <= last) await new Promise(requestAnimationFrame)
+    for (const object of culled) object.frustumCulled = true
+    const all = [...window.__programs.values()]
+    const list = (keep) => all.filter(keep).map(({ name }) => name)
+    return {
+      total: all.length,
+      missed: list((program) => program.late || (program.drawnAfter && !program.drawnBefore)),
+      // The environment is drawn once at boot. The other two belong to meshes hidden until needed.
+      unused: list((program) => !program.drawnAfter && !/^(PMREM|studio-env|teclado-proxy$|realce-interacao$)/.test(program.name)),
+    }
+  })
+  check('I36', 'o boot compila exatamente os programas que os quadros usam',
+    programs.total > 0 && programs.missed.length === 0 && programs.unused.length === 0, JSON.stringify(programs))
 }
 
 if (group === 'interface') {
@@ -850,20 +900,26 @@ const adaptiveResizes = await page.evaluate(() => {
   const counter = () => { resizes += 1 }
   engine.onResize(counter) // sem unsubscribe público: o finally remove do array privado
   const step = (tier) => { resizes = 0; aq.lock(tier); return resizes }
+  const ceiling = (limit) => {
+    const previous = engine.maxPixelRatio
+    const set = (value) => { engine.maxPixelRatio = value; engine.handleResize() }
+    set(limit)
+    return () => set(previous)
+  }
   // Teto 1 em todos os modos: o CI por software prende o DPR em 0,25 e, sem isso, os
   // controles positivos (degrau 3, volta ao 0) não teriam resolução nenhuma a mudar.
-  const restoreBase = engine.withPixelRatioCeiling(1)
+  const restoreBase = ceiling(1)
   try {
     step(0)
     const base = { toOne: step(1), toTwo: step(2), toThree: step(3), backToZero: step(0) }
     // Piso de 0,25: os degraus 3 e 4 pedem tetos que o Engine prende no mesmo 0,25.
-    const restoreFloor = engine.withPixelRatioCeiling(0.25)
+    const restoreFloor = ceiling(0.25)
     const clamped = { clampedToThree: step(3), clampedToFour: step(4), clampedBack: step(0) }
     restoreFloor()
     // Já degradado (teto 0,75) quando o piso entra: o degrau 4 muda o teto pedido, mas o
     // DPR efetivo continua 0,25. Ao sair do piso, o teto guardado (0,5) precisa valer.
     step(3)
-    const restoreAgain = engine.withPixelRatioCeiling(0.25)
+    const restoreAgain = ceiling(0.25)
     const ceilingThenFour = step(4)
     restoreAgain()
     const ratioAfterRestore = engine.renderer.getPixelRatio()
