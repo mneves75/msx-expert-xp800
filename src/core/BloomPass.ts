@@ -1,22 +1,5 @@
-import {
-  HalfFloatType,
-  LinearFilter,
-  NoBlending,
-  RGBAFormat,
-  ShaderMaterial,
-  Vector2,
-  WebGLRenderTarget,
-  type WebGLRenderer,
-} from 'three'
-import type { FullscreenBlit, PipelinePass } from './fullscreen'
-
-const LUMINANCE_VERT = /* glsl */ `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = vec4(position.xy, 1.0, 1.0);
-}
-`
+import type { IUniform, WebGLRenderTarget } from 'three'
+import { FULLSCREEN_VERT, type Compositor, type Pass } from './Compositor'
 
 const LUMINANCE_FRAG = /* glsl */ `
 uniform mediump sampler2D inputBuffer;
@@ -173,248 +156,41 @@ void main() {
 }
 `
 
-function makeMipTarget(): WebGLRenderTarget {
-  return new WebGLRenderTarget(1, 1, {
-    type: HalfFloatType,
-    format: RGBAFormat,
-    minFilter: LinearFilter,
-    magFilter: LinearFilter,
-    depthBuffer: false,
-    stencilBuffer: false,
-  })
-}
-
-export interface BloomHandle {
-  readonly mipmapBlurPass: { levels: number; radius: number }
-  intensity: number
-  luminanceThreshold: number
-  luminanceSmoothing: number
-}
-
 /**
  * Mipmap-blur HDR bloom matching postprocessing's BloomEffect (13-tap Jimenez
  * downsample, 9-tap tent upsample, Screen blend onto the HDR buffer).
  */
-export class BloomPass implements PipelinePass {
-  public enabled = true
-  public intensity: number
-  public luminanceThreshold: number
-  public luminanceSmoothing: number
-  public radius: number
+export function createBloomPass(compositor: Compositor, levels: number): Pass {
+  const down = Array.from({ length: levels }, (_, i) => compositor.target(i + 1))
+  const up = down.slice(1).map((_, i) => compositor.target(i + 1))
+  const supportBuffer: IUniform = { value: null }
 
-  private levelCount: number
-  private width = 1
-  private height = 1
-  private readonly lumTarget = makeMipTarget()
-  private downMips: WebGLRenderTarget[] = []
-  private upMips: WebGLRenderTarget[] = []
+  const luminance = compositor.material(FULLSCREEN_VERT, LUMINANCE_FRAG, {
+    threshold: { value: 1.45 },
+    smoothing: { value: 0.22 },
+  })
+  const downsample = compositor.material(DOWNSAMPLE_VERT, DOWNSAMPLE_FRAG, {})
+  const upsample = compositor.material(UPSAMPLE_VERT, UPSAMPLE_FRAG, { supportBuffer, radius: { value: 0.72 } })
+  const composite = compositor.material(FULLSCREEN_VERT, COMPOSITE_FRAG, {
+    bloomMap: { value: up[0]!.texture },
+    intensity: { value: 0.6 },
+  })
 
-  private readonly lumMat: ShaderMaterial
-  private readonly downMat: ShaderMaterial
-  private readonly upMat: ShaderMaterial
-  private readonly compositeMat: ShaderMaterial
-  private readonly downTexel = new Vector2(1, 1)
-  private readonly upTexel = new Vector2(1, 1)
-
-  public readonly handle: BloomHandle
-
-  public constructor(
-    private readonly blit: FullscreenBlit,
-    opts: {
-      luminanceThreshold: number
-      luminanceSmoothing: number
-      intensity: number
-      radius: number
-      levels: number
+  return {
+    enabled: true,
+    render(input, output) {
+      compositor.draw(luminance, input, output)
+      let last: WebGLRenderTarget = output
+      for (const target of down) {
+        compositor.draw(downsample, last, target)
+        last = target
+      }
+      for (let i = up.length - 1; i >= 0; i--) {
+        supportBuffer.value = down[i]!.texture
+        compositor.draw(upsample, last, up[i]!)
+        last = up[i]!
+      }
+      compositor.draw(composite, input, output)
     },
-  ) {
-    this.luminanceThreshold = opts.luminanceThreshold
-    this.luminanceSmoothing = opts.luminanceSmoothing
-    this.intensity = opts.intensity
-    this.radius = opts.radius
-    this.levelCount = opts.levels
-
-    this.lumMat = new ShaderMaterial({
-      uniforms: {
-        inputBuffer: { value: null },
-        threshold: { value: opts.luminanceThreshold },
-        smoothing: { value: opts.luminanceSmoothing },
-      },
-      vertexShader: LUMINANCE_VERT,
-      fragmentShader: LUMINANCE_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-    })
-
-    this.downMat = new ShaderMaterial({
-      uniforms: {
-        inputBuffer: { value: null },
-        texelSize: { value: this.downTexel },
-      },
-      vertexShader: DOWNSAMPLE_VERT,
-      fragmentShader: DOWNSAMPLE_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-    })
-
-    this.upMat = new ShaderMaterial({
-      uniforms: {
-        inputBuffer: { value: null },
-        supportBuffer: { value: null },
-        texelSize: { value: this.upTexel },
-        radius: { value: opts.radius },
-      },
-      vertexShader: UPSAMPLE_VERT,
-      fragmentShader: UPSAMPLE_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-    })
-
-    this.compositeMat = new ShaderMaterial({
-      uniforms: {
-        inputBuffer: { value: null },
-        bloomMap: { value: null },
-        intensity: { value: opts.intensity },
-      },
-      vertexShader: LUMINANCE_VERT,
-      fragmentShader: COMPOSITE_FRAG,
-      blending: NoBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-    })
-
-    this.rebuildMips()
-
-    const self = this
-    this.handle = {
-      mipmapBlurPass: {
-        get levels(): number {
-          return self.levelCount
-        },
-        set levels(value: number) {
-          self.setLevels(value)
-        },
-        get radius(): number {
-          return self.radius
-        },
-        set radius(value: number) {
-          self.radius = value
-        },
-      },
-      get intensity(): number {
-        return self.intensity
-      },
-      set intensity(value: number) {
-        self.intensity = value
-      },
-      get luminanceThreshold(): number {
-        return self.luminanceThreshold
-      },
-      set luminanceThreshold(value: number) {
-        self.luminanceThreshold = value
-      },
-      get luminanceSmoothing(): number {
-        return self.luminanceSmoothing
-      },
-      set luminanceSmoothing(value: number) {
-        self.luminanceSmoothing = value
-      },
-    }
-  }
-
-  public setLevels(levels: number): void {
-    const next = Math.max(2, Math.floor(levels))
-    if (next === this.levelCount) return
-    this.levelCount = next
-    this.rebuildMips()
-  }
-
-  private disposeMips(): void {
-    for (const t of this.downMips) t.dispose()
-    for (const t of this.upMips) t.dispose()
-    this.downMips = []
-    this.upMips = []
-  }
-
-  private rebuildMips(): void {
-    this.disposeMips()
-    for (let i = 0; i < this.levelCount; i++) {
-      this.downMips.push(makeMipTarget())
-    }
-    for (let i = 0; i < Math.max(1, this.levelCount - 1); i++) {
-      this.upMips.push(makeMipTarget())
-    }
-    this.resizeMips()
-  }
-
-  public setSize(width: number, height: number): void {
-    this.width = Math.max(1, Math.floor(width))
-    this.height = Math.max(1, Math.floor(height))
-    this.resizeMips()
-  }
-
-  private resizeMips(): void {
-    this.lumTarget.setSize(this.width, this.height)
-    let w = this.width
-    let h = this.height
-    for (let i = 0; i < this.downMips.length; i++) {
-      w = Math.max(1, w >> 1)
-      h = Math.max(1, h >> 1)
-      this.downMips[i]!.setSize(w, h)
-      const up = this.upMips[i]
-      if (up !== undefined) up.setSize(w, h)
-    }
-  }
-
-  public render(
-    renderer: WebGLRenderer,
-    inputBuffer: WebGLRenderTarget,
-    outputBuffer: WebGLRenderTarget | null,
-  ): void {
-    this.lumMat.uniforms['inputBuffer']!.value = inputBuffer.texture
-    this.lumMat.uniforms['threshold']!.value = this.luminanceThreshold
-    this.lumMat.uniforms['smoothing']!.value = this.luminanceSmoothing
-    this.blit.render(renderer, this.lumMat, this.lumTarget)
-
-    let prev: WebGLRenderTarget = this.lumTarget
-    for (let i = 0; i < this.downMips.length; i++) {
-      const target = this.downMips[i]!
-      this.downTexel.set(1 / prev.width, 1 / prev.height)
-      this.downMat.uniforms['inputBuffer']!.value = prev.texture
-      this.blit.render(renderer, this.downMat, target)
-      prev = target
-    }
-
-    this.upMat.uniforms['radius']!.value = this.radius
-    for (let i = this.upMips.length - 1; i >= 0; i--) {
-      const target = this.upMips[i]!
-      const support = this.downMips[i]!
-      this.upTexel.set(1 / prev.width, 1 / prev.height)
-      this.upMat.uniforms['inputBuffer']!.value = prev.texture
-      this.upMat.uniforms['supportBuffer']!.value = support.texture
-      this.blit.render(renderer, this.upMat, target)
-      prev = target
-    }
-
-    this.compositeMat.uniforms['inputBuffer']!.value = inputBuffer.texture
-    this.compositeMat.uniforms['bloomMap']!.value = prev.texture
-    this.compositeMat.uniforms['intensity']!.value = this.intensity
-    this.blit.render(renderer, this.compositeMat, outputBuffer)
-  }
-
-  public dispose(): void {
-    this.lumTarget.dispose()
-    this.disposeMips()
-    this.lumMat.dispose()
-    this.downMat.dispose()
-    this.upMat.dispose()
-    this.compositeMat.dispose()
   }
 }

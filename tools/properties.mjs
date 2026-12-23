@@ -225,7 +225,7 @@ export async function verifyProperties(page) {
         renderer: { getPixelRatio: () => ratio },
         setAdaptivePixelRatioCap: cap => { ratio = cap ?? base },
         onFrame() {}, onResize() {},
-      }, null)
+      }, { setQuality() {}, passes: { ao: {} } })
       try {
         for (let from = 0; from <= 4; from++) {
           for (let to = 0; to <= 4; to++) {

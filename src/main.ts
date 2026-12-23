@@ -5,7 +5,7 @@ import { Engine, isWebGL2Available, type AppContext } from './core/Engine'
 import type { CameraPose, CameraRig } from './core/CameraRig'
 import { createMaterialLibrary, type ManagedMaterialLibrary } from './core/Materials'
 import { lightingModule } from './core/Lighting'
-import { createPostFX, type PostFX } from './core/PostFX'
+import { PostFX } from './core/PostFX'
 import { createAdaptiveQuality, type AdaptiveQualityHandle } from './core/AdaptiveQuality'
 import { deskModule } from './models/Desk'
 import { MainUnit } from './models/MainUnit'
@@ -118,11 +118,13 @@ function isSoftwareRenderer(renderer: { getContext(): WebGLRenderingContext | We
 /** Liga o AO depois do primeiro quadro, sem que nenhum quadro espere pela compilação dele. */
 async function enableDeferredAO(postFX: PostFX, isCancelled: () => boolean): Promise<void> {
   if (isCancelled()) return
-  postFX.setAOEnabled(true)
+  const { ao } = postFX.passes
+  ao.enabled = true
   const linked = postFX.linkEffects()
-  postFX.setAOEnabled(false)
+  ao.enabled = false
   await linked
-  if (!isCancelled()) postFX.setAOEnabled(true)
+  // Lido de novo: a qualidade pode ter mudado durante a espera.
+  if (!isCancelled()) postFX.passes.ao.enabled = true
 }
 
 // ─── Application ownership ──────────────────────────────────────────────────────
@@ -314,26 +316,11 @@ async function bootstrap(): Promise<void> {
     const deferAOWarm =
       window.matchMedia('(pointer: coarse)').matches && navigator.webdriver !== true
 
-    let postFX: PostFX
-    let postFXCandidate: PostFX | null = null
-    try {
-      postFXCandidate = await createPostFX(engine.renderer, engine.scene, engine.camera)
-      // A montagem agora cede o main thread: um descarte (HMR) pode acontecer no
-      // meio. Instalar o pipeline num engine já descartado vazaria o composer.
-      if (application.isDisposed) {
-        postFXCandidate.dispose()
-        return
-      }
-      engine.setPipeline(postFXCandidate)
-      postFX = postFXCandidate
-    } catch (error) {
-      try {
-        postFXCandidate?.dispose()
-      } catch (cleanupError) {
-        console.error('[main] falha ao limpar o pós-processamento incompleto:', cleanupError)
-      }
-      throw new Error('Falha ao instalar o pós-processamento obrigatório.', { cause: error })
-    }
+    // Gera as tabelas do SMAA: uma tarefa só dela.
+    await yieldToMain()
+    if (application.isDisposed) return
+    const postFX = new PostFX(engine.renderer, engine.scene, engine.camera)
+    engine.setPipeline(postFX)
     const softwareRenderer = isSoftwareRenderer(engine.renderer)
     if (softwareRenderer) {
       postFX.setQuality('low')
@@ -341,7 +328,7 @@ async function bootstrap(): Promise<void> {
       engine.capPixelRatio(0.5)
       console.info('[main] rasterizador de software detectado — resolução e qualidade reduzidas.')
     }
-    if (deferAOWarm) postFX.setAOEnabled(false)
+    if (deferAOWarm) postFX.passes.ao.enabled = false
 
     // O compilador de shaders do driver trabalha ao lado do main thread, desde já. Aquecer é
     // otimização: se falhar, o three compila e sobe tudo no primeiro uso.
@@ -409,7 +396,7 @@ async function bootstrap(): Promise<void> {
 
     if (application.isDisposed || activeApplication !== application) return
     // O degrau travado acima religa o AO; ele só entra depois do primeiro quadro.
-    if (deferAOWarm) postFX.setAOEnabled(false)
+    if (deferAOWarm) postFX.passes.ao.enabled = false
 
     window.__msx = {
       engine,
@@ -436,7 +423,7 @@ async function bootstrap(): Promise<void> {
           enableDeferredAO(postFX, cancelled)
             .then(() => engine.requestRender(2))
             .catch((error: unknown) => {
-              postFX.setAOEnabled(false)
+              postFX.passes.ao.enabled = false
               console.warn('[main] ativação adiada do AO falhou — AO permanecerá desligado:', error)
             })
         }

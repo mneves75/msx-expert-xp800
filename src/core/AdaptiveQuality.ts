@@ -64,25 +64,20 @@ const DEGRADE_MS = 22
  * visual; o custo é não adaptar num ambiente que nunca exibiu cadência melhor.
  */
 const FLOOR_HEADROOM = 1.35
-/** Amostras descartadas após resize / retorno de aba oculta (primeiro delta é falso). */
+/** Amostras descartadas no início e após resize ou retorno de aba oculta (primeiro delta é falso). */
 const DISCARD_AFTER_DISTURBANCE = 30
-/** Amostras descartadas após o início — o controlador nasce depois do aquecimento. */
-const DISCARD_AFTER_START = DISCARD_AFTER_DISTURBANCE
 /** Delta acima disto é um stall de sistema (GC, troca de app), não um quadro típico. */
 const STALL_MS = 200
 /** Tempo mínimo entre transições — cada uma realoca buffers do composer. */
 const COOLDOWN_MS = 2000
 
-export function createAdaptiveQuality(
-  engine: Engine,
-  postFX: PostFX | null,
-): AdaptiveQualityHandle {
+export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQualityHandle {
   let tier: AdaptiveTier = 0
-  let locked = typeof navigator !== 'undefined' && navigator.webdriver === true
+  let locked = navigator.webdriver
   let disposed = false
 
   const samples: number[] = []
-  let discard = DISCARD_AFTER_START
+  let discard = DISCARD_AFTER_DISTURBANCE
   let cooldownUntil = 0
   let lastSampledPresentation = 0
   /** Menor p10 de janela já observado — a cadência que a plataforma alcança. */
@@ -99,8 +94,8 @@ export function createAdaptiveQuality(
     if (next >= 3 && resolutionBase === null) resolutionBase = engine.renderer.getPixelRatio()
     if (next < 3) resolutionBase = null
     tier = next
-    postFX?.setQuality(next === 0 ? 'high' : 'low')
-    postFX?.setAOEnabled(next < 2)
+    postFX.setQuality(next === 0 ? 'high' : 'low')
+    postFX.passes.ao.enabled = next < 2
     // Teto ABSOLUTO derivado do ratio efetivo do momento da transição; não persegue
     // mudanças de tela depois disso — quem arrasta a janela para outro monitor no
     // meio de uma sessão já degradada fica com o teto antigo até recarregar.
@@ -110,9 +105,9 @@ export function createAdaptiveQuality(
     engine.setAdaptivePixelRatioCap(next >= 3 ? base * (next === 3 ? 0.75 : 0.5) : null)
   }
 
-  function reset(discardNext: number): void {
+  function reset(): void {
     samples.length = 0
-    discard = Math.max(discard, discardNext)
+    discard = DISCARD_AFTER_DISTURBANCE
   }
 
   function percentileOfWindow(fraction: number): number {
@@ -165,7 +160,7 @@ export function createAdaptiveQuality(
       )
       applyTier(next)
       cooldownUntil = now + COOLDOWN_MS
-      reset(DISCARD_AFTER_DISTURBANCE)
+      reset()
     } else {
       // Janela saudável, cadência ambígua (piso alto) ou piso da escada: descarta
       // e mede a próxima.
@@ -177,10 +172,10 @@ export function createAdaptiveQuality(
     // Janela arrastada para outro monitor muda cadência E DPR: o piso da tela
     // anterior deixa de valer como referência.
     sessionFloorMs = Number.POSITIVE_INFINITY
-    reset(DISCARD_AFTER_DISTURBANCE)
+    reset()
   })
   const onVisibility = (): void => {
-    if (document.visibilityState === 'visible') reset(DISCARD_AFTER_DISTURBANCE)
+    if (document.visibilityState === 'visible') reset()
   }
   document.addEventListener('visibilitychange', onVisibility)
 
@@ -191,20 +186,16 @@ export function createAdaptiveQuality(
     get locked(): boolean {
       return locked
     },
-    lock(wanted: AdaptiveTier = tier): void {
+    lock(wanted): void {
       locked = true
       // Chamadores sem tipo (console, tools via page.evaluate) podem passar nada ou
-      // lixo: `lock()` congela o estado ATUAL — entrada inválida nunca troca de
-      // degrau (nem para cima: subir realoca buffers e muda pixels do mesmo jeito).
-      const n = Number(wanted)
-      const clamped = (
-        Number.isFinite(n) ? Math.min(4, Math.max(0, Math.floor(n))) : tier
-      ) as AdaptiveTier
-      if (clamped !== tier) applyTier(clamped)
+      // lixo: isso congela o degrau atual, nunca o troca.
+      const next = Math.min(4, Math.max(0, Math.floor(wanted))) as AdaptiveTier
+      if (next >= 0 && next !== tier) applyTier(next)
     },
     unlock(): void {
       locked = false
-      reset(DISCARD_AFTER_DISTURBANCE)
+      reset()
     },
     dispose(): void {
       disposed = true

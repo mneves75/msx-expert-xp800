@@ -24,6 +24,7 @@ const MAX_FRAME_SECONDS = 1 / 4
 /** Presents the scene. */
 interface RenderPipeline {
   render(deltaTime: number): void
+  /** In drawing-buffer pixels. */
   setSize(width: number, height: number): void
   dispose(): void
 }
@@ -119,7 +120,6 @@ export class Engine {
       antialias: false,
       powerPreference: 'high-performance',
     })
-    this.renderer.toneMapping = THREE.AgXToneMapping
     // 0,72 permanece como calibração global: após mudanças posteriores de iluminação,
     // a medição atual é rgb(172,169,162), abaixo do alvo rgb(184,181,172). Exposição 1,0
     // acerta as capas mas superexpõe o conjunto; corrija a distribuição de luz com
@@ -203,7 +203,7 @@ export class Engine {
   // ── Presentation ────────────────────────────────────────────────────────────
 
   setPipeline(pipeline: RenderPipeline): void {
-    const { width, height } = this.viewportSize()
+    const { width, height } = this.renderer.domElement
     pipeline.setSize(width, height)
     this.pipeline = pipeline
     this.requestRender(2)
@@ -513,7 +513,8 @@ export class Engine {
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
 
-    this.pipeline?.setSize(width, height)
+    const canvas = this.renderer.domElement
+    this.pipeline?.setSize(canvas.width, canvas.height)
     // O quadro congelado ficou com o tamanho velho — apresente um fresco.
     this.requestRender(2)
 

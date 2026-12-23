@@ -167,7 +167,7 @@ clamp inside a module turns a slow frame into slow motion.
 Preserve these contracts, and measure active frame cost separately from idle work.
 
 After capturing, open the PNGs beside `reference/raw/`; an unseen change is not done. If
-a visual defect resists a material fix, A/B `window.__msx.postFX.effects` first. The
+a visual defect resists a material fix, A/B `window.__msx.postFX.passes` first. The
 project's costliest visual detour was chasing a bloom artifact through materials.
 
 ## Performance targets
