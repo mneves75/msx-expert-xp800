@@ -76,11 +76,12 @@ await page.evaluate((animationTimeout) => {
       await wait(50)
     }
   }
-  /** Waits for a frame that starts from now on. */
+  /** Waits for a frame that starts from now on, and for the browser to be done with it. */
   const nextFrame = async () => {
     const { frame } = engine.renderer.info.render
     engine.requestRender(2)
     await until(() => engine.renderer.info.render.frame !== frame, 'a new frame')
+    await new Promise(requestAnimationFrame)
   }
   /** Notes each key that reaches the screen, until `stop`. */
   const listen = () => {
@@ -239,19 +240,19 @@ const out = await page.evaluate(async (offline) => {
   // o estado interno sem ampliar a API pública.
   o.ghostSlots = itx.screen.cartridges.size
 
-  // Pushing the slot cover closes the reset switch once, even when a frame stalls. A key held on
-  // the visitor's keyboard is let go then: its repeats do nothing more, and a new press works.
+  // The reset shortcut closes the switch under the slot cover even when a frame stalls. A key held
+  // on the visitor's keyboard is let go then: its repeats do nothing more, and a new press works.
   const { screen } = itx
   const { reset } = screen
-  let resets = 0
-  screen.reset = () => { resets += 1; reset.call(screen) }
+  let wasReset = false
+  screen.reset = () => { wasReset = true; reset.call(screen) }
   const held = listen()
   const taken = [dispatch('keydown', 'ArrowDown', 'ArrowDown')]
   await until(() => held.keys.length > 0, 'ArrowDown contact closes')
   const { engine } = window.__msx
   cancelAnimationFrame(engine.rafId)
   try { itx.reset(); await wait(250) } finally { engine.start() }
-  await until(() => resets > 0, 'reset switch closes')
+  await until(() => wasReset, 'reset switch closes')
   taken.push(dispatch('keydown', 'ArrowDown', 'ArrowDown', { repeat: true }))
   await until(() => [...itx.slots.values()].every((rig) => !rig.pushing && !rig.flap.moving),
     'reset cover completes its push and return')
@@ -262,7 +263,6 @@ const out = await page.evaluate(async (offline) => {
   await until(() => !held.keys.at(-1)[1], 'its release reaches the screen')
   held.stop()
   delete screen.reset
-  o.resets = resets
   o.held = { captured: taken.every(Boolean), afterRepeat, keys: held.keys, passed: passed.splice(0) }
 
   // X-ray and wireframe change every surface but the picture, and leave no trace.
@@ -342,7 +342,6 @@ if (OFFLINE) {
   check('I4c', 'ejetar o último cartucho volta do WebMSX ao BASIC sem cartucho-fantasma',
     out.promoted && out.ghostSlots === 0, `webmsx exercitado=${out.promoted} slots internos=${out.ghostSlots}`)
 }
-check('I5', 'empurrar tampa chama reset da fonte uma vez', out.resets === 1, `calls=${out.resets}`)
 check('I8', 'raio-X e aramado mudam toda superfície, menos a imagem, e saem sem deixar rastro',
   out.wrongLooks.length === 0, out.wrongLooks.slice(0, 3).join(', '))
 check('I3d', 'desligar faz rampa', out.midOff > 0.02 && out.finalOff < 0.05, `mid=${out.midOff.toFixed(2)} final=${out.finalOff.toFixed(3)}`)
@@ -350,7 +349,7 @@ check('I3d', 'desligar faz rampa', out.midOff > 0.02 && out.finalOff < 0.05, `mi
 // A rejected action must preserve the real state in both the readout and the HUD handle.
 await page.selectOption('select[aria-label="Escolher o cartucho do slot A"]', 'arcade-vermelho')
 await page.getByRole('button', { name: 'Inserir cartucho no slot A', exact: true }).click()
-await page.waitForFunction(() => window.__msx.interactions.getState().slotA?.id === 'arcade-vermelho', null, { timeout: 5000 })
+await page.waitForFunction(() => window.__msx.interactions.getState().slotA?.id === 'arcade-vermelho', null, { timeout: ANIMATION_TIMEOUT })
 await page.selectOption('select[aria-label="Escolher o cartucho do slot B"]', 'arcade-vermelho')
 const rejectedHud = await page.evaluate(() => {
   const { interactions, hud } = window.__msx
@@ -424,13 +423,13 @@ const caps = () => page.evaluate(() => {
   return found
 })
 const seats = await caps()
-/** Waits until `count` caps are down and every other one is in its seat. Returns those that are down. */
+/** Waits until `count` caps are down and every other one is in its seat. Returns where those that are down rest. */
 const waitForSunkCaps = async (count) => {
-  const deadline = Date.now() + (SOFTWARE ? ANIMATION_TIMEOUT : 15_000)
+  const deadline = Date.now() + ANIMATION_TIMEOUT
   while (Date.now() < deadline) {
     const now = await caps()
     const travel = now.map(([, y], i) => y - seats[i][1])
-    const down = now.filter((_, i) => travel[i] < -0.001)
+    const down = seats.filter((_, i) => travel[i] < -0.001)
     if (down.length === count && travel.every((dy) => dy < -0.001 || Math.abs(dy) < 1e-5)) return down
     await page.waitForTimeout(50)
   }
@@ -482,6 +481,28 @@ const [cancelled] = await aimAt('partId', 'voltage-selector', 180)
 check('I7', 'clique vira o seletor de voltagem; gesto cancelado não', flipped !== before && cancelled === flipped,
   `${before} → ${flipped} → ${cancelled}`)
 
+// The cover of an empty slot is the reset switch. Held down with the mouse, it resets once.
+await page.evaluate(async () => {
+  const { interactions } = window.__msx
+  interactions.setPower(true)
+  await window.__test.until(() => interactions.getState().emulator === 'procedural' &&
+    interactions.slots.get('A').phase === 'vazio', 'BASIC running and slot A empty')
+  const { screen } = interactions
+  const { reset } = screen
+  window.__resets = 0
+  screen.reset = () => { window.__resets += 1; reset.call(screen) }
+})
+await aimAt('partId', 'slot-a-cover', 10)
+await page.mouse.down()
+await page.waitForFunction(() => window.__resets > 0, null, { timeout: ANIMATION_TIMEOUT })
+await page.evaluate(async () => { for (let i = 0; i < 3; i++) await window.__test.nextFrame() })
+await page.mouse.up()
+const resets = await page.evaluate(() => {
+  delete window.__msx.interactions.screen.reset
+  return window.__resets
+})
+check('I5', 'tampa mantida apertada reinicia a máquina uma vez só', resets === 1, `resets=${resets}`)
+
 await page.evaluate(() => { window.__msx.interactions.resetView(); window.__msx.hud.setChromeVisible(true) })
 await page.waitForFunction(() => window.__msx.cameraRig.isSettled, null, { timeout: ANIMATION_TIMEOUT })
 const home = await page.evaluate(() => window.__msx.engine.camera.position.toArray())
@@ -518,7 +539,7 @@ const liveContexts = await page.evaluate(() => ({
 }))
 check('I32', 'só o contexto WebGL2 da cena continua vivo após o boot', liveContexts.live === 1, JSON.stringify(liveContexts))
 await page.setViewportSize({ width: 390, height: 844 })
-await page.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'closed', null, { timeout: 10_000 })
+await page.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'closed', null, { timeout: ANIMATION_TIMEOUT })
 await page.click('.hud__sheet-toggle')
 await page.waitForFunction(() => {
   const panel = document.querySelector('.hud__console')
@@ -526,7 +547,7 @@ await page.waitForFunction(() => {
   const rect = panel.getBoundingClientRect()
   return rect.top >= 0 && rect.bottom <= innerHeight + 1 &&
     panel.getAnimations().every((animation) => animation.playState === 'finished')
-}, null, { timeout: 15_000 })
+}, null, { timeout: ANIMATION_TIMEOUT })
 const mobileSheet = await page.evaluate(() => {
   const panel = document.querySelector('.hud__console')
   const close = document.querySelector('.hud__sheet-close')
@@ -658,7 +679,7 @@ check('I26b', 'aviso longo sem espaços quebra dentro do toast',
 await page.evaluate(() => { document.activeElement?.blur?.(); window.__msx.interactions.setPower(true) })
 await page.waitForFunction(() => window.__msx.interactions.getState().emulator !== null, null, { timeout: ANIMATION_TIMEOUT })
 await page.keyboard.press('Alt+KeyP')
-await page.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'open', null, { timeout: 5000 })
+await page.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'open', null, { timeout: ANIMATION_TIMEOUT })
 await page.keyboard.press('Escape')
 const mobileTyping = await observeTyping(['Space'], () => page.keyboard.press('Space', { delay: 120 }))
 const mobileShortcutExit = await page.evaluate(() => ({
@@ -675,7 +696,7 @@ check('I26', 'folha fechada mostra e anuncia avisos sem cobrir o botão',
   JSON.stringify(closedSheetNote))
 await page.evaluate(() => window.__msx.interactions.setPower(false))
 await page.setViewportSize({ width: 1600, height: 900 })
-await page.waitForFunction(() => !document.querySelector('.hud')?.hasAttribute('data-sheet'), null, { timeout: 10_000 })
+await page.waitForFunction(() => !document.querySelector('.hud')?.hasAttribute('data-sheet'), null, { timeout: ANIMATION_TIMEOUT })
 
 // Native buttons own Space/Enter; the emulator must not consume those strokes.
 const powerBeforeKeyboardClick = await page.evaluate(() => window.__msx.interactions.getState().power.on)
@@ -993,7 +1014,7 @@ const sceneLuma = async () => {
     await window.__test.nextFrame()
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })
-  const png = await page.screenshot({ type: 'png', clip: { x: 400, y: 250, width: 800, height: 450 } })
+  const png = await page.screenshot({ type: 'png', clip: { x: 400, y: 250, width: 800, height: 450 }, timeout: ANIMATION_TIMEOUT })
   return page.evaluate(async (base64) => {
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob())
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
