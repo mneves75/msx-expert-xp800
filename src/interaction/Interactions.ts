@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { ModuleContext, PowerState, SceneModule, ScreenSource } from '../core/types'
+import { clamp01, isAbortError, isRecord } from '../core/util'
 import type { ScreenPipeline } from '../emulator/index'
 import { CARTRIDGE_DIMENSIONS, CARTRIDGE_MANIFEST } from '../models/Cartridge'
 import { crtMonitorModule, type CrtMonitorModule } from '../models/CrtMonitor'
@@ -12,7 +13,6 @@ import {
   Spring,
   TubeCable,
   bindTubeToCable,
-  clamp01,
 } from './Physics'
 
 /**
@@ -184,10 +184,6 @@ const SHORTCUTS: readonly ShortcutHint[] = [
 // ---------------------------------------------------------------------------
 // Validated model handles
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function hasMethods(value: unknown, methods: readonly string[]): value is Record<string, unknown> {
   return isRecord(value) && methods.every((method) => typeof value[method] === 'function')
@@ -2202,10 +2198,6 @@ function isDescendant(node: THREE.Object3D, ancestor: THREE.Object3D): boolean {
     current = current.parent
   }
   return false
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
 }
 
 /** Display names harvested from the cartridge manifest, id → pt-BR name. */

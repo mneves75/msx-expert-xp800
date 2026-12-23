@@ -27,7 +27,7 @@
  */
 
 import * as THREE from 'three'
-import { clamp01, smoothstep } from './geom'
+import { clamp01, smoothstep } from '../core/util'
 
 import { yieldToMain } from '../core/cooperative'
 import type {

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { clamp, smoothstep } from './util'
 
 /**
  * CameraRig — spherical orbit / pan / zoom controller with damped inertia.
@@ -96,15 +97,6 @@ function defaultPose(): typeof DEFAULT_POSE {
   return typeof window !== 'undefined' && window.innerHeight > window.innerWidth
     ? PORTRAIT_POSE
     : DEFAULT_POSE
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1)
-  return t * t * (3 - 2 * t)
 }
 
 /** Signed shortest angular delta from `from` to `to`, in radians. */

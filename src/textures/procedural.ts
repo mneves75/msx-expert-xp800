@@ -16,6 +16,7 @@
 import * as THREE from 'three'
 
 import { drain, driveCooperatively } from '../core/cooperative'
+import { clamp01 } from '../core/util'
 
 // ---------------------------------------------------------------------------
 // PRNG determinístico
@@ -66,10 +67,6 @@ function makeField(w: number, h: number): Field {
 
 function smoothT(t: number): number {
   return t * t * (3 - 2 * t)
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v
 }
 
 /**

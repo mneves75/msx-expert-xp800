@@ -15,7 +15,7 @@
  */
 
 import * as THREE from 'three'
-import { clamp, smoothstep } from './geom'
+import { clamp, smoothstep } from '../core/util'
 import type { InteractiveUserData, ModuleContext, SceneModule } from '../core/types'
 import { silkscreenDecalAsync } from '../textures/procedural'
 

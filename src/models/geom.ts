@@ -5,31 +5,12 @@ import {
   ClampToEdgeWrapping,
   LinearFilter,
   LinearMipmapLinearFilter,
-  type Material,
-  Mesh,
   NoColorSpace,
   Path,
   SRGBColorSpace,
   Shape,
-  type Texture,
   Vector3,
 } from 'three'
-
-export { createRng, hashString } from '../textures/procedural'
-
-export const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
-export const clamp01 = (v: number): number => clamp(v, 0, 1)
-export const smoothstep = (e0: number, e1: number, x: number): number => {
-  if (e0 === e1) return x < e0 ? 0 : 1
-  if (e1 < e0) return 1 - smoothstep(e1, e0, x)
-  const t = clamp01((x - e0) / (e1 - e0))
-  return t * t * (3 - 2 * t)
-}
-export const smooth01 = (t: number): number => {
-  const c = clamp01(t)
-  return c * c * (3 - 2 * c)
-}
-export const mm = (v: number): number => v * 0.001
 
 export interface Canvas2D {
   readonly canvas: HTMLCanvasElement
@@ -173,48 +154,4 @@ export function msxBadge(ctx: CanvasRenderingContext2D, x: number, y: number, h:
   ctx.font = `bold ${Math.round(h * 0.6)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`
   ctx.fillText('MSX', x + w * 0.5, y + h * 0.56)
   ctx.restore()
-}
-
-export class ResourceBag {
-  readonly geometries: BufferGeometry[] = []
-  readonly materials: Material[] = []
-  readonly textures: Texture[] = []
-
-  geo<T extends BufferGeometry>(g: T): T {
-    this.geometries.push(g)
-    return g
-  }
-  mat<T extends Material>(m: T): T {
-    this.materials.push(m)
-    return m
-  }
-  tex<T extends Texture>(t: T): T {
-    this.textures.push(t)
-    return t
-  }
-  dispose(): void {
-    for (const g of this.geometries) g.dispose()
-    for (const m of this.materials) m.dispose()
-    for (const t of this.textures) t.dispose()
-    this.geometries.length = 0
-    this.materials.length = 0
-    this.textures.length = 0
-  }
-}
-
-export function addMesh(
-  parent: { add(child: Mesh): unknown },
-  geo: BufferGeometry,
-  mat: Material,
-  name: string,
-  opts?: { pos?: readonly [number, number, number]; rot?: readonly [number, number, number]; cast?: boolean; receive?: boolean },
-): Mesh {
-  const m = new Mesh(geo, mat)
-  m.name = name
-  if (opts?.pos) m.position.set(opts.pos[0], opts.pos[1], opts.pos[2])
-  if (opts?.rot) m.rotation.set(opts.rot[0], opts.rot[1], opts.rot[2])
-  m.castShadow = opts?.cast ?? true
-  m.receiveShadow = opts?.receive ?? true
-  parent.add(m)
-  return m
 }

@@ -31,18 +31,15 @@
 import * as THREE from 'three'
 import {
   type Canvas2D,
-  clamp,
-  createRng,
   fitFont,
-  hashString,
   makeCanvas as createCanvas,
   msxBadge,
   roundRectPath,
-  smooth01 as smoothstep,
   texFromCanvas as createCanvasTex,
 } from './geom'
-
 import { yieldToMain } from '../core/cooperative'
+import { clamp, smooth01 } from '../core/util'
+import { createRng, hashString } from '../textures/procedural'
 import type { InteractiveUserData, MaterialLibrary, ModuleContext, SceneModule } from '../core/types'
 
 // ---------------------------------------------------------------------------
@@ -120,13 +117,13 @@ function latticeNoise(w: number, h: number, cells: number, rng: () => number): F
   for (let y = 0; y < h; y++) {
     const fy = y * sy
     const iy = Math.floor(fy)
-    const ty = smoothstep(fy - iy)
+    const ty = smooth01(fy - iy)
     const y0 = ((iy % n) + n) % n
     const y1 = (y0 + 1) % n
     for (let x = 0; x < w; x++) {
       const fx = x * sx
       const ix = Math.floor(fx)
-      const tx = smoothstep(fx - ix)
+      const tx = smooth01(fx - ix)
       const x0 = ((ix % n) + n) % n
       const x1 = (x0 + 1) % n
       const a = lat[y0 * n + x0] ?? 0
@@ -919,7 +916,7 @@ function contactGeometry(): THREE.BufferGeometry {
       for (let i = 0; i < pos.count; i++) {
         // z = -L/2 é a ponta de entrada.
         const t = clamp((pos.getZ(i) + CONTACT_LENGTH / 2) / CONTACT_LENGTH, 0, 1)
-        const wear = 1 - smoothstep(t * 1.35)
+        const wear = 1 - smooth01(t * 1.35)
         colors[i * 3] = 1 - wear * 0.1
         colors[i * 3 + 1] = 1 + wear * 0.04
         colors[i * 3 + 2] = 1 + wear * 0.42
@@ -1004,7 +1001,7 @@ function buildLabelGeometry(spec: LabelSpec, seed: number): THREE.BufferGeometry
       const cx = (corner[0] ?? 0) * hw
       const cz = (corner[1] ?? 0) * hd
       const d = Math.hypot(x - cx, z - cz)
-      const t = 1 - smoothstep(d / radius)
+      const t = 1 - smooth01(d / radius)
       dy += lift * t * t
     }
     pos.setY(i, y + dy)

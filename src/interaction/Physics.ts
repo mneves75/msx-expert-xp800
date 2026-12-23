@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { clamp, clamp01, isRecord, smoothstep } from '../core/util'
 
 /**
  * Physics — hand-rolled spring/damper solvers for the interaction layer.
@@ -33,14 +34,6 @@ import * as THREE from 'three'
 // ---------------------------------------------------------------------------
 
 const TINY = 1e-9
-
-export function clamp(value: number, lo: number, hi: number): number {
-  return value < lo ? lo : value > hi ? hi : value
-}
-
-export function clamp01(value: number): number {
-  return clamp(value, 0, 1)
-}
 
 function finite(value: number, fallback: number): number {
   return Number.isFinite(value) ? value : fallback
@@ -432,11 +425,6 @@ export class CartridgeInsertion {
   }
 }
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0))
-  return t * t * (3 - 2 * t)
-}
-
 // ---------------------------------------------------------------------------
 // Dust-cover flap
 // ---------------------------------------------------------------------------
@@ -816,10 +804,6 @@ export class Cable {
 // ---------------------------------------------------------------------------
 // Tube skinning
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 /**
  * Binds a {@link Cable} to a mesh built from `THREE.TubeGeometry`.

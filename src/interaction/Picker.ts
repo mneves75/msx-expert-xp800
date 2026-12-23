@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { InteractiveUserData, PartId } from '../core/types'
+import { isRecord } from '../core/util'
 
 /**
  * Picker — raycast hit-testing, hover state, and pointer gestures over the 3D scene.
@@ -118,10 +119,6 @@ const PART_IDS: ReadonlySet<string> = new Set<PartId>([
   'speaker-level-knob',
   'voltage-selector',
 ])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function readCursor(value: unknown): PickCursor {
   return typeof value === 'string' && CURSORS.has(value) ? (value as PickCursor) : 'pointer'

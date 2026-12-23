@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 
 import type { ScreenSource } from '../core/types.ts'
+import { isAbortError } from '../core/util.ts'
 import { webMsxKeyForCode } from './Keymap.ts'
 import { buildSuperCosmicoRom } from './SuperCosmicoRom.ts'
 
@@ -80,10 +81,6 @@ export function abortError(): DOMException {
 
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) throw abortError()
-}
-
-export function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
 }
 
 export function forwardAbort(
