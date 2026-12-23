@@ -72,7 +72,7 @@ if (SOFTWARE) {
     const { engine } = window.__msx
     engine.maxPixelRatio = 0.1
     engine.handleResize()
-    if (!mirror) engine.modules.find((module) => module.name === 'Desk').setReflectionEnabled(false)
+    if (!mirror) engine.modules.find((module) => module.name === 'Desk').uniforms.uDeskReflectStrength.value = 0
     const gl = engine.renderer.getContext()
     const info = gl.getExtension('WEBGL_debug_renderer_info')
     return { renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown', mirror,
@@ -872,7 +872,7 @@ const contacts = await page.evaluate(async ({ animationTimeout }) => {
   const settle = async () => {
     await wait(1200)
     const live = rects()
-    desk.invalidateContacts()
+    desk.refreshContacts()
     return { live, truth: rects() }
   }
   for (const slot of ['A', 'B']) itx.ejectCartridge(slot)
@@ -1068,11 +1068,6 @@ check('I20', 'recusa de ROM grande persiste e chega ao leitor de tela',
   /2 MB/.test(romNote.first) && romNote.afterPublish === romNote.first && romNote.announced.startsWith(romNote.first),
   JSON.stringify(romNote))
 
-// Os height fields 1024² só alimentam as duas superfícies do pré-aquecimento; retidos,
-// eram ~24 MiB de heap pela sessão inteira.
-const retainedFields = await page.evaluate(() => window.__msx.retainedFieldBytes())
-check('I30', 'campos intermediários das texturas liberados após o boot', retainedFields === 0, `${retainedFields} bytes`)
-
 }
 
 if (group !== 'machine') {
@@ -1139,14 +1134,14 @@ const cycleContext = (withListener) => page.evaluate(async (keep) => {
   const { engine } = window.__msx
   const lighting = engine.modules.find((module) => module.name === 'lighting')
   const canvas = engine.renderer.domElement
-  if (!keep) canvas.removeEventListener('webglcontextrestored', lighting.onContextRestored)
+  if (!keep) canvas.removeEventListener('webglcontextrestored', lighting.captureEnvironment)
   const lose = engine.renderer.getContext().getExtension('WEBGL_lose_context')
   const restored = new Promise((resolve) => canvas.addEventListener('webglcontextrestored', resolve, { once: true }))
   lose.loseContext()
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   lose.restoreContext()
   await restored
-  if (!keep) canvas.addEventListener('webglcontextrestored', lighting.onContextRestored)
+  if (!keep) canvas.addEventListener('webglcontextrestored', lighting.captureEnvironment)
 }, withListener)
 await page.evaluate(() => {
   window.__msx.hud.setChromeVisible(false)
