@@ -352,7 +352,7 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
   try {
     // A stalled frame must not release the synthetic press before its switch closes.
     const engine = window.__msx.engine
-    engine.stop()
+    cancelAnimationFrame(engine.rafId)
     try { itx.reset(); await wait(250) } finally { engine.start() }
     await until(() => [...itx.slots.values()].every((rig) => !rig.pushing && !rig.flap.moving),
       'reset cover completes its push and return')
@@ -490,14 +490,14 @@ const idleMs = await page.evaluate(async (animationTimeout) => {
   const { engine } = window.__msx
   const deadline = performance.now() + animationTimeout
   let before = engine.renderer.info.render.frame
-  let lastTick = engine.lastRafAt
+  let lastTick = engine.tickedAt
   let quietSince = null
   while (performance.now() < deadline) {
     // A long GPU submission can block rAF while timers still run. Start the
     // observation on a live engine tick and require two full seconds of rest.
     await new Promise((resolve) => setTimeout(resolve, 100))
-    if (engine.lastRafAt === lastTick) continue
-    lastTick = engine.lastRafAt
+    if (engine.tickedAt === lastTick) continue
+    lastTick = engine.tickedAt
     const after = engine.renderer.info.render.frame
     if (after !== before) {
       quietSince = null

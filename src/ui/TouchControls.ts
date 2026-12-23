@@ -71,10 +71,4 @@ export class TouchControls {
   private readonly releaseAll = (): void => {
     for (const id of this.held.keys()) this.release(id, true)
   }
-
-  dispose(): void {
-    this.releaseAll()
-    window.removeEventListener('blur', this.releaseAll)
-    document.removeEventListener('visibilitychange', this.releaseAll)
-  }
 }
