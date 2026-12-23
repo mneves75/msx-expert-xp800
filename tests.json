@@ -17,6 +17,8 @@
     "macosWebKitPairs": 3,
     "mobileSafariSimulator": [31000, 9200],
     "mobileSafariSimulatorPairs": 3,
+    "firefox1280x800": [18700, 8000],
+    "firefoxPairs": 3,
     "shaderProgramsLinked": [79, 52]
   },
   "size": {
@@ -26,6 +28,15 @@
     "entryZstd": [252248, 210572],
     "emulatorZstd": [20806, 12301],
     "sourceLines": [29044, 17048]
+  },
+  "live": {
+    "command": "node tools/bench-load.mjs --base <url> --paths /",
+    "unit": "production 0.6.0 then staging 0.7.0, Chrome at 1440x900",
+    "coldLoadHttpBytes": [262153, 201171],
+    "coldLoadHttpBytesOf030": 577800,
+    "hashedFilesAsServed": [278285, 205615],
+    "firstVisitMs": [13200, 3050],
+    "repeatVisitMs": [1590, 1540]
   },
   "quickTaps": {
     "unit": "registered by the real WebMSX of sent, fixed 50 ms hold then candidate",
@@ -53,11 +64,14 @@
     { "command": "GitHub Actions, software renderer", "result": "pass", "jobSeconds": { "machine": 60, "interface": 60 } },
     { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 48, "gameProbe": 11 },
     { "command": "node tools/layout-audit.mjs", "result": "pass", "viewports": ["1440x900", "390x844", "320x640"], "shifts": 0, "moves": 0 },
-    { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15 }
+    { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15 },
+    { "command": "scripts/release.sh staging", "result": "pass", "tag": "v0.7.0-beta1", "commit": "cc3f215", "waivers": 0, "liveAssertions": 11 },
+    { "command": "node tools/verify-prod.mjs <staging>", "result": "pass" },
+    { "command": "node tools/probe-game.mjs <staging>", "result": "pass", "gameProbe": 11 }
   ],
   "limits": [
-    "Half the transfer and half the source of 0.6.0 were not reached: 18% fewer bytes and 41% fewer lines.",
-    "Physical phones, the Safari app of macOS and blind photographic comparisons were not tested. Mobile Safari was, in the iOS 27.3 simulator, and Safari's engine in a window on the WebKit of macOS 27.4.",
+    "Half the source was not reached: 36% fewer lines than 0.3.0, the version live when that goal was set, and 41% fewer than 0.6.0.",
+    "Physical phones and tablets, the Safari app of macOS and blind photographic comparisons were not tested. Mobile Safari was, in the iOS 27.3 simulator, Safari's engine in a window on the WebKit of macOS 27.4, and Firefox 162 without a window.",
     "The formal models and the release guard tests run locally and in the release gates, not in CI."
   ]
 }
