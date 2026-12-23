@@ -877,6 +877,8 @@
   .hud[data-sheet='open'] .hud__sheet-backdrop {
     visibility: visible;
     opacity: 1;
+    /* A fading `visibility` starts out hidden, and lets the first tap through to the scene. */
+    transition-property: opacity;
   }
 
   .hud__console {
@@ -897,6 +899,8 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+    /* iOS scrolls only a box that takes touches itself; the HUD around it lets them through. */
+    pointer-events: auto;
     background: var(--hud-sheet);
     border-top: 1px solid var(--hud-line-strong);
     border-radius: 14px 14px 0 0;

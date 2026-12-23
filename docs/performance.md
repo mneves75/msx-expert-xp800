@@ -37,6 +37,9 @@ machine is faster. Under a load of 540–1,000 the ratios were the same or bette
   (2.8–5.0) with 0.7.0. A repeat visit took 1.9 s and 1.7 s. These are medians of three pairs
   in turn under a load of 22–46, with the page in a small window of its own instead of the
   Safari app. Playwright's build of WebKit is slower still: 13–22 s against more than 90 s.
+- In Mobile Safari, on an iPhone 17 simulator with iOS 27.3, a first visit took 31.0 s
+  (26.3–31.0) with 0.6.0 and 9.2 s (9.1–10.6) with 0.7.0, three pairs in turn. A simulator
+  compares two builds; it does not tell how long a real phone takes.
 
 ## Code size in 0.7.0
 
@@ -44,15 +47,15 @@ Bytes of the built files, packed locally at the levels the edge uses:
 
 | | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
-| TypeScript in `src`, lines | 29,044 | 17,047 | −41.3% |
-| Entry script, unpacked | 879,332 | 698,482 | −20.6% |
-| — zstd, what Chrome gets | 252,248 | 210,553 | −16.5% |
-| — gzip | 243,870 | 204,111 | −16.3% |
-| — Brotli 5 | 226,876 | 189,765 | −16.4% |
+| TypeScript in `src`, lines | 29,044 | 17,048 | −41.3% |
+| Entry script, unpacked | 879,332 | 698,507 | −20.6% |
+| — zstd, what Chrome gets | 252,248 | 210,571 | −16.5% |
+| — gzip | 243,870 | 204,128 | −16.3% |
+| — Brotli 5 | 226,876 | 189,782 | −16.3% |
 | Emulator chunk, unpacked | 57,900 | 29,317 | −49.4% |
 | — zstd | 20,806 | 12,302 | −40.9% |
-| All four files, zstd | 278,795 | 228,642 | −18.0% |
-| All four files, Brotli 5 | 250,743 | 206,042 | −17.8% |
+| All four files, zstd | 278,795 | 228,676 | −18.0% |
+| All four files, Brotli 5 | 250,743 | 206,071 | −17.8% |
 
 - The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
   shader string, so it kept both. `tools/shrink.mjs` removes them: 6% of the entry script.
