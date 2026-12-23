@@ -7,7 +7,7 @@ An interactive Three.js reconstruction of the **Gradiente Expert XP-800**, the B
 MSX home computer released in December 1985. The scene combines a procedural,
 product-photography-grade replica with a working MSX emulator on a period CRT.
 
-![Gradiente Expert XP-800 — 3D scene with lit CRT](docs/hero.png)
+![Gradiente Expert XP-800 on a dark desk: console, keyboard, joystick and cartridges, with MSX BASIC on the monitor](docs/hero.jpg)
 
 [Play the XP-800 at msx.mvneves.dev](https://msx.mvneves.dev/)
 
