@@ -16,7 +16,7 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 - Ask Cloudflare for Brotli on hashed assets, which packs the same script about 10% smaller than the zstd its edge picks alone.
 - Add `--cold-shaders` to `tools/bench-load.mjs`, which measures a first visit. The `__msxReady` times published so far are repeat visits.
 - Run the interaction checks against the production build instead of the dev server, at a smaller drawing buffer, and stop reinstalling system libraries the CI runner already has. The machine checks fell from 366 s to 74 s and the interface checks from 134 s to 77 s, each pair measured on one runner.
-- Keep only the checks that a planted fault makes fail. The offline interaction suite went from 64 checks to 46 and gained three that were missing: a slot cover held down resets once, a click sinks only its own cap, and WebMSX knows every key of the model. `pnpm verify:all` now checks the TLA+ models itself.
+- Drop checks that repeated another, read private state or could not fail. The offline interaction suite went from 64 checks to 46, and each rewritten one was seen to fail on a planted fault. It now also notices a held slot cover that resets more than once, a click that sinks the wrong cap and a key WebMSX does not know. `pnpm verify:all` checks the TLA+ models itself.
 
 ### Fixed
 

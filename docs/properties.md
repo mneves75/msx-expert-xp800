@@ -33,9 +33,9 @@ prototype lookup. Both the matrix and the printable characters are now looked up
   ownership and shortcut focus, sticky sheet controls, notices, slot refusal, ROM size,
   shadow refresh, startup failure, WebGL restoration and fallback. These are selected
   scenarios. Layout and timing checks do not exhaust devices or event schedules.
-- A check stays only if a planted fault makes it fail. Code with a cognitive complexity of 5
-  or less in [cccc](https://github.com/moznion/cccc) has no test of its own, unless it holds a
-  regular expression.
+- A new or rewritten check counts once a planted fault has made it fail. Code with a cognitive
+  complexity of 5 or less in [cccc](https://github.com/moznion/cccc) has no test of its own,
+  unless it holds a regular expression.
 - Header and capture guard tests use malformed inputs. Release guard tests exercise
   environment selection, preview routing and decision validation. Dependency advisories
   require a current audit. CI deadlines require a software-rendered run.
