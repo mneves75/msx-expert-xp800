@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import { packLights } from './tools/pack-lights.mjs'
+import { dropUnusedBranches, findUnusedCode, wordsOf } from './tools/shrink.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string
@@ -102,6 +103,12 @@ const THREE_MODULE_STUBS = new Map<string, string>([
   ['Loader.js', 'export class Loader {}'],
   ['LoadingManager.js', 'export class LoadingManager {} export const DefaultLoadingManager = {}'],
 ])
+
+// The browser checks reach into `window.__msx`, so what they call is in use too.
+const toolsDir = new URL('./tools/', import.meta.url)
+const toolSources = readdirSync(toolsDir)
+  .filter((name) => name.endsWith('.mjs'))
+  .map((name) => readFileSync(new URL(name, toolsDir), 'utf8'))
 
 const VIRTUAL_PREFIX = '\0msx-stub:'
 
@@ -216,10 +223,25 @@ export default defineConfig({
           (id.includes('/n8ao/src/') && id.endsWith('.js'))
         ) {
           return source.replace(/\/\* glsl \*\/\s*`([\s\S]*?)`/g, (_, body: string) => {
-            return '`\n' + minifyGlslBody(body) + '\n`'
+            return '`\n' + dropUnusedBranches(minifyGlslBody(body)) + '\n`'
           })
         }
         return null
+      },
+    },
+    {
+      name: 'drop-unused-code',
+      apply: 'build',
+      renderChunk(code, chunk, _options, { chunks }) {
+        const others = Object.values(chunks).filter(({ fileName }) => fileName !== chunk.fileName)
+        const elsewhere = others.flatMap(({ modules }) => Object.values(modules).map((module) => module.code ?? ''))
+        let kept = ''
+        let at = 0
+        for (const { start, end } of findUnusedCode(this.parse(code), wordsOf([...elsewhere, ...toolSources].join('\n')))) {
+          kept += code.slice(at, start)
+          at = end
+        }
+        return { code: kept + code.slice(at), map: null }
       },
     },
     {
