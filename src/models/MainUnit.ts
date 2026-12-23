@@ -1926,8 +1926,7 @@ async function addDecals(
   const panel = PANEL_OPENING
   await addDecal(root, {
     name: 'fascia', draw: drawFasciaPanel,
-    // A 6.6:1 canvas on a 5.0:1 face: this lettering renders 1.3× taller than it is drawn.
-    px: [2560, 390],
+    px: [2560, 516],
     width: panel.w, height: panel.h, position: [panel.cx, panel.cy, Z_FASCIA_FRONT + mm(0.12)],
     roughness: 0.66, relief: 2.4,
   })

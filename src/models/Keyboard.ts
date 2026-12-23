@@ -715,16 +715,16 @@ function drawKeyLegend(ctx: CanvasRenderingContext2D, w: number, h: number, { co
 }
 
 /**
- * Seta em L do Enter: silhueta vazada que ocupa quase toda a haste do L, como na foto. Sobe
- * pela direita, dobra e aponta para a esquerda.
+ * Seta do Enter: haste longa e fina à direita, ponta pequena à esquerda, só o contorno. Eixos
+ * do traço em frações da face, medidos na foto dentro da parte alta do L (que começa em 0,33).
  */
 function drawEnterArrow(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const path = [
-    [0.68, 0.25], [0.84, 0.25], [0.84, 0.78], [0.46, 0.78], [0.46, 0.93],
-    [0.24, 0.665], [0.46, 0.4], [0.46, 0.55], [0.68, 0.55],
+    [0.788, 0.198], [0.853, 0.198], [0.853, 0.766], [0.623, 0.766], [0.623, 0.804],
+    [0.485, 0.74], [0.623, 0.68], [0.623, 0.715], [0.788, 0.715],
   ] as const
   ctx.filter = 'blur(0.4px)'
-  ctx.lineWidth = Math.max(1.2, h * 0.022)
+  ctx.lineWidth = h * 0.0153
   ctx.lineJoin = 'miter'
   ctx.beginPath()
   // Num traçado vazio, o primeiro `lineTo` vale por um `moveTo`.
