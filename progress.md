@@ -1,4 +1,17 @@
-# XP-800 field notes · 2026-12-19
+# XP-800 field notes · 2026-12-23
+
+## First visits, one screen route and fewer checks · v0.7.0
+
+[Measurements](docs/performance.md) · [State machines](docs/state-machines.md) · [Verification ledger](tests.json)
+
+- PR #28 (`72dada6`): the interaction checks drive the production build on a smaller drawing buffer. CI's machine job fell from 366 s to 74 s and its interface job from 134 s to 77 s, each pair on one runner. Animation now keeps real time down to 4 fps instead of 15.
+- PR #29 (`32c4cf2`): boot links the 52 shader programs that frames use instead of 79, while the scene is still being built. A first visit fell from 16.7 s to 3.8 s. The times published before were repeat visits, which hid this. `--cold-shaders` measures a first one.
+- PR #30 (`3f7f981`): the game probe judges a turn by where the ship ends up, not by one picture taken in between.
+- PR #31 (`e77520f`): `tools/shrink.mjs` drops class members that nothing calls and shader branches that no material turns on. `public/_headers` asks Cloudflare for Brotli on hashed assets.
+- PR #32 (`cb2675d`): 41% less source and one route from BASIC or WebMSX to the tube. Fixed the blurred BASIC text, the stretched front lettering, the arrow on the Enter key and a BASIC prompt that did not come back. The rewritten picture was compared frame by frame with the old one.
+- PR #33 (`68244d5`): 64 interaction checks became 46 and the physics tool went away. Each rewritten check had to fail on a planted fault first. Two of the first rewrites did not, and were corrected. A fault in the `HudState` model showed that no invariant looked at the keyboard focus. One does now.
+- Not reached: half the transfer and half the source, counted from 0.6.0. The page files are 18% smaller and the source 41%. Three.js is 57% of the script that remains and the models are 18%.
+- Version 0.6.0 has no entry here. Its changes are in the [changelog](CHANGELOG.md).
 
 ## Optimization, formal verification & modern web · v0.5.0
 

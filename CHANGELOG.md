@@ -6,10 +6,12 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-23
+
 ### Changed
 
 - Open the page about four times sooner on a first visit, when the browser has compiled none of its shaders yet. Boot used to compile many programs that no frame used, one at a time, after building the scene. It now asks for exactly the ones frames need while the scene is still being built. Turning the camera afterwards no longer compiles anything.
-- Download 18% less. The page's own files fell from 278,795 to 228,607 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,167 lines without changing the picture.
+- Download 18% less. The page's own files fell from 278,795 to 228,417 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,013 lines without changing the picture.
 - Use 11 to 25% less graphics memory, depending on the screen and the quality level.
 - Restart the machine when a second cartridge goes in while a game runs, as ejecting one already did. The emulator no longer starts by itself while it is out of sight, and the tube stops drawing once it is off and cold.
 - Clear the BASIC program when the power goes off, and accept `let` in lowercase.

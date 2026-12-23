@@ -1,6 +1,6 @@
 # Startup, transfer and frame pacing
 
-## First visits after 0.6.0
+## First visits in 0.7.0
 
 A browser and its operating system keep compiled shaders, so the `__msxReady` times in the
 older sections below are **repeat visits**. On a first visit the shader compiler decides how
@@ -11,7 +11,7 @@ Median and range of five pairs, both builds in turn, a new Chrome process each t
 2026-12-23. Other work kept the Mac busy (load average 40–66 on 18 cores), so an idle
 machine is faster. Under a load of 540–1,000 the ratios were the same or better.
 
-| Until `__msxReady` | 0.6.0 (`95b6559`) | After | Change |
+| Until `__msxReady` | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
 | First visit, 1440×900 | 16.7 s (14.3–20.2) | 3.8 s (2.8–4.2) | 4.4× |
 | — main thread blocked by GL calls | 15.0 s | 0.5 s | 29× |
@@ -19,6 +19,8 @@ machine is faster. Under a load of 540–1,000 the ratios were the same or bette
 | First visit, 390×844 phone emulation | 18.4 s (16.4–21.4) | 4.1 s (4.0–4.8) | 4.5× |
 | Repeat visit, 1440×900 | 2.1 s (2.0–9.7) | 1.7 s (1.6–1.7) | 1.3× |
 
+- The release build, measured again under a load of 517–612, kept the ratio: 34.6 s
+  (31.8–36.4) for 0.6.0 and 7.0 s (6.7–12.9) for 0.7.0 at 1440×900, four pairs in turn.
 - Boot linked 79 programs, one at a time and after building the scene. No frame used 29 of
   them, because they were for the canvas or for a scene without its last light. It now links
   52, in parallel, while the scene is still being built: 45 for the frames, 5 that draw the
@@ -36,21 +38,21 @@ machine is faster. Under a load of 540–1,000 the ratios were the same or bette
   pairs at phone size gave 13–15 s against more than 90 s. Once its shader cache was warm, a
   visit took 2.6–2.9 s instead of 3.8–4.7 s.
 
-## Code size after 0.6.0
+## Code size in 0.7.0
 
 Bytes of the built files, packed locally at the levels the edge uses:
 
-| | 0.6.0 (`95b6559`) | After | Change |
+| | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
-| TypeScript in `src`, lines | 29,044 | 17,167 | −40.9% |
-| Entry script, unpacked | 879,332 | 698,970 | −20.5% |
-| — zstd, what Chrome gets | 252,248 | 210,726 | −16.5% |
-| — gzip | 243,870 | 204,243 | −16.2% |
-| — Brotli 5 | 226,876 | 190,059 | −16.2% |
+| TypeScript in `src`, lines | 29,044 | 17,013 | −41.4% |
+| Entry script, unpacked | 879,332 | 698,386 | −20.6% |
+| — zstd, what Chrome gets | 252,248 | 210,537 | −16.5% |
+| — gzip | 243,870 | 204,077 | −16.3% |
+| — Brotli 5 | 226,876 | 189,741 | −16.4% |
 | Emulator chunk, unpacked | 57,900 | 28,915 | −50.1% |
-| — zstd | 20,806 | 12,114 | −41.8% |
-| All four files, zstd | 278,795 | 228,607 | −18.0% |
-| All four files, Brotli 5 | 250,743 | 206,179 | −17.8% |
+| — zstd | 20,806 | 12,115 | −41.8% |
+| All four files, zstd | 278,795 | 228,417 | −18.1% |
+| All four files, Brotli 5 | 250,743 | 205,861 | −17.9% |
 
 - The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
   shader string, so it kept both. `tools/shrink.mjs` removes them: 6% of the entry script.
@@ -67,11 +69,11 @@ Bytes of the built files, packed locally at the levels the edge uses:
   errors unreadable: mangling private property names saves 0.5 kB, and shortening names
   inside shaders saves 2.3 kB.
 
-## Graphics memory after 0.6.0
+## Graphics memory in 0.7.0
 
 Textures, buffers and render targets the page asks WebGL for, tube on:
 
-| | 0.6.0 (`95b6559`) | After | Change |
+| | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
 | 2560×1440, full quality | 1,047 MB | 888 MB | −15% |
 | 1920×1080, full quality | 735 MB | 641 MB | −13% |
@@ -83,14 +85,14 @@ The effects share two full-size targets instead of owning some each, and changin
 gives the other chain's targets back. Most of what remains is the 4× multisampled scene, the
 half-float targets and the lettering with its mipmaps.
 
-## Verification time after 0.6.0
+## Verification time in 0.7.0
 
 CI renders with SwiftShader on four shared cores, so frame cost and simulated time per
 frame decide how long the interaction checks take. Each row ran both versions back to back
 on one GitHub runner (2026-12-22), because runner hardware alone moved the same job by
 1.5×.
 
-| `pnpm verify:all --ci-group` | `95b6559` | After | Change |
+| `pnpm verify:all --ci-group` | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
 | `machine`, EPYC 7763 | 366 s | 73, 74 s | 5.0× |
 | `interface`, Xeon 8370C | 133, 134 s | 76, 78 s | 1.7× |

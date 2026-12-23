@@ -1,50 +1,51 @@
 {
-  "version": "0.5.0",
-  "baseline": "944aac4",
-  "date": "2026-12-19",
+  "version": "0.7.0",
+  "baseline": "95b6559",
+  "date": "2026-12-23",
   "browser": "Installed Chrome via Playwright",
-  "wireAndStartup": {
-    "baselineCombinedBytes": 396481,
-    "candidateCombinedBytes": 305766,
-    "receivedBytes": 303215,
-    "sentBytes": 2551,
-    "deltaPercent": -22.9,
-    "requests": [7, 4],
-    "msxReadyMedianMs": [1462.7, 1366.7],
-    "msxReadyP95Ms": [1477.5, 1400.7],
-    "fcpMedianMs": [36, 40],
-    "powerOnMeanMs": [4.391, 4.401],
-    "powerOnP95Ms": [10.4, 7.4],
-    "worstPoseMae": 0.3511,
-    "vendorFloorNote": "three@0.187.0 + LTC (~176 kB gz) and postprocessing@6.39.6 + n8ao@2.1.2 + core (~64 kB gz) create an irreducible ~240 kB gz floor without replacing libraries."
+  "firstVisit": {
+    "command": "node tools/bench-load.mjs --cold-shaders",
+    "unit": "ms until __msxReady, median, baseline then candidate",
+    "desktop1440x900": [16700, 3800],
+    "phone390x844": [18400, 4100],
+    "repeatVisit1440x900": [2100, 1700],
+    "pairs": 5,
+    "hostLoadAverage": "40-66 on 18 cores",
+    "releaseBuildUnderLoad517to612": [34600, 7000],
+    "shaderProgramsLinked": [79, 52]
+  },
+  "size": {
+    "unit": "bytes, baseline then candidate",
+    "allFilesZstd": [278795, 228417],
+    "allFilesBrotli5": [250743, 205861],
+    "entryZstd": [252248, 210537],
+    "emulatorZstd": [20806, 12115],
+    "sourceLines": [29044, 17013]
   },
   "formalModels": {
     "checker": "everystate 0.4.13",
     "models": 6,
-    "negativeControlsPassed": 6,
     "items": [
       "AdaptiveQuality.tla (208 generated / 32 distinct)",
-      "EngineLifecycle.tla (28 generated / 10 distinct)",
+      "EngineLifecycle.tla (51 generated / 19 distinct)",
       "HudState.tla (41 generated / 11 distinct)",
       "InputOwnership.tla (34 generated / 9 distinct)",
-      "InteractionLifecycle.tla (738 generated / 199 distinct)",
-      "ScreenRoute.tla (1318 generated / 301 distinct)"
+      "InteractionLifecycle.tla (2929 generated / 558 distinct)",
+      "ScreenRoute.tla (7129 generated / 1074 distinct)"
     ]
   },
   "checks": [
-    { "command": "pnpm audit --audit-level moderate", "result": "pass", "vulnerabilities": 0 },
-    { "command": "pnpm verify:formal", "result": "pass", "models": 6 },
-    { "command": "node --test tools/guards.test.mjs", "result": "pass", "passed": 6 },
-    { "command": "pnpm test:release", "result": "pass" },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "durationSec": 46.259, "previousDurationSec": 51.858, "keymap": 108, "routes": 14, "textures": 9, "physics": 24, "distShaderSmoke": "pass", "interactions": 63 },
-    { "command": "MSX_SOFTWARE_RENDERER=1 MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "durationSec": 536, "interactions": 63 },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "durationSec": 73.97, "interactions": 63, "gameProbe": 12 },
+    { "command": "pnpm audit --audit-level low", "result": "pass", "vulnerabilities": 0 },
+    { "command": "pnpm test:release", "result": "pass", "passed": 100 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 46, "models": 6, "guards": 7, "keys": 89, "routeSteps": 12000, "textures": 7 },
+    { "command": "GitHub Actions, software renderer", "result": "pass", "jobSeconds": { "machine": 60, "interface": 60 } },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 48, "gameProbe": 11 },
     { "command": "node tools/layout-audit.mjs", "result": "pass", "viewports": ["1440x900", "390x844", "320x640"], "shifts": 0, "moves": 0 },
-    { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15, "worstMaeVsBaseline": 0.3511 }
+    { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15 }
   ],
   "limits": [
-    "50% gzip wire-byte reduction (<198,240 B) is bounded by the ~240 kB gz Three/postprocessing/n8ao vendor floor.",
-    "50% LOC reduction is bounded by procedural geometry/decal code and preserved provenance comments.",
-    "Physical phones, Safari, and blind photographic comparisons were not tested."
+    "Half the transfer and half the source of 0.6.0 were not reached: 18% fewer bytes and 41% fewer lines.",
+    "Safari, physical phones and blind photographic comparisons were not tested. WebKit was measured with Playwright's build.",
+    "The formal models and the release guard tests run locally and in the release gates, not in CI."
   ]
 }
