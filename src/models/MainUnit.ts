@@ -502,28 +502,6 @@ function msxLogotype(ctx: CanvasRenderingContext2D, cx: number, baseline: number
   ctx.restore()
 }
 
-/** Soft grey haze: settled dust, finger smudges, general 41-year-old grime. */
-function dustBlob(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  alpha: number,
-): void {
-  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry))
-  g.addColorStop(0, `rgba(196,188,172,${alpha})`)
-  g.addColorStop(1, 'rgba(196,188,172,0)')
-  ctx.save()
-  ctx.translate(cx, cy)
-  ctx.scale(1, ry / Math.max(rx, 1e-3))
-  ctx.fillStyle = g
-  ctx.beginPath()
-  ctx.arc(0, 0, Math.max(rx, ry), 0, Math.PI * 2)
-  ctx.fill()
-  ctx.restore()
-}
-
 // ---------------------------------------------------------------------------
 // Decal artwork — front
 // ---------------------------------------------------------------------------
@@ -559,26 +537,15 @@ function microLegend(
   }
 }
 
-/**
- * The black insert panel: the `⊚gradiente  PERSONAL COMPUTER` lockup hard against the lid
- * seam, plus the grime along the seam and the bottom rail.
- */
+/** The black insert panel: the `⊚gradiente  PERSONAL COMPUTER` lockup hard against the lid seam. */
 function drawFasciaPanel(ctx: CanvasRenderingContext2D, w: number): void {
   const s = w / (PANEL_R_MM - 1.6) // px per mm
-  const rng = createRng(0x4c1d77)
   const baseline = 9.6 * s
   const badgeW = gradienteBadge(ctx, 9 * s, baseline, 4.6 * s)
   // Reference: starts ~0.5 em of cap height after the wordmark, set far tighter than default.
   drawText(ctx, 'PERSONAL COMPUTER', 9 * s + badgeW + 2.3 * s, baseline - 0.3 * s, {
     size: 2.5 * s, weight: '600', tracking: 0.34 * s, condense: 0.8,
   })
-
-  for (let i = 0; i < 26; i++) {
-    dustBlob(ctx, (i / 25) * w, 0.8 * s, 22 + rng() * 40, 1.4 * s, 0.02)
-  }
-  for (let i = 0; i < 14; i++) {
-    dustBlob(ctx, (i / 13) * w, 58 * s, 26 + rng() * 40, 1.6 * s, 0.016)
-  }
 }
 
 /** Glossy POWER strip: the legend, small and left of centre, and its secondary line beneath. */
@@ -644,8 +611,6 @@ function drawRecess(ctx: CanvasRenderingContext2D, w: number): void {
 function drawCoverFace(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const s = w / 106 // px per mm
   msxLogotype(ctx, 56 * s, h * 0.62, 4.0 * s)
-  // A cover pushed a few thousand times picks up finger grime along the lip.
-  dustBlob(ctx, 53 * s, h * 0.92, w * 0.42, 2.4 * s, 0.02)
 }
 
 /**
@@ -693,9 +658,6 @@ function drawTopWear(ctx: CanvasRenderingContext2D, w: number, h: number): void 
   microLegend(ctx, sw * 0.44, sh * 0.34, sw * 0.66, sh * 0.16, rnd)
   microLegend(ctx, sw * 0.42, sh * 0.62, sw * 0.58, sh * 0.14, rnd)
   ctx.restore()
-
-  // Dust settled against the sticker's raised edges.
-  dustBlob(ctx, sx + sw * 0.5, sy + sh + 1.5, sw * 0.55, 3, 0.03)
 }
 
 // ---------------------------------------------------------------------------

@@ -49,8 +49,6 @@ export interface InteractionsState {
   readonly xray: boolean
   readonly autoRotate: boolean
   readonly emulator: 'webmsx' | 'procedural' | null
-  /** pt-BR label of the part under the cursor, or `null`. */
-  readonly hovered: string | null
   /** Transient pt-BR message. */
   readonly note: string | null
   /** Present only when `note` is a failure — the HUD colours it as an alert. */
@@ -61,7 +59,7 @@ export interface InteractionsState {
 export const LOCAL_ROM_MAX_BYTES = 2 * 1024 * 1024
 
 /** `main.ts` registers this object as a scene module; the HUD and the touch pad call it. */
-export type { Interactions as InteractionsHandle, Interactions as InteractionsModule }
+export type { Interactions }
 
 declare global {
   interface Window {
@@ -329,7 +327,6 @@ class Interactions implements SceneModule {
 
   // State + subscribers.
   private autoRotate: boolean
-  private hovered: string | null = null
   private note: { readonly text: string; readonly isError: boolean } | null = null
   private noteTimer = 0
   private readonly listeners = new Set<(state: InteractionsState) => void>()
@@ -521,11 +518,9 @@ class Interactions implements SceneModule {
   private onHover(hit: PickHit | null): void {
     // Trocar de alvo muda realce e dica sem deixar mola ativa quando o fade já está saturado.
     this.markVisualDirty()
-    this.hovered = hit && this.labelFor(hit)
     this.setHighlight(hit)
     const onCover = hit?.partId === 'slot-a-cover' || hit?.partId === 'slot-b-cover'
     this.hoveredCover = onCover ? slotOf(hit.partId) : null
-    this.publish()
   }
 
   private onPress(hit: PickHit): void {
@@ -1305,7 +1300,6 @@ class Interactions implements SceneModule {
       xray: this.xrayOn,
       autoRotate: this.autoRotate,
       emulator: this.emulator,
-      hovered: this.hovered,
       note: this.note?.text ?? null,
       // Present only when it is real: the HUD keys its alert colour off the field, not its value.
       ...(this.note?.isError && { error: this.note.text }),

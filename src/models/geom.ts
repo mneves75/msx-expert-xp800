@@ -2,10 +2,6 @@ import {
   BufferAttribute,
   type BufferGeometry,
   CanvasTexture,
-  ClampToEdgeWrapping,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  NoColorSpace,
   Path,
   SRGBColorSpace,
   Shape,
@@ -26,21 +22,11 @@ export function makeCanvas(width: number, height: number, label = 'geom'): Canva
   return { canvas, ctx }
 }
 
-export function texFromCanvas(
-  canvas: HTMLCanvasElement,
-  srgb: boolean,
-  anisotropy = 8,
-): CanvasTexture {
-  const t = new CanvasTexture(canvas)
-  t.colorSpace = srgb ? SRGBColorSpace : NoColorSpace
-  t.wrapS = ClampToEdgeWrapping
-  t.wrapT = ClampToEdgeWrapping
-  t.magFilter = LinearFilter
-  t.minFilter = LinearMipmapLinearFilter
-  t.generateMipmaps = true
-  t.anisotropy = anisotropy
-  t.needsUpdate = true
-  return t
+export function texFromCanvas(canvas: HTMLCanvasElement, srgb: boolean): CanvasTexture {
+  const texture = new CanvasTexture(canvas)
+  if (srgb) texture.colorSpace = SRGBColorSpace
+  texture.anisotropy = 8
+  return texture
 }
 
 export function roundRectPath(

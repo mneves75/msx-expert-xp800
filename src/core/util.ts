@@ -15,6 +15,3 @@ export const smoothstep = (e0: number, e1: number, x: number): number => {
   if (e1 < e0) return 1 - smoothstep(e1, e0, x)
   return smooth01((x - e0) / (e1 - e0))
 }
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null

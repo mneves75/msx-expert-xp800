@@ -2,7 +2,7 @@ import './hud.css'
 import { ariaKeyshortcuts, formatShortcut } from '@ui-sdk/core/shortcuts'
 import {
   LOCAL_ROM_MAX_BYTES,
-  type InteractionsHandle,
+  type Interactions,
   type InteractionsState,
   type SlotId,
 } from '../interaction/Interactions'
@@ -217,7 +217,7 @@ class Hud {
   private readonly announcer = el('p', { class: 'hud__sr', role: 'status', 'aria-live': 'polite' })
   private readonly touch: TouchControls
 
-  constructor(private readonly interactions: InteractionsHandle) {
+  constructor(private readonly interactions: Interactions) {
     this.state = interactions.getState()
     this.slots = { A: this.buildSlot('A'), B: this.buildSlot('B') }
     this.console = this.buildConsole()
@@ -629,7 +629,7 @@ class Hud {
 }
 
 /** Build the HUD over the interaction module and expose its handle to capture tools. */
-export function createHud(interactions: InteractionsHandle): Hud {
+export function createHud(interactions: Interactions): Hud {
   const hud = new Hud(interactions)
   window.__msxHud = hud
   return hud

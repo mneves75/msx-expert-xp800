@@ -8,7 +8,7 @@ import { lightingModule } from './core/Lighting'
 import { createMaterialLibrary } from './core/Materials'
 import { PostFX } from './core/PostFX'
 import { Warmup } from './core/warmup'
-import { createInteractions, type InteractionsModule } from './interaction/Interactions'
+import { createInteractions, type Interactions } from './interaction/Interactions'
 import { CartridgeModule } from './models/Cartridge'
 import { crtMonitorModule } from './models/CrtMonitor'
 import { deskModule } from './models/Desk'
@@ -37,7 +37,7 @@ declare global {
       readonly engine: Engine
       readonly cameraRig: CameraRig
       readonly scene: Scene
-      readonly interactions: InteractionsModule
+      readonly interactions: Interactions
       readonly hud: HudHandle
       readonly postFX: PostFX
       /**
