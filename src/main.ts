@@ -295,7 +295,7 @@ async function bootstrap(): Promise<void> {
     return
   }
 
-  const engine = new Engine({ container })
+  const engine = new Engine(container)
   let materials: ManagedMaterialLibrary
   try {
     materials = createMaterialLibrary(engine.renderer)

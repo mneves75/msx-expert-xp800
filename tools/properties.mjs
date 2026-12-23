@@ -198,7 +198,7 @@ export async function verifyProperties(page) {
     let clock = 1000
     window.requestAnimationFrame = () => 0
     performance.now = () => clock
-    const engine = new Engine({ container: host })
+    const engine = new Engine(host)
     try {
       let simulated = 0
       engine.setMaterials({})

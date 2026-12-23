@@ -1,17 +1,11 @@
 import * as THREE from 'three'
 import type { MaterialLibrary, ModuleContext, SceneModule } from './types'
-import { CameraRig, type CameraRigOptions } from './CameraRig'
+import { CameraRig } from './CameraRig'
 
 /**
- * Engine — renderer, scene graph, camera rig, timer, module registry and frame loop.
- *
- * Owns nothing visual. Every piece of the machine arrives as a {@link SceneModule}
- * from `src/models/*`, and lighting / post-processing plug in through
- * {@link Engine.setPipeline}. Module-build policy belongs to the bootstrap caller.
+ * Renderer, scene, camera rig, clock, module registry and frame loop. Owns nothing visual: every
+ * piece of the machine arrives as a {@link SceneModule}, and post-processing as a pipeline.
  */
-
-/** Shadow map resolution every shadow-casting light in the scene should use. */
-export const SHADOW_MAP_SIZE = 2048
 
 /**
  * Rendered frames the loop always presents before it is allowed to sleep. Covers the
@@ -27,17 +21,11 @@ const MAX_DRAWING_BUFFER_PIXELS = 2560 * 1440
  */
 const MAX_FRAME_SECONDS = 1 / 4
 
-/**
- * Anything that can take over presentation from `renderer.render()`.
- *
- * Deliberately structurally compatible with `postprocessing`'s `EffectComposer`
- * (`render(deltaTime?)` + `setSize(width, height)`), so `PostFX.ts` can return a raw
- * composer and it will just work.
- */
-export interface RenderPipeline {
+/** Presents the scene. */
+interface RenderPipeline {
   render(deltaTime: number): void
-  setSize?(width: number, height: number): void
-  dispose?(): void
+  setSize(width: number, height: number): void
+  dispose(): void
 }
 
 /**
@@ -47,31 +35,6 @@ export interface RenderPipeline {
 export interface AppContext extends ModuleContext {
   readonly engine: Engine
   readonly cameraRig: CameraRig
-}
-
-export interface EngineOptions {
-  /** Element the canvas is appended to. Must be sized by CSS. */
-  readonly container: HTMLElement
-  /** Vertical FOV in degrees. Default 30 — a product-photography lens, not a game cam. */
-  readonly fov?: number
-  readonly near?: number
-  readonly far?: number
-  /** devicePixelRatio ceiling. Default 2. */
-  readonly maxPixelRatio?: number
-  readonly toneMapping?: THREE.ToneMapping
-  readonly exposure?: number
-  /**
-   * Default `PCFShadowMap`. three r185 removed `PCFSoftShadowMap` (it silently degrades
-   * to PCF and logs a deprecation), so softness now comes from per-light
-   * `shadow.radius` / `blurSamples`, or from `VSMShadowMap` if the lighting rig opts in.
-   */
-  readonly shadowMapType?: THREE.ShadowMapType
-  readonly cameraRig?: CameraRigOptions
-}
-
-function isLightWithShadow(o: THREE.Object3D): o is THREE.Object3D & { shadow: THREE.LightShadow } {
-  const candidate = o as unknown as { isLight?: unknown; shadow?: unknown }
-  return candidate.isLight === true && typeof candidate.shadow === 'object' && candidate.shadow !== null
 }
 
 /** Report whether the browser can give us a WebGL2 context at all. */
@@ -89,6 +52,17 @@ export function isWebGL2Available(): boolean {
   }
 }
 
+/** A listener that throws must not stop the loop. */
+function notify<A extends unknown[]>(what: string, callbacks: readonly ((...args: A) => void)[], ...args: A): void {
+  for (const callback of callbacks) {
+    try {
+      callback(...args)
+    } catch (error) {
+      console.error(`[Engine] callback de ${what} falhou:`, error)
+    }
+  }
+}
+
 export class Engine {
   readonly renderer: THREE.WebGLRenderer
   readonly scene: THREE.Scene
@@ -97,16 +71,13 @@ export class Engine {
   readonly cameraRig: CameraRig
   readonly container: HTMLElement
 
-  private maxPixelRatio: number
+  /** Permanent devicePixelRatio ceiling. */
+  private maxPixelRatio = 2
   private readonly modules: SceneModule[] = []
   private readonly groups = new Map<SceneModule, THREE.Group>()
-  private readonly pendingRegistrations = new Map<SceneModule, Promise<THREE.Group>>()
-  /** Modules whose `update()` threw — muted so one bad frame does not kill the loop. */
   private readonly mutedUpdates = new Set<SceneModule>()
 
-  private readonly directToneMapping: THREE.ToneMapping
-  private materialLibrary: MaterialLibrary | null = null
-  private cachedContext: AppContext | null = null
+  private appContext: AppContext | null = null
   private pipeline: RenderPipeline | null = null
 
   private rafId = 0
@@ -132,16 +103,11 @@ export class Engine {
   private readonly resizeCallbacks: Array<(w: number, h: number, dpr: number) => void> = []
   private readonly frameCallbacks: Array<(dt: number, elapsed: number, willRender: boolean) => void> = []
 
-  private resizeObserver: ResizeObserver | null = null
   private dprQuery: MediaQueryList | null = null
-  private lifecycleGeneration = 0
   private disposed = false
 
-  constructor(options: EngineOptions) {
-    THREE.ColorManagement.enabled = true
-
-    this.container = options.container
-    this.maxPixelRatio = options.maxPixelRatio ?? 2
+  constructor(container: HTMLElement) {
+    this.container = container
 
     const canvas = document.createElement('canvas')
     canvas.setAttribute('aria-label', 'Cena 3D do Gradiente Expert XP-800')
@@ -149,26 +115,17 @@ export class Engine {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      // Antialiasing is handled downstream by the post-processing chain (SMAA/TAA).
+      // SMAA smooths edges in the post-processing chain.
       antialias: false,
-      alpha: false,
-      stencil: false,
-      depth: true,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: false,
-      failIfMajorPerformanceCaveat: false,
     })
-
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    this.renderer.toneMapping = options.toneMapping ?? THREE.AgXToneMapping
-    this.directToneMapping = this.renderer.toneMapping
+    this.renderer.toneMapping = THREE.AgXToneMapping
     // 0,72 permanece como calibração global: após mudanças posteriores de iluminação,
     // a medição atual é rgb(172,169,162), abaixo do alvo rgb(184,181,172). Exposição 1,0
     // acerta as capas mas superexpõe o conjunto; corrija a distribuição de luz com
     // tune-case/tune-exposure, não este valor isoladamente (SPEC §6, MEMORY).
-    this.renderer.toneMappingExposure = options.exposure ?? 0.72
+    this.renderer.toneMappingExposure = 0.72
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = options.shadowMapType ?? THREE.PCFShadowMap
     // A cena é estática quase sempre, mas com `autoUpdate` o three redesenha o atlas de
     // sombra inteiro TODO quadro — medidos 94 draw calls/quadro (18% do total) parados.
     // Congelado, quem move geometria projetora levanta `shadowMap.needsUpdate` no quadro
@@ -187,16 +144,12 @@ export class Engine {
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color(0x08080a)
 
-    this.camera = new THREE.PerspectiveCamera(
-      options.fov ?? 30,
-      1,
-      options.near ?? 0.01,
-      options.far ?? 60,
-    )
+    // 30° is a product-photography lens, not a game camera.
+    this.camera = new THREE.PerspectiveCamera(30, 1, 0.01, 60)
     this.camera.name = 'camera-principal'
     this.scene.add(this.camera)
 
-    this.cameraRig = new CameraRig(this.camera, canvas, options.cameraRig ?? {})
+    this.cameraRig = new CameraRig(this.camera, canvas)
 
     this.attachResize()
     this.handleResize()
@@ -205,28 +158,16 @@ export class Engine {
   // ── Materials & context ─────────────────────────────────────────────────────
 
   /** Must be called before the first {@link register}. */
-  setMaterials(library: MaterialLibrary): void {
-    this.materialLibrary = library
-    this.cachedContext = null
+  setMaterials(materials: MaterialLibrary): void {
+    const { scene, renderer, camera, cameraRig } = this
+    this.appContext = { scene, renderer, camera, materials, engine: this, cameraRig }
   }
 
   get context(): AppContext {
-    if (!this.materialLibrary) {
-      throw new Error(
-        'Engine: biblioteca de materiais ausente — chame setMaterials() antes de registrar módulos.',
-      )
+    if (!this.appContext) {
+      throw new Error('Engine: biblioteca de materiais ausente — chame setMaterials() antes de registrar módulos.')
     }
-    if (!this.cachedContext) {
-      this.cachedContext = {
-        scene: this.scene,
-        renderer: this.renderer,
-        camera: this.camera,
-        materials: this.materialLibrary,
-        engine: this,
-        cameraRig: this.cameraRig,
-      }
-    }
-    return this.cachedContext
+    return this.appContext
   }
 
   // ── Module registry ─────────────────────────────────────────────────────────
@@ -236,44 +177,23 @@ export class Engine {
    * callers are expected to catch so a single broken module cannot blank the scene.
    */
   async register(module: SceneModule): Promise<THREE.Group> {
-    if (this.disposed) {
-      throw new Error(`Engine: não é possível registrar "${module.name}" após o descarte.`)
+    const refuseIfDisposed = (): void => {
+      if (this.disposed) throw new Error(`Engine: registro de "${module.name}" cancelado pelo descarte.`)
     }
-
-    const existing = this.groups.get(module)
-    if (existing !== undefined) return existing
-
-    const pending = this.pendingRegistrations.get(module)
-    if (pending !== undefined) return pending
-
-    const generation = this.lifecycleGeneration
-    const registration = this.buildAndCommit(module, generation)
-    this.pendingRegistrations.set(module, registration)
-
+    refuseIfDisposed()
+    let group: THREE.Group
     try {
-      return await registration
-    } finally {
-      if (this.pendingRegistrations.get(module) === registration) {
-        this.pendingRegistrations.delete(module)
-      }
+      group = await module.build(this.context)
+      refuseIfDisposed()
+    } catch (error) {
+      this.disposeModule(module)
+      throw error
     }
-  }
-
-  unregister(module: SceneModule): void {
-    const index = this.modules.indexOf(module)
-    const group = this.groups.get(module)
-    if (index === -1 && group === undefined) {
-      this.mutedUpdates.delete(module)
-      return
-    }
-
-    if (index !== -1) this.modules.splice(index, 1)
-    if (group) {
-      this.scene.remove(group)
-      this.groups.delete(module)
-    }
-    this.mutedUpdates.delete(module)
-    this.disposeModule(module)
+    group.name ||= module.name
+    this.scene.add(group)
+    this.modules.push(module)
+    this.groups.set(module, group)
+    return group
   }
 
   get moduleNames(): readonly string[] {
@@ -282,23 +202,11 @@ export class Engine {
 
   // ── Presentation ────────────────────────────────────────────────────────────
 
-  /** Hand presentation to a post-processing pipeline. Pass `null` to render direct. */
-  setPipeline(pipeline: RenderPipeline | null): void {
-    if (this.disposed) {
-      throw new Error('Engine: não é possível instalar um pipeline após o descarte.')
-    }
-    if (pipeline) {
-      const { width, height } = this.viewportSize()
-      pipeline.setSize?.(width, height)
-    } else {
-      this.restoreDirectRendering()
-    }
+  setPipeline(pipeline: RenderPipeline): void {
+    const { width, height } = this.viewportSize()
+    pipeline.setSize(width, height)
     this.pipeline = pipeline
     this.requestRender(2)
-  }
-
-  get renderPipeline(): RenderPipeline | null {
-    return this.pipeline
   }
 
   // ── Lifecycle ───────────────────────────────────────────────────────────────
@@ -371,10 +279,6 @@ export class Engine {
     this.onInterrupted = callback
   }
 
-  get isReady(): boolean {
-    return this.ready
-  }
-
   /** False after an unrecoverable renderer or post-processing failure. */
   get isHealthy(): boolean {
     return !this.renderFailed
@@ -400,15 +304,22 @@ export class Engine {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.lifecycleGeneration += 1
     this.stop()
     this.detachResize()
-    for (const module of [...this.modules].reverse()) this.unregister(module)
+    for (const [module, group] of [...this.groups].reverse()) {
+      this.scene.remove(group)
+      this.disposeModule(module)
+    }
+    this.modules.length = 0
+    this.groups.clear()
     this.cameraRig.dispose()
-    this.disposePipeline(this.pipeline)
+    try {
+      this.pipeline?.dispose()
+    } catch (error) {
+      console.error('[Engine] falha ao descartar o pipeline de renderização:', error)
+    }
     this.pipeline = null
-    this.materialLibrary = null
-    this.cachedContext = null
+    this.appContext = null
     this.readyCallbacks.length = 0
     this.resizeCallbacks.length = 0
     this.frameCallbacks.length = 0
@@ -440,14 +351,7 @@ export class Engine {
     if (this.pendingReady) {
       this.pendingReady = false
       this.ready = true
-      const callbacks = this.readyCallbacks.splice(0, this.readyCallbacks.length)
-      for (const callback of callbacks) {
-        try {
-          callback()
-        } catch (error) {
-          console.error('[Engine] callback de "pronto" falhou:', error)
-        }
-      }
+      notify('"pronto"', this.readyCallbacks.splice(0))
     }
 
     this.timer.update(tickAt)
@@ -460,19 +364,10 @@ export class Engine {
     this.cameraRig.update(dt)
 
     let modulesActive = false
-    for (const module of this.modules) {
-      if (!module.update || this.mutedUpdates.has(module)) continue
-      try {
-        // `false` = assentado; `true`/`undefined` mantêm o quadro (conservador).
-        if (module.update(dt, elapsed) !== false) modulesActive = true
-      } catch (error) {
-        this.mutedUpdates.add(module)
-        console.error(
-          `[Engine] update() do módulo "${module.name}" falhou — silenciado para o resto da sessão:`,
-          error,
-        )
-      }
-    }
+    this.eachModule('update', (module) => {
+      // `false` = assentado; `true`/`undefined` mantêm o quadro (conservador).
+      if (module.update && module.update(dt, elapsed) !== false) modulesActive = true
+    })
 
     const cameraChanged = this.cameraStateChanged()
     const wantsPresentation =
@@ -487,13 +382,7 @@ export class Engine {
       (!this.presentationRateLimited ||
         this.presentationBudgetMs + 0.25 >= TARGET_PRESENTATION_MS)
 
-    for (const callback of this.frameCallbacks) {
-      try {
-        callback(dt, elapsed, present)
-      } catch (error) {
-        console.error('[Engine] callback de frame falhou:', error)
-      }
-    }
+    notify('frame', this.frameCallbacks, dt, elapsed, present)
 
     if (!present) return
     this.presentationBudgetMs = Math.max(0, this.presentationBudgetMs - TARGET_PRESENTATION_MS)
@@ -501,22 +390,10 @@ export class Engine {
     const presentationDt =
       this.presentedAt > 0 ? Math.min((tickAt - this.presentedAt) / 1000, MAX_FRAME_SECONDS) : dt
 
-    for (const module of this.modules) {
-      if (!module.beforeRender || this.mutedUpdates.has(module)) continue
-      try {
-        module.beforeRender(presentationDt, elapsed)
-      } catch (error) {
-        this.mutedUpdates.add(module)
-        console.error(
-          `[Engine] beforeRender() do módulo "${module.name}" falhou — silenciado para o resto da sessão:`,
-          error,
-        )
-      }
-    }
+    this.eachModule('beforeRender', (module) => module.beforeRender?.(presentationDt, elapsed))
 
     try {
-      if (this.pipeline) this.pipeline.render(presentationDt)
-      else this.renderer.render(this.scene, this.camera)
+      this.pipeline?.render(presentationDt)
     } catch (error) {
       this.renderFailed = true
       this.ready = this.pendingReady = false
@@ -531,6 +408,19 @@ export class Engine {
     this.presentedAt = tickAt
     if (cameraChanged) this.commitCameraSnapshot()
     if (this.frames === 1) this.pendingReady = true
+  }
+
+  /** A module that throws is muted, so one bad frame does not kill the loop. */
+  private eachModule(hook: string, run: (module: SceneModule) => void): void {
+    for (const module of this.modules) {
+      if (this.mutedUpdates.has(module)) continue
+      try {
+        run(module)
+      } catch (error) {
+        this.mutedUpdates.add(module)
+        console.error(`[Engine] ${hook}() do módulo "${module.name}" falhou — silenciado para o resto da sessão:`, error)
+      }
+    }
   }
 
   /**
@@ -623,72 +513,36 @@ export class Engine {
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
 
-    this.pipeline?.setSize?.(width, height)
+    this.pipeline?.setSize(width, height)
     // O quadro congelado ficou com o tamanho velho — apresente um fresco.
     this.requestRender(2)
 
-    for (const callback of this.resizeCallbacks) {
-      try {
-        callback(width, height, pixelRatio)
-      } catch (error) {
-        console.error('[Engine] callback de resize falhou:', error)
-      }
-    }
+    notify('resize', this.resizeCallbacks, width, height, pixelRatio)
     this.watchPixelRatio(pixelRatio)
   }
+
+  private readonly resizeObserver = new ResizeObserver(this.handleResize)
 
   private attachResize(): void {
     window.addEventListener('resize', this.handleResize)
     window.addEventListener('orientationchange', this.handleResize)
-    if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(this.handleResize)
-      this.resizeObserver.observe(this.container)
-    }
+    this.resizeObserver.observe(this.container)
   }
 
   private detachResize(): void {
     window.removeEventListener('resize', this.handleResize)
     window.removeEventListener('orientationchange', this.handleResize)
-    this.resizeObserver?.disconnect()
-    this.resizeObserver = null
+    this.resizeObserver.disconnect()
     this.dprQuery?.removeEventListener('change', this.handleResize)
     this.dprQuery = null
   }
 
   /** Catch a window being dragged between a Retina and a non-Retina display. */
   private watchPixelRatio(current: number): void {
-    if (typeof window.matchMedia !== 'function') return
     this.dprQuery?.removeEventListener('change', this.handleResize)
     const query = window.matchMedia(`(resolution: ${window.devicePixelRatio || current}dppx)`)
     query.addEventListener('change', this.handleResize)
     this.dprQuery = query
-  }
-
-  private async buildAndCommit(module: SceneModule, generation: number): Promise<THREE.Group> {
-    let group: THREE.Group | null = null
-    let committed = false
-
-    try {
-      group = await module.build(this.context)
-
-      if (this.disposed || generation !== this.lifecycleGeneration) {
-        throw new Error(`Engine: registro de "${module.name}" cancelado durante o descarte.`)
-      }
-
-      group.name = group.name || module.name
-      this.normalizeShadows(group)
-      this.scene.add(group)
-      this.modules.push(module)
-      this.groups.set(module, group)
-      committed = true
-      return group
-    } catch (error) {
-      if (!committed) {
-        if (group !== null) this.scene.remove(group)
-        this.disposeModule(module)
-      }
-      throw error
-    }
   }
 
   private disposeModule(module: SceneModule): void {
@@ -697,30 +551,5 @@ export class Engine {
     } catch (error) {
       console.error(`[Engine] falha ao descartar o módulo "${module.name}":`, error)
     }
-  }
-
-  private disposePipeline(pipeline: RenderPipeline | null): void {
-    try {
-      pipeline?.dispose?.()
-    } catch (error) {
-      console.error('[Engine] falha ao descartar o pipeline de renderização:', error)
-    }
-  }
-
-  private restoreDirectRendering(): void {
-    this.renderer.toneMapping = this.directToneMapping
-    this.renderer.setRenderTarget(null)
-  }
-
-  /**
-   * Enforce the project shadow budget on lights a module forgot to configure. Only
-   * upgrades lights still sitting on three's 512² default — a deliberate choice is kept.
-   */
-  private normalizeShadows(root: THREE.Object3D): void {
-    root.traverse((child) => {
-      if (!isLightWithShadow(child)) return
-      const size = child.shadow.mapSize
-      if (size.width <= 512 && size.height <= 512) size.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE)
-    })
   }
 }
