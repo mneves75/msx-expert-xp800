@@ -4,6 +4,8 @@
  */
 :root {
   color-scheme: dark;
+  /* O iPhone deitado aumentava os textos mais largos do painel e deixava os outros. */
+  -webkit-text-size-adjust: 100%;
 }
 
 * {

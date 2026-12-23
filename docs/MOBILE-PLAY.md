@@ -60,13 +60,23 @@ fall short of that evidence. The app adds no tracking or ads.
 
 ## Limits and follow-up
 
-An early exploratory touch run reached the title but missed the start. A traced
-replay and the end-to-end probe reached the field. The probe deliberately waits
-two seconds after a stable title. That leaves very early input unproven. Do not
-queue a blind restart across the splash, which could start a second game after death.
+An early exploratory touch run reached the title but missed the start. Since 0.7.0
+a key stays down until the machine has read it, and the probe starts the game as
+soon as the title shows. Do not queue a blind restart across the splash, which
+could start a second game after death.
 
-Desktop Chrome touch emulation cannot settle thumb comfort, Safari safe-area
-behavior or sustained thermal performance. Check a small phone and a tablet with
+On 2026-12-23 the page ran in Mobile Safari, on an iPhone 17 simulator with iOS
+27.3: the game by touch, both orientations, orbit and pinch, typing on the 3D keys,
+a cartridge from the Files app with its sound, and leaving Safari and returning.
+That found four faults Chrome's touch emulation hides. The panel did not scroll,
+because iOS scrolls only a box that takes touches itself. The file picker greyed
+out every cartridge. In landscape, iOS enlarged part of the panel's text, and the
+strip it reserves at the bottom pushed the panel button against the red key. A
+drag or pinch that starts on the glass belongs to the glass, on every device, and
+does not move the camera.
+
+A simulator cannot settle thumb comfort, speed or sustained thermal performance.
+Check a small phone and a tablet with
 first-time players before making a usability claim. Watch whether a player can
 turn before the first wall and recover after rotating. No frame-rate gain or
 photographic equivalence is claimed. The overhead pose still hides the rear

@@ -317,10 +317,11 @@ class Hud {
 
   private buildCartridges(): HTMLElement {
     const stack = el('div', { class: 'hud__stack' }, this.slots.A.row, this.slots.B.row)
-    // Input de arquivo escondido atrás de um botão normal.
+    // Input de arquivo escondido atrás de um botão normal. O iOS não conhece estas extensões e
+    // só deixa escolher o arquivo por causa do tipo genérico.
     const input = el('input', {
       type: 'file',
-      accept: '.rom,.bin,.mx1,.mx2',
+      accept: '.rom,.bin,.mx1,.mx2,application/octet-stream',
       'aria-label': TXT.loadRom,
       hidden: '',
     })

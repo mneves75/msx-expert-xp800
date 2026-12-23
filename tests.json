@@ -15,15 +15,17 @@
     "macosWebKit1280x720": [19900, 3400],
     "macosWebKitRepeatVisit": [1900, 1700],
     "macosWebKitPairs": 3,
+    "mobileSafariSimulator": [31000, 9200],
+    "mobileSafariSimulatorPairs": 3,
     "shaderProgramsLinked": [79, 52]
   },
   "size": {
     "unit": "bytes, baseline then candidate",
-    "allFilesZstd": [278795, 228642],
-    "allFilesBrotli5": [250743, 206042],
-    "entryZstd": [252248, 210553],
-    "emulatorZstd": [20806, 12302],
-    "sourceLines": [29044, 17047]
+    "allFilesZstd": [278795, 228686],
+    "allFilesBrotli5": [250743, 206084],
+    "entryZstd": [252248, 210572],
+    "emulatorZstd": [20806, 12301],
+    "sourceLines": [29044, 17048]
   },
   "quickTaps": {
     "unit": "registered by the real WebMSX of sent, fixed 50 ms hold then candidate",
@@ -55,7 +57,7 @@
   ],
   "limits": [
     "Half the transfer and half the source of 0.6.0 were not reached: 18% fewer bytes and 41% fewer lines.",
-    "The Safari app, physical phones and blind photographic comparisons were not tested. Safari's engine was, in a window on the WebKit of macOS 27.4.",
+    "Physical phones, the Safari app of macOS and blind photographic comparisons were not tested. Mobile Safari was, in the iOS 27.3 simulator, and Safari's engine in a window on the WebKit of macOS 27.4.",
     "The formal models and the release guard tests run locally and in the release gates, not in CI."
   ]
 }

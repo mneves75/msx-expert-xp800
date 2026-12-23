@@ -57,8 +57,9 @@ the release checkout and retain both files unchanged with the release evidence.
   the application's fixed emulator configuration. ROM files are limited to 2 MB before
   their contents are read, and archives are refused.
 - What WebMSX adds to the page is inert. It takes no focus, keys or clicks, and only
-  `WebMsxBridge` speaks to the emulated machine. Safari starts sound only during a gesture,
-  so the bridge tells it that one happened, but not which.
+  `WebMsxBridge` speaks to the emulated machine, apart from a connected gamepad, which
+  WebMSX reads itself. Safari starts sound only during a gesture, so the bridge tells it
+  that one happened, but not which.
 
 ## Verification
 
