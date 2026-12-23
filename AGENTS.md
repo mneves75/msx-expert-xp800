@@ -55,12 +55,13 @@ Each boundary protects a deliberate decision; violating one is not cleanup.
 
 ## Stack and conventions
 
-Stack: `three@0.187.0`, direct Three.js WebGL2 post-processing passes (`src/core/PostFX.ts`,
-no `postprocessing` package), Vite 8 (rolldown; build prunes `three/src/Three.js`, unused
-shader chunks, and packs lighting tables; `emulator` stays lazy), and strict TypeScript
-with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. No `any`; use `unknown`
-plus guards. Use pnpm only. Run Wrangler under Node, never Bun, which hangs after its
-first Cloudflare API call.
+Stack: `three@0.187.0`, direct Three.js WebGL2 post-processing passes
+(`src/core/PostFX.ts`, no `postprocessing` package), Vite 8 (rolldown; the build drops
+unused Three modules, class members nothing calls and shader branches no material turns
+on, and packs lighting tables; `emulator` stays lazy), and strict TypeScript with
+`noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. No `any`; use `unknown` plus
+guards. Use pnpm only. Run Wrangler under Node, never Bun, which hangs after its first
+Cloudflare API call.
 
 `Engine` composes `SceneModule`s from `src/core/types.ts`. Physical models share contracts
 and `MaterialLibrary`; the interaction layer coordinates their explicit control APIs.
@@ -75,6 +76,10 @@ Three links a different program for each set of lights, material features and ki
 target, so an earlier request, or one for the canvas, compiles programs no frame uses.
 Check I36 fails when boot links an unused program or misses a needed one. Every program
 delays a first visit, so give a new material the features of an existing one.
+`tools/shrink.mjs` deletes code by name. A member counts as used only if the bundle or a file
+in `tools/` mentions it, so one you call only from a browser console is gone in production.
+Before a material turns on another Three feature, take its switch out of
+`UNUSED_SHADER_FEATURES`. Check I37 fails until you do: the shader would draw a wrong picture.
 `yieldToMain` must not use `scheduler.yield()`, which resumes ahead of the timers the
 warm-up depends on.
 When changing Three or N8AO, check the coefficient round trip during build, confirm the

@@ -112,6 +112,13 @@ function definedMember(node) {
   return isMember && /^(FunctionExpression|ArrowFunctionExpression|Identifier)$/.test(right.type) ? left.property.name : undefined
 }
 
+/** Whether `node` reads a member such as `part['on' + name]`, which hides what it uses. */
+function buildsName({ type, computed, property }) {
+  if (type !== 'MemberExpression' || !computed) return false
+  if (property.type === 'TemplateLiteral') return property.expressions.length > 0
+  return property.type === 'BinaryExpression' && [property.left, property.right].some(({ value }) => typeof value === 'string')
+}
+
 /**
  * Finds the methods whose name no reachable code mentions, not even inside a string. `mentioned`
  * holds the words that code outside this chunk uses. The minifier then drops what only they used.
@@ -134,6 +141,7 @@ export function findUnusedMembers(program, mentioned) {
       waiting.set(name, [...(waiting.get(name) ?? []), node])
       return
     }
+    if (buildsName(node)) throw new Error('A member name is built at run time, so unused members cannot be told apart')
     if (node.type === 'Identifier') reach(node.name)
     else if (node.type === 'Literal' && typeof node.value === 'string') wordsOf(node.value).forEach(reach)
     else if (node.type === 'TemplateElement') wordsOf(node.value.raw).forEach(reach)

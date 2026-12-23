@@ -111,6 +111,9 @@ test('unused members are found by reachability, and anything mentioned in text s
   assert.deepEqual(unused.map(({ name }) => name), ['orphan', 'onlyFromOrphan', 'unusedDraw', 'onlyFromUnused'])
   assert.match(source.slice(unused[0].start, unused[0].end), /^orphan\(\) \{.*\}$/)
   assert.match(source.slice(unused[2].start, unused[2].end), /^this\.unusedDraw = .*\}$/)
+  for (const hidden of ["part['on' + name]()", 'part[`on${name}`]()']) {
+    assert.throws(() => findUnusedMembers(parseAst(hidden), []), /run time/)
+  }
 })
 
 const headerText = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
