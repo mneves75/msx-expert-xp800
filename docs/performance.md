@@ -7,17 +7,17 @@ older sections below are **repeat visits**. On a first visit the shader compiler
 long the page takes. `node tools/bench-load.mjs --cold-shaders` measures that case: it adds
 an invisible constant, different on every run, to each shader.
 
-Both builds in turn, a new Chrome process each time, on 2026-12-22. Another workload kept
-the Mac overloaded (load average 540–1,000 on 18 cores), so the ratios matter here and the
-absolute times are far too high.
+Median and range of five pairs, both builds in turn, a new Chrome process each time, on
+2026-12-23. Other work kept the Mac busy (load average 40–66 on 18 cores), so an idle
+machine is faster. Under a load of 540–1,000 the ratios were the same or better.
 
 | Until `__msxReady` | 0.6.0 (`95b6559`) | After | Change |
 | --- | ---: | ---: | ---: |
-| First visit, 1440×900, 5 pairs | 37.3 s (34.7–47.0) | 7.8 s (7.1–8.2) | 4.8× |
-| — main thread blocked by GL calls | 32.9 s | 1.1 s | 31× |
-| — longest task | 13.3 s | 1.3 s | 10× |
-| First visit, 390×844 phone emulation, 3 pairs | 27.2 s (27.1–29.3) | 5.4 s (5.3–5.4) | 5.0× |
-| Repeat visit, 1440×900, 5 pairs | 5.6 s (4.2–35.8) | 3.5 s (2.9–5.2) | 1.6× |
+| First visit, 1440×900 | 16.7 s (14.3–20.2) | 3.8 s (2.8–4.2) | 4.4× |
+| — main thread blocked by GL calls | 15.0 s | 0.5 s | 29× |
+| — longest task | 6.1 s | 0.3 s | 18× |
+| First visit, 390×844 phone emulation | 18.4 s (16.4–21.4) | 4.1 s (4.0–4.8) | 4.5× |
+| Repeat visit, 1440×900 | 2.1 s (2.0–9.7) | 1.7 s (1.6–1.7) | 1.3× |
 
 - Boot linked 79 programs, one at a time and after building the scene. No frame used 29 of
   them, because they were for the canvas or for a scene without its last light. It now links
@@ -30,9 +30,31 @@ absolute times are far too high.
 - 198 of 205 frames stepped on one fake clock are identical to the previous build. The other
   7 differ in a few bytes, by at most 11 of 255, because modules now join the scene in a
   different order, which decides which of two surfaces at equal depth wins.
-- WebKit gains as well, with less evidence because it compiles more slowly under this load.
-  On repeat visits it took 2.7–2.8 s instead of 3.8–4.7 s (2 pairs). On first visits the new
-  build was ready after 46 and 55 s, while 0.6.0 was still compiling at 62 and 69 s.
+- WebKit gains more, because it compiles more slowly. These runs use Playwright's build of
+  WebKit, not Safari, under a load of 50–430. In three pairs at 1440×900 the new build was
+  ready after 13–22 s while 0.6.0 was still compiling when the run ended after 91–114 s. Two
+  pairs at phone size gave 13–15 s against more than 90 s. Once its shader cache was warm, a
+  visit took 2.6–2.9 s instead of 3.8–4.7 s.
+
+## Code size after 0.6.0
+
+The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
+shader string, so it kept both. `tools/shrink.mjs` removes them. Bytes of the entry script,
+packed locally at the levels the edge uses:
+
+| Entry script | Before (`32c4cf2`) | After | Change |
+| --- | ---: | ---: | ---: |
+| Unpacked | 877,168 | 806,136 | −8.1% |
+| Brotli 5 | 226,897 | 213,091 | −6.1% |
+| gzip | 243,812 | 228,398 | −6.3% |
+| zstd | 251,732 | 236,683 | −6.0% |
+
+- 205 of 205 frames stepped on one fake clock are identical to the previous build, and so are
+  all 52,333 values compared in the scene graph.
+- Two further ideas were measured and dropped because they save little and make production
+  errors unreadable: mangling private property names saves 0.5 kB, and shortening names
+  inside shaders saves 2.3 kB.
+- The app's own code is now more than half of the script: about 118 of 213 kB in Brotli.
 
 ## Verification time after 0.6.0
 

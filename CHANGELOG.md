@@ -9,6 +9,8 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 ### Changed
 
 - Open the page about four times sooner on a first visit, when the browser has compiled none of its shaders yet. Boot used to compile many programs that no frame used, one at a time, after building the scene. It now asks for exactly the ones frames need while the scene is still being built. Turning the camera afterwards no longer compiles anything.
+- Download 6% less code. The build now drops class members that nothing calls and shader branches that no material turns on: the entry script fell from 226,897 to 213,091 bytes in Brotli and from 877 to 806 kB unpacked, and all 205 compared frames are identical.
+- Ask Cloudflare for Brotli on hashed assets, which packs the same script about 10% smaller than the zstd its edge picks alone.
 - Add `--cold-shaders` to `tools/bench-load.mjs`, which measures a first visit. The `__msxReady` times published so far are repeat visits.
 - Run the interaction checks against the production build instead of the dev server, at a smaller drawing buffer, and stop reinstalling system libraries the CI runner already has. The machine checks fell from 366 s to 74 s and the interface checks from 134 s to 77 s, each pair measured on one runner.
 

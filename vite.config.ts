@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import { packLights } from './tools/pack-lights.mjs'
+import { dropUnusedBranches, findUnusedMembers, wordsOf } from './tools/shrink.mjs'
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string
@@ -28,39 +29,10 @@ const UNUSED_SHADER_LIBS = new Set([
 
 // Never stub aomap_* or sheen_* — models actively use both features.
 const UNUSED_SHADER_CHUNKS = new Set([
-  'transmission_fragment.glsl.js',
-  'transmission_pars_fragment.glsl.js',
-  'iridescence_fragment.glsl.js',
-  'iridescence_pars_fragment.glsl.js',
-  'anisotropy_fragment.glsl.js',
-  'anisotropy_pars_fragment.glsl.js',
-  'skinbase_vertex.glsl.js',
-  'skinning_vertex.glsl.js',
-  'skinning_pars_vertex.glsl.js',
-  'skinnormal_vertex.glsl.js',
-  'morphtarget_vertex.glsl.js',
-  'morphtarget_pars_vertex.glsl.js',
-  'morphnormal_vertex.glsl.js',
-  'morphcolor_vertex.glsl.js',
-  'morphinstance_vertex.glsl.js',
-  'fog_fragment.glsl.js',
-  'fog_pars_fragment.glsl.js',
-  'fog_vertex.glsl.js',
-  'fog_pars_vertex.glsl.js',
   'clipping_planes_fragment.glsl.js',
   'clipping_planes_pars_fragment.glsl.js',
   'clipping_planes_vertex.glsl.js',
   'clipping_planes_pars_vertex.glsl.js',
-  'logdepthbuf_fragment.glsl.js',
-  'logdepthbuf_pars_fragment.glsl.js',
-  'logdepthbuf_vertex.glsl.js',
-  'logdepthbuf_pars_vertex.glsl.js',
-  'bumpmap_pars_fragment.glsl.js',
-  'displacementmap_vertex.glsl.js',
-  'displacementmap_pars_vertex.glsl.js',
-  'lightmap_pars_fragment.glsl.js',
-  'alphamap_fragment.glsl.js',
-  'alphamap_pars_fragment.glsl.js',
   'gradientmap_pars_fragment.glsl.js',
   'lights_lambert_fragment.glsl.js',
   'lights_lambert_pars_fragment.glsl.js',
@@ -69,7 +41,6 @@ const UNUSED_SHADER_CHUNKS = new Set([
   'lights_toon_fragment.glsl.js',
   'lights_toon_pars_fragment.glsl.js',
   'specularmap_fragment.glsl.js',
-  'specularmap_pars_fragment.glsl.js',
   'envmap_fragment.glsl.js',
   'envmap_pars_fragment.glsl.js',
   'envmap_vertex.glsl.js',
@@ -102,6 +73,12 @@ const THREE_MODULE_STUBS = new Map<string, string>([
   ['Loader.js', 'export class Loader {}'],
   ['LoadingManager.js', 'export class LoadingManager {} export const DefaultLoadingManager = {}'],
 ])
+
+// The browser checks reach into `window.__msx`, so what they call is in use too.
+const toolsDir = new URL('./tools/', import.meta.url)
+const toolSources = readdirSync(toolsDir)
+  .filter((name) => name.endsWith('.mjs'))
+  .map((name) => readFileSync(new URL(name, toolsDir), 'utf8'))
 
 const VIRTUAL_PREFIX = '\0msx-stub:'
 
@@ -216,10 +193,25 @@ export default defineConfig({
           (id.includes('/n8ao/src/') && id.endsWith('.js'))
         ) {
           return source.replace(/\/\* glsl \*\/\s*`([\s\S]*?)`/g, (_, body: string) => {
-            return '`\n' + minifyGlslBody(body) + '\n`'
+            return '`\n' + dropUnusedBranches(minifyGlslBody(body)) + '\n`'
           })
         }
         return null
+      },
+    },
+    {
+      name: 'drop-unused-members',
+      apply: 'build',
+      renderChunk(code, chunk, _options, { chunks }) {
+        const others = Object.values(chunks).filter(({ fileName }) => fileName !== chunk.fileName)
+        const elsewhere = others.flatMap(({ modules }) => Object.values(modules).map((module) => module.code ?? ''))
+        let kept = ''
+        let at = 0
+        for (const { start, end } of findUnusedMembers(this.parse(code), wordsOf([...elsewhere, ...toolSources].join('\n')))) {
+          kept += code.slice(at, start)
+          at = end
+        }
+        return { code: kept + code.slice(at), map: null }
       },
     },
     {
