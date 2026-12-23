@@ -40,22 +40,43 @@ machine is faster. Under a load of 540–1,000 the ratios were the same or bette
 - In Mobile Safari, on an iPhone 17 simulator with iOS 27.3, a first visit took 31.0 s
   (26.3–31.0) with 0.6.0 and 9.2 s (9.1–10.6) with 0.7.0, three pairs in turn. A simulator
   compares two builds; it does not tell how long a real phone takes.
+- Firefox 162, which has no `KHR_parallel_shader_compile`, took 18.7 s (13.1–19.0) with 0.6.0
+  and 8.0 s (7.9–8.8) with 0.7.0: three pairs in turn, headless at 1280×800, under a load of
+  15–25. The longest time the page could not answer fell from 18.4 s to 1.6 s.
+
+## 0.7.0 on Cloudflare
+
+Both live sites on 2026-12-23, seen from one Mac with Chrome at 1440×900 under a load of about
+10. Bytes and repeat visits come from five runs each, first visits from three pairs in turn.
+
+| | 0.6.0, production | 0.7.0, staging | Change |
+| --- | ---: | ---: | ---: |
+| Cold load, HTTP bytes both ways | 262,153 | 201,171 | −23.3% |
+| First visit until `__msxReady` | 13.2 s (13.2–14.0) | 3.1 s (3.0–3.1) | 4.3× |
+| Repeat visit until `__msxReady` | 1.59 s | 1.54 s | −4% |
+
+- The live site took 577,800 bytes with 0.3.0, so a cold load is 65% smaller now.
+- Staging sent the three hashed files as Brotli, 205,615 bytes, and production sent 278,285
+  bytes of zstd. Clients that accept Brotli, only gzip, only zstd or nothing at all each got a
+  body that decodes to the built file, and a revalidation answered 304.
 
 ## Code size in 0.7.0
 
-Bytes of the built files, packed locally at the levels the edge uses:
+Bytes of the built files, packed locally at the levels the edge uses. Browsers got zstd until
+0.6.0 and get Brotli since 0.7.0, because of the rule in `public/_headers`:
 
 | | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
 | TypeScript in `src`, lines | 29,044 | 17,048 | −41.3% |
 | Entry script, unpacked | 879,332 | 698,507 | −20.6% |
-| — zstd, what Chrome gets | 252,248 | 210,572 | −16.5% |
+| — zstd | 252,248 | 210,572 | −16.5% |
 | — gzip | 243,870 | 204,128 | −16.3% |
 | — Brotli 5 | 226,876 | 189,782 | −16.3% |
 | Emulator chunk, unpacked | 57,900 | 29,317 | −49.4% |
 | — zstd | 20,806 | 12,301 | −40.9% |
 | All four files, zstd | 278,795 | 228,686 | −18.0% |
 | All four files, Brotli 5 | 250,743 | 206,084 | −17.8% |
+| All four files, as browsers get them | 278,795 | 206,084 | −26.1% |
 
 - The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
   shader string, so it kept both. `tools/shrink.mjs` removes them: 6% of the entry script.
