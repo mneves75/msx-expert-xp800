@@ -157,8 +157,9 @@ const CELLS = COLS * 24
 const MAX_INPUT = COLS * 2 - 1
 
 export class ProceduralScreen implements ScreenSource {
-  readonly width = WIDTH
-  readonly height = HEIGHT
+  // The signal carries the border too. Leaving it out would squeeze 240 lines into 192.
+  readonly width = CANVAS_WIDTH
+  readonly height = CANVAS_HEIGHT
   readonly texture
   /** Taken from the frame itself: reading the canvas back would wait for the whole GPU queue. */
   readonly frameAverage = new Color(0)

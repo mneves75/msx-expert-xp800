@@ -185,13 +185,12 @@ upward, sideways, and rearward. Use deeply curved glass, a heavy bezel, and visi
 mask around the emulator framebuffer.
 
 Conceptual screen pipeline, in optical order:
-1. Source framebuffer uses its native logical size: **272×208** for the classic
-   WebMSX MSX1 signal (visible image plus its borders), or **256×192** for the
-   procedural fallback's active VDP area. These are the dimensions reported by
-   `ScreenSource.width/height`, independent of backing-canvas supersampling.
-   The procedural presentation texture stays padded to **272×240** so its
-   generated border survives CRT overscan; that padding is not a claim that the
-   procedural framebuffer itself is 272×240.
+1. Source framebuffer uses its native logical size, borders included: **272×208** for
+   the classic WebMSX MSX1 signal, **272×240** for the internal screen, whose picture is
+   256×192. These are the dimensions reported by `ScreenSource.width/height`, independent
+   of backing-canvas supersampling. The phosphor target has the same size, so that each
+   pixel of the source gets one of its own. (Corrected 2026-12-23: the internal screen
+   reported 256×192, which squeezed its 240 lines into 192 and smeared the text.)
 2. **Barrel distortion** matching the physical glass curvature.
 3. **Aperture-grille / shadow-mask** phosphor pattern, RGB triads.
 4. **Scanlines** with correct duty cycle, slight bloom between lines.
