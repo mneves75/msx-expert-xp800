@@ -224,7 +224,10 @@ Staging defaults to no public URL. Only the staging release checkout enables
 `workers.dev` for live checks. After production proof run
 `node node_modules/wrangler/bin/wrangler.js triggers deploy --env staging`
 using the unchanged checked-in config. Confirm both URL flags are false and
-the schedule list is empty. Keep `CLAUDE.md` as the single import of this file.
+the schedule list is empty. The command needs a `dist/`. Production reads the commit
+from the staging URL, so a closed one stops the promotion at once:
+[open it again](README.md#deploying-your-own) just before. Keep `CLAUDE.md` as the single
+import of this file.
 
 ## Package management
 
