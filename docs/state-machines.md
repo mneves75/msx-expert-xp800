@@ -1,104 +1,95 @@
 # State transitions and verification scope
 
-## Cartridge routing
+Six TLA+ models in [`formal/`](../formal) describe the states that several events can change
+at once. [Everystate](https://github.com/mattzcarey/everystate) 0.4.13 visits every state each
+one can reach. Models describe a design. The [checks of the code](#what-ties-the-models-to-the-code)
+say how closely the code follows it.
 
-The production screen requires a cartridge to start WebMSX. The discriminated
-`Route` in [the router](../src/emulator/index.ts) owns the bridge. Power is
-independent because switching off retains an already mounted machine.
+## Which screen the tube shows
 
-| State | Event and destination | Resource rule |
+C-BIOS has no BASIC, so WebMSX has work only while the machine is on with a cartridge in.
+The internal screen has the prompt, and stands in while WebMSX loads or after it fails.
+[The pipeline](../src/emulator/index.ts) keeps one `Route`:
+
+| Phase | Next | When |
 | --- | --- | --- |
-| procedural | Powered with a cartridge → loading unless forced offline | May retain a stopped room after ejection |
-| loading | Finish all queued changes → webmsx | Only this candidate can publish the screen |
-| loading, signal aborted | Power off or last ejection → cancelling → procedural | Let the pending operation settle before a new attempt |
-| webmsx | Last ejection → procedural | Stop the room, restore the internal slots and BASIC |
-| loading or webmsx | Startup or runtime failure → failed | Dispose the bridge and keep the internal screen |
-| any | Dispose → disposed | Stop, release, refuse subsequent starts |
+| `unloaded` | `loading` | The machine is on with a cartridge in, for the first time |
+| `loading` | `live` or `asleep` | The download ends, and there is still work or not |
+| `loading` | `failed` | The download fails. BASIC was already running and goes on undisturbed |
+| `live` | `asleep` | The power goes off or the last cartridge comes out |
+| `asleep` | `live` | There is work again |
+| `live` | `failed` | WebMSX throws at any moment. BASIC starts |
 
-Cancelling is the aborted signal of a loading attempt. The first usable screen
-resolves readiness once. Expiring the grace timer can expose the procedural
-screen while loading continues. Source availability and power do not require
-a second copy of the active screen reference.
+WebMSX makes one machine a page, so nothing leaves `failed` and there is no second download.
+A sleeping machine keeps its cartridges.
 
-### Why reconciliation happens before publication
+Every event stores what the visitor wants and then calls the same `sync()`, which compares it
+with the route. A download that ends calls it too, so what happened meanwhile needs no queue,
+cancellation or generation number. An earlier version had all three, and its bugs were in the
+orders nobody had tried.
 
-1. A starts loading. Insert B and eject A while A is pending. A single pass
-   over the slots published both cartridges. Each change now queues its slot.
-2. B arrives after A resolves but before the promotion continuation. Queuing
-   B after awaiting procedural insertion missed it. Queue it synchronously.
-3. A reaches the room just before power off. Restart, eject A and insert B.
-   The dormant room retained A. Requeue occupied slots on cancellation so
-   waking the room also reconciles ejections that happened while asleep.
+## What the desk tells the pipeline
 
-Delete a slot from the set **before** awaiting its ROM. A later change to
-the same slot adds it back. Iteration visits these additions before finishing.
-The room is eligible for publication only after draining the set.
+[The coordinator](../src/interaction/Interactions.ts) moves the switch, the slots and the
+visitor's file. A slot goes `vazio` → `entrando` → `inserido` → `saindo` → `vazio`, and only
+`inserido` counts as a cartridge. The emulator's code arrives with the first power-on, is told
+everything on arrival, and then each change as it happens. If it does not arrive, the next
+power-on asks again.
 
-## Reproduce
+## A lost graphics context
 
-From the repository root, run either checker against the same model and
-configuration. TLC needs the official tools JAR on the specified path.
+[The engine](../src/core/Engine.ts) goes `idle` → `running-warming` → `ready`. The context can
+be lost in any of them, also during the boot. It comes back to where the boot was, and only a
+new frame on screen ends the interruption. Until then the machine takes no keys, and after five
+seconds the page offers to reload. A frame that fails offers at once. A boot that fails shows
+its own message, and withdraws the offer.
 
-```sh
-everystate formal/ScreenRoute.tla
-java -cp "$TLA2TOOLS" tlc2.TLC -workers 1 formal/ScreenRoute.tla
-```
+## The models
 
-[Everystate](https://github.com/mattzcarey/everystate) 0.4.13 and
-[TLC](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0) 1.8.0 explored
-1,318 generated states, 301 distinct, depth 16, zero queued. The four
-[safety invariants](../formal/ScreenRoute.tla) require matching nonempty
-slots at publication, work and power for an uncancelled load, released
-candidate state after failure or disposal, and power off after disposal.
-Removing the requeue on power cancellation (leaving `pending` unchanged
-in `Switch`) gave a 15-state counterexample to `PublishedMatches`.
-The restart case above reproduces that result in the browser.
+`pnpm verify:formal` checks all six, and so does `node --test tools/guards.test.mjs` where
+`everystate` is installed. TLC reads the same files:
+`java -cp "$TLA2TOOLS" tlc2.TLC -workers 1 formal/ScreenRoute.tla`.
 
-Run `pnpm verify:all` or, with Vite running, `node tools/verify-keymap.mjs`.
-[The regression check](../tools/state-check.mjs) holds the bridge's ROM
-promise, exercises seven schedules for each initial slot and asserts the
-resulting source and published ROM IDs. `pnpm verify:online` separately
-checks the real external emulator.
+| Model | States generated / distinct | Invariants |
+| --- | ---: | --- |
+| `ScreenRoute` | 7,129 / 1,074 | `RunsExactlyWithWork`, `HoldsTheSlots`, `OneScreen`, `NothingBeforeTheDownload`, `OneDownload` |
+| `InteractionLifecycle` | 2,929 / 558 | `ScreenKnows`, `OneSlotEach`, `EmptyHoldsNothing` |
+| `EngineLifecycle` | 51 / 19 | `StartIsKept`, `ReadyIsClean`, `LossEndsInAnOffer`, `FatalOffers`, `FailedBootIsQuiet` |
+| `InputOwnership` | 34 / 9 | `SuspendedClearsAll`, `SentMatchesOwners` |
+| `HudState` | 41 / 11 | `NoStuckTouchWhenHidden`, `DesktopNoSheet`, `HiddenChromeInert`, `OpenSheetNotInert`, `ClosedMobileInert` |
+| `AdaptiveQuality` | 208 / 32 | `TypeOK`, `AoOffAtTier2Plus`, `BaseMatchesHighTier`, `ScaleMatchesTier` |
 
-The model covers two slots and successful supported ROMs abstracted to
-occupancy. It allows arbitrary order when choosing a pending slot and models
-active bridge edits atomically. It excludes byte contents, provider errors
-during active edits, display timing, the ungated configuration, and network
-liveness. The finite search is a safety check of this abstraction. The browser
-checks sample the implementation and do not establish full refinement.
+Each invariant was seen to fail with a fault planted in its model.
 
-## Verified models (0.5.0)
+## What ties the models to the code
 
-Run `pnpm verify:formal` (`node tools/state-check.mjs --models`) or `node --test tools/guards.test.mjs` to check every `formal/*.tla` specification with `everystate` 0.4.13 (the guard test skips only when the `everystate` binary is absent on the host). Each model also passed a negative-control mutation confirming its invariant detects the injected bug.
+- [`tools/state-check.mjs`](../tools/state-check.mjs) plays 400 random histories of 30 steps on
+  the real pipeline, over a fake WebMSX that can take long, fail to download or break in use.
+  After each step it checks what `ScreenRoute` proves. It fails if a history never reaches a
+  phase, and it caught 13 of 13 faults planted in the pipeline. While being written it found
+  that a reset with the machine off started BASIC.
+- [`tools/properties.mjs`](../tools/properties.mjs) covers key ownership, the quality steps and
+  the clocks at 4 to 240 frames a second.
+- [`tools/verify-interactions2.mjs`](../tools/verify-interactions2.mjs) drives the production
+  build. `pnpm verify:online` repeats it with the real WebMSX.
 
-| Model | States generated / distinct | Invariants verified | Code fix uncovered |
-| --- | ---: | --- | --- |
-| `ScreenRoute.tla` | 1,318 / 301 | `PublishedMatches`, `CandidateHasWork`, `Released`, `TerminalOff` | Queue pending slots across async promotion and power cancellation |
-| `EngineLifecycle.tla` | 28 / 10 | `TypeOK`, `SingleRecoveryCallback`, `ReadyImpliesClean`, `TerminalClean`, `NoStaleRecoveryWhenDisposed` | Guard `onContextLost`/`onContextRestored` against `disposed`/`renderFailed`/`!contextLost`; deduplicate recovery `onReady` via `recoveryArmed`; expose `engine.lifecycle` |
-| `InteractionLifecycle.tla` | 738 / 199 | `AppliedRequiresSeated`, `AppliedRequiresReady`, `EmptyClearsRom`, `OffClearsApplied` | Route `loadLocalRom` reload on seated `preto-generico` through generation-checked `applyCartridge` |
-| `InputOwnership.tla` | 34 / 9 | `SuspendedClearsAll`, `SentMatchesOwners` | Guard joystick button A press/release and `syncJoystickKeys` against `inputSuspended` |
-| `HudState.tla` | 41 / 11 | `NoStuckTouchWhenHidden`, `DesktopNoSheet`, `HiddenChromeInert`, `OpenSheetNotInert`, `ClosedMobileInert` | Confirmed sheet/chrome/focus/pad transitions |
-| `AdaptiveQuality.tla` | 208 / 32 | `TypeOK`, `AoOffAtTier2Plus`, `BaseMatchesHighTier`, `ScaleMatchesTier` | Confirmed monotonic tier/DPR cap and deferred AO gating |
+These are samples of the code, not a proof that it refines the models. The models leave out
+time, the bytes of a ROM, and whether the network ever answers.
 
-## Other runtime state boundaries
+## Other states
 
-This is a manual inventory of observable transitions. Everystate checks
-the specified model. The remaining rows describe code contracts outside that
-proof, including existing typed states and independent flags.
+These have no model. The last column says what must hold.
 
-| Owner | States and transitions | Invariant or check |
+| Owner | States | Rule |
 | --- | --- | --- |
-| main / Engine | prepare → warm up → ready → interrupted or disposed | A lost context or failed render interrupts presentation |
-| Engine modules | registering → attached → disposed, or registration fails | A module owns its resources, teardown runs in reverse order |
-| Frame scheduler | requested → presenting → settled → requested on invalidation | Render-coupled work runs only on presented frames |
-| AdaptiveQuality | sampling → tier 0…4 → cooldown, with lock and disposal | Count fresh presentations only, set resolution caps from the effective ratio |
-| CameraRig / Picker | hover → capture → orbit, pan, gesture or target drag → release or cancel | A captured control must not also orbit |
-| Interactions power | off → booting → running → stopped or discarded | Generation and abort checks reject stale continuations |
-| Slot rig / flap | vazio → entrando → inserido → saindo → vazio, flap free, driven or blocked | Only one slot can own a physical cartridge |
-| Key travel / cables | released → held → released, awake → settled | Held controls must release on suspension |
-| WebMsxBridge | cold → mounting → powered ↔ stopped → disposed | Mounted room reused, outstanding key releases cleared on stop |
-| ProceduralScreen | off → splash → basic ↔ attract, reset → splash | Input follows mode, modifiers clear on stop |
-| CRT / PostFX | cold → warming → lit → cooling, dirty → processed | Keep output texture identity stable across source changes |
-| Super Cósmico | init → main tick → move or eat → game over → restart | WebMSX pixel checks cover movement, collision and restart |
-| HUD / touch | sheet closed ↔ open, pad hidden ↔ visible, pointer idle ↔ held | Restore focus and release controls when hidden |
-| Local ROM | selected → rejected or installed → replaced or released | Bytes remain in browser memory |
+| Boot (`main.ts`) | building → linking shaders → first frame → ready | A module that fails to build stops the boot. The page never counts a partial scene as ready |
+| Frame loop | wanted → presented → settled | A settled scene presents nothing. Render-coupled work runs only with a frame |
+| `CameraRig` and `Picker` | hover → press → orbit, pan, pinch or a part's own drag → release or cancel | A part that is dragged does not also orbit. A cancelled press is not a click |
+| Slot cover | free, driven or blocked | A seated cartridge holds it open. The reset fires at the bottom of a push |
+| Keys and cables | held → released, moving → at rest | A suspended machine holds no key |
+| `WebMsxBridge` | awake ↔ asleep | It never wakes by itself. Asleep it holds no key |
+| Internal screen | off → splash → BASIC ↔ demo | Off or reset clears the program. Every line ends in a new `Ok` |
+| Tube | cold → warming → lit → cooling | Its texture stays the same for life. Cold and off, it draws nothing |
+| Super Cósmico | title → play → crash → title | `tools/probe-game.mjs` reads it from the pixels of WebMSX |
+| Panel and touch pad | closed ↔ open, hidden ↔ shown | Hiding either releases its keys and gives the focus back |
+| Visitor's ROM | refused, or in the black cartridge | It stays in the browser's memory |

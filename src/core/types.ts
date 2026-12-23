@@ -73,38 +73,6 @@ export interface SceneModule {
   dispose?(): void
 }
 
-/** Contract for whatever drives the CRT: real emulator or procedural fallback. */
-export interface ScreenSource {
-  readonly kind: 'webmsx' | 'procedural'
-  /**
-   * Native logical framebuffer size, not necessarily the backing texture size.
-   * WebMSX reports 272×208. The procedural source reports its 256×192 active
-   * framebuffer although its presentation texture is padded to 272×240 so the
-   * CRT can retain an authentic border/overscan.
-   */
-  readonly width: number
-  readonly height: number
-  /** The live texture to sample. */
-  readonly texture: THREE.Texture
-  /** Start lazily; abort must prevent stale boot work from publishing a source. */
-  start(signal?: AbortSignal): Promise<void>
-  /**
-   * Power off without releasing the resolved route. A later `start()` must
-   * relight the same mounted emulator; terminal teardown belongs to `dispose()`.
-   */
-  stop(): void
-  /** Soft reset — triggered by pushing a cartridge slot cover in. */
-  reset(): void
-  /** Forward a key event from a clicked 3D keycap or the physical keyboard. */
-  sendKey(code: string, down: boolean): void
-  /** Load a cartridge ROM by id. */
-  insertCartridge(slot: 'A' | 'B', romId: string): Promise<void>
-  ejectCartridge(slot: 'A' | 'B'): void
-  update(dt: number): void
-  /** Idempotently release in-flight work, DOM hooks, and owned GPU resources. */
-  dispose(): void
-}
-
 export interface PowerState {
   readonly on: boolean
   /** 0→1 CRT warm-up ramp. Screen brightness follows this, never snaps on. */

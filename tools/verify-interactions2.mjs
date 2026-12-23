@@ -153,11 +153,11 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
   o.earlyWarmth = S().power.warmth
   await until(() => S().power.warmth > 0.95 && S().emulator !== null, 'warm-up finishes')
   o.lateWarmth = S().power.warmth
-  await until(() => itx.screen.crt.frameAverage.b > 0.8, 'blue BASIC spill')
+  await until(() => itx.screen.texture.userData.crtFrameAverage.b > 0.8, 'blue BASIC spill')
   renderer.readRenderTargetPixelsAsync = readPixels
   CanvasRenderingContext2D.prototype.getImageData = getImage
   o.spillReads = reads
-  o.spill = { ...itx.screen.crt.frameAverage }
+  o.spill = { ...itx.screen.texture.userData.crtFrameAverage }
   // Force the narrow boundary that the coarse 2% publication cadence used to miss.
   // TS-private fields are intentionally inspected elsewhere in this probe too.
   itx.crt.warmth = 0.99
@@ -323,11 +323,10 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
   o.cancelPreservedVoltage = itx.voltage240 === voltageBeforeCancel
 
   // Cartridge A insert/eject with state reflection
-  const before = S().slotA
   itx.insertCartridge('A')
   await until(() => itx.slots.get('A').phase === 'inserido', 'cartridge physically seated')
   o.slotAAfterInsert = S().slotA?.name ?? null
-  await until(() => offline ? itx.screen.fallbackReason !== null : S().emulator === 'webmsx',
+  await until(() => offline ? itx.screen.route.phase === 'failed' : S().emulator === 'webmsx',
     offline ? 'blocked CDN activates fallback' : 'real WebMSX promotion')
   o.promoted = S().emulator === 'webmsx'
   o.fallbackNote = S().note
@@ -336,12 +335,10 @@ const out = await page.evaluate(async ({ offline, animationTimeout }) => {
   await until(() => itx.slots.get('A').phase === 'vazio' && S().emulator === 'procedural',
     'cartridge ejected and BASIC restored')
   o.slotAAfterEject = S().slotA?.name ?? null
-  o.slotABefore = before?.name ?? null
   o.emulatorAfterEject = S().emulator
   // Privados de TS são visíveis em runtime: é a fresta pela qual a sonda enxerga
-  // o estado interno da ProceduralScreen sem ampliar a API pública.
-  const proc = itx.screen?.routed?.procedural
-  o.ghostSlots = proc ? [...proc.cartridges.keys()] : null
+  // o estado interno sem ampliar a API pública.
+  o.ghostSlots = itx.screen.cartridges.size
 
   // Soft reset via slot cover push
   const resetSource = itx.screen
@@ -435,10 +432,10 @@ check('I4b', 'ejetar cartucho A reflete no estado', out.slotAAfterEject === null
 // na procedural ainda ativa e o caminho do cartucho-fantasma nem é percorrido — um
 // verde assim seria uma verificação que não aconteceu. CDN fora do ar = falha honesta.
 if (OFFLINE) {
-  check('I4offline', 'CDN bloqueada mantém fallback utilizável e ejeção limpa', blockedCdn > 0 && out.fallbackWithCartridge && !out.promoted && out.emulatorAfterEject === 'procedural' && Array.isArray(out.ghostSlots) && out.ghostSlots.length === 0, `requisições bloqueadas=${blockedCdn}`)
+  check('I4offline', 'CDN bloqueada mantém fallback utilizável e ejeção limpa', blockedCdn > 0 && out.fallbackWithCartridge && !out.promoted && out.emulatorAfterEject === 'procedural' && out.ghostSlots === 0, `requisições bloqueadas=${blockedCdn}`)
   check('I24', 'falha do WebMSX vira aviso no HUD', /emulador interno/.test(out.fallbackNote ?? ''), JSON.stringify(out.fallbackNote))
 } else {
-  check('I4c', 'ejetar o último cartucho volta do WebMSX ao BASIC sem cartucho-fantasma', out.promoted === true && out.emulatorAfterEject === 'procedural' && Array.isArray(out.ghostSlots) && out.ghostSlots.length === 0, `webmsx exercitado=${out.promoted} slots internos=${JSON.stringify(out.ghostSlots)}`)
+  check('I4c', 'ejetar o último cartucho volta do WebMSX ao BASIC sem cartucho-fantasma', out.promoted === true && out.emulatorAfterEject === 'procedural' && out.ghostSlots === 0, `webmsx exercitado=${out.promoted} slots internos=${out.ghostSlots}`)
 }
 check('I5', 'empurrar tampa chama reset da fonte uma vez', out.resetCalls === 1, `calls=${out.resetCalls}`)
 check('I8a', 'wireframe', out.wireframe === true)
@@ -752,7 +749,7 @@ check('I26b', 'aviso longo sem espaços quebra dentro do toast',
 // Teclado físico no mobile: Alt+P abre a folha; Esc fecha e devolve o teclado ao MSX
 // (não ao botão "Painel", onde o Espaço seguinte reabriria a folha).
 await mobilePage.evaluate(() => { document.activeElement?.blur?.(); window.__msx.interactions.setPower(true) })
-await mobilePage.waitForFunction(() => window.__msx.interactions.screenRunning === true, null, { timeout: ANIMATION_TIMEOUT })
+await mobilePage.waitForFunction(() => window.__msx.interactions.getState().emulator !== null, null, { timeout: ANIMATION_TIMEOUT })
 await mobilePage.keyboard.press('Alt+KeyP')
 await mobilePage.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'open', null, { timeout: 5000 })
 await mobilePage.keyboard.press('Escape')
@@ -785,7 +782,7 @@ await page.keyboard.press('Space')
 // e o espaço de uma linha BASIC não pode desligar a máquina pelo botão focado.
 await page.evaluate(() => { document.activeElement?.blur?.(); window.__msx.interactions.setPower(false) })
 await page.click('.hud__btn--primary')
-await page.waitForFunction(() => window.__msx.interactions.screenRunning === true, null, { timeout: ANIMATION_TIMEOUT })
+await page.waitForFunction(() => window.__msx.interactions.getState().emulator !== null, null, { timeout: ANIMATION_TIMEOUT })
 const typedAfterClick = await observeTyping(page, ['Digit1', 'Space', 'KeyP'], () => page.keyboard.type('1 P', { delay: 120 }))
 check('I25', 'clique no botão do HUD não engole a digitação do MSX',
   typedAfterClick.power === true && ['Digit1', 'Space', 'KeyP'].every((code) => typedAfterClick.downs.includes(code)),
@@ -796,7 +793,7 @@ check('I25', 'clique no botão do HUD não engole a digitação do MSX',
 await page.evaluate(() => window.__msx.interactions.setPower(false))
 await page.locator('.hud__btn--primary').focus()
 await page.click('.hud__btn--primary')
-await page.waitForFunction(() => window.__msx.interactions.screenRunning === true, null, { timeout: ANIMATION_TIMEOUT })
+await page.waitForFunction(() => window.__msx.interactions.getState().emulator !== null, null, { timeout: ANIMATION_TIMEOUT })
 const typedAfterFocusedClick = await observeTyping(page, ['Digit1', 'Space', 'KeyP'], () => page.keyboard.type('1 P', { delay: 120 }))
 check('I25b', 'clique num botão já focado também devolve a digitação ao MSX',
   typedAfterFocusedClick.power === true && ['Digit1', 'Space', 'KeyP'].every((code) => typedAfterFocusedClick.downs.includes(code)),
@@ -819,7 +816,7 @@ await page.evaluate(() => document.activeElement?.blur?.())
 // Só teclado: Alt+P leva o foco ao painel, Tab percorre os controles e Esc devolve o
 // teclado ao MSX. Sem isso o seletor de cartucho e "Carregar ROM…" eram inalcançáveis.
 await page.evaluate(() => { document.activeElement?.blur?.(); window.__msx.interactions.setPower(true) })
-await page.waitForFunction(() => window.__msx.interactions.screenRunning === true, null, { timeout: ANIMATION_TIMEOUT })
+await page.waitForFunction(() => window.__msx.interactions.getState().emulator !== null, null, { timeout: ANIMATION_TIMEOUT })
 await page.keyboard.press('Alt+KeyP')
 const panelEntry = await page.evaluate(() => document.querySelector('.hud__console')?.contains(document.activeElement) ?? false)
 const firstControl = await page.evaluate(() => document.activeElement?.textContent ?? '')
@@ -963,7 +960,7 @@ const lifecycle = await page.evaluate(async ({ offline, animationTimeout, webMsx
   for (const slot of ['A', 'B']) itx.ejectCartridge(slot)
   await until(slotsEmpty, 'slots empty before lifecycle checks')
   itx.setPower(true)
-  await until(() => itx.screenRunning === true && S().emulator === 'procedural', 'BASIC running')
+  await until(() => S().emulator === 'procedural', 'BASIC running')
 
   // Um segundo insert enquanto o cartucho sai não pode trocar a referência do slot.
   itx.insertCartridge('A')
@@ -976,8 +973,7 @@ const lifecycle = await page.evaluate(async ({ offline, animationTimeout, webMsx
   o.leaveRace.slotA = S().slotA
 
   // Shift preso no BASIC: dois aliases compartilham a tecla e o desligar descarta o keyup.
-  const proc = itx.screen?.routed?.procedural
-  if (!proc) throw new Error('Modifier checks require the procedural screen')
+  const proc = itx.screen.internal
   const events = []
   const screen = itx.screen
   const originalSendKey = screen.sendKey
@@ -1000,7 +996,7 @@ const lifecycle = await page.evaluate(async ({ offline, animationTimeout, webMsx
     itx.releaseKey('ShiftLeft')
     await wait(300)
     itx.setPower(true)
-    await until(() => itx.screenRunning === true, 'BASIC restarts')
+    await until(() => S().emulator !== null, 'BASIC restarts')
     o.shiftAfterPowerCycle = proc.shift
   } finally { screen.sendKey = originalSendKey }
 
@@ -1015,23 +1011,14 @@ const lifecycle = await page.evaluate(async ({ offline, animationTimeout, webMsx
   itx.loadLocalRom(rom(1), 'primeira.rom')
   await until(() => [...itx.slots.values()].some((rig) => rig.romId === 'preto-generico' && rig.phase === 'inserido'),
     'black cartridge seated')
-  await until(() => [...itx.appliedCartridges.values()].includes('preto-generico'), 'black cartridge applied')
+  await until(() => [...itx.screen.cartridges.values()].includes('preto-generico'), 'black cartridge applied')
   // Online, esta é uma nova promoção depois de I4c ejetar o último cartucho.
   if (!offline) await until(() => S().emulator === 'webmsx', 'local ROM re-promotes WebMSX')
-  o.repromoted = offline || S().emulator === 'webmsx'
-  const inserts = []
-  const retained = itx.screen
-  const originalInsert = retained.insertCartridge
-  retained.insertCartridge = function (slot, romId) { inserts.push(romId); return originalInsert.call(this, slot, romId) }
-  try {
-    itx.setPower(false)
-    itx.loadLocalRom(rom(2), 'segunda.rom')
-    itx.setPower(true)
-    await until(() => itx.screenRunning === true, 'retained source restarts')
-    const deadline = performance.now() + 3000
-    while (!inserts.includes('preto-generico') && performance.now() < deadline) await wait(50)
-    o.romReapplied = { sameSource: itx.screen === retained, inserts }
-  } finally { retained.insertCartridge = originalInsert }
+  itx.setPower(false)
+  itx.loadLocalRom(rom(2), 'segunda.rom')
+  itx.setPower(true)
+  const { roms, route } = itx.screen
+  o.romReapplied = (offline ? roms.get('preto-generico') : [...route.bridge.seated.values()][0])[0x20] === 2
   for (const slot of ['A', 'B']) itx.ejectCartridge(slot)
   await until(slotsEmpty, 'black cartridge back on the desk')
   if (!offline) await until(() => S().emulator === 'procedural', 'BASIC restored after local ROM')
@@ -1046,11 +1033,10 @@ check('I16', 'inserir durante a saída é recusado e o cartucho volta à mesa',
 check('I17', 'soltar um Shift mantém o outro pressionado', lifecycle.aliasHeld === true)
 check('I18', 'desligar com Shift preso não deixa o BASIC maiúsculo', lifecycle.shiftAfterPowerCycle === false)
 check('I19', 'ROM local carregada desligado é reaplicada ao religar',
-  lifecycle.romReapplied.sameSource && lifecycle.romReapplied.inserts.includes('preto-generico'),
-  JSON.stringify(lifecycle.romReapplied))
+  lifecycle.romReapplied)
 if (!OFFLINE) {
   check('I23', 'reinserir após ejetar o último cartucho reaproveita o WebMSX carregado',
-    lifecycle.repromoted && lifecycle.webMsxScripts === 1, `repromovido=${lifecycle.repromoted} scripts=${lifecycle.webMsxScripts}`)
+    lifecycle.webMsxScripts === 1, `scripts=${lifecycle.webMsxScripts}`)
 }
 
 // A recusa feita pelo HUD antes de ler o arquivo sobrevive às publicações e é anunciada.

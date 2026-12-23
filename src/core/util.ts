@@ -18,6 +18,3 @@ export const smoothstep = (e0: number, e1: number, x: number): number => {
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
-
-export const isAbortError = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'AbortError'

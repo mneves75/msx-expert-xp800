@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { CameraRig } from '../core/CameraRig'
 import type { AppContext } from '../core/Engine'
 import type { PartId, PowerState, SceneModule } from '../core/types'
-import { clamp, clamp01, isAbortError, smooth01 } from '../core/util'
+import { clamp, clamp01, smooth01 } from '../core/util'
 import type { ScreenPipeline } from '../emulator/index'
 import { CARTRIDGE_DIMENSIONS, CARTRIDGE_MANIFEST } from '../models/Cartridge'
 import { crtMonitorModule, type CrtMonitorModule } from '../models/CrtMonitor'
@@ -80,7 +80,6 @@ const TXT = {
   cartridgeBusy: 'Este cartucho já está no outro compartimento.',
   cartridgeNone: 'Não há cartucho disponível na mesa para este compartimento.',
   slotOccupied: 'O compartimento já está ocupado — ejete o cartucho antes.',
-  cartridgeRejected: 'O emulador recusou o cartucho — ele será devolvido à mesa.',
   romSelected: 'ROM selecionada para o cartucho preto. O arquivo fica só no navegador.',
   romInvalid:
     'Arquivo não parece uma ROM de MSX (assinatura "AB" ausente) — nada foi carregado.',
@@ -271,23 +270,10 @@ class Interactions implements SceneModule {
 
   // Emulator.
   private screen: ScreenPipeline | null = null
-  /** Its route when last looked at: WebMSX takes over, or fails, between frames. */
-  private emulator: ScreenPipeline['kind'] = 'procedural'
-  /** ROM local armada antes de o pipeline de vídeo existir (máquina desligada). */
-  private pendingLocalRom: Uint8Array | null = null
-  /** Aborts the boot in progress. */
-  private screenBoot: AbortController | null = null
-  /** Changes at every power-off, which is how work in flight learns that it is stale. */
-  private screenGeneration = 0
-  /** The pipeline reached a reusable route (it may currently be stopped). */
-  private screenReady = false
-  /** The retained route has completed start() for the current power generation. */
-  private screenRunning = false
-  /** The cartridge the emulator holds in each slot. */
-  private readonly appliedCartridges = new Map<SlotId, string | null>([
-    ['A', null],
-    ['B', null],
-  ])
+  /** Set from the first power-on: the emulator is fetched once. */
+  private screenLoad: Promise<void> | null = null
+  /** The visitor's own ROM, which may come before the emulator does. */
+  private localRom: Uint8Array | null = null
 
   // Physics rigs.
   private readonly powerSwitch = new KeycapTravel({ travel: 0.0011, releaseZeta: 0.5 })
@@ -427,19 +413,11 @@ class Interactions implements SceneModule {
     }
 
     MainUnit.setPower({ on: this.powerOn, warmth: this.warmth })
-    // `stop()` has already halted the emulator. While powered off, keep only the tube pipeline
-    // alive until the cooldown ramp is effectively black; from there on the whole screen path
-    // sleeps instead of costing 60 Hz.
     const { screen, warmth } = this
     const tubeLit = this.powerOn || warmth > CRT_DRAIN_EPSILON
-    if (screen !== null && tubeLit) {
-      attempt('a fonte de vídeo falhou ao atualizar', () => {
-        screen.update(dt)
-        if (this.emulator === screen.kind) return
-        this.emulator = screen.kind
-        this.publish()
-      })
-    }
+    if (screen !== null) attempt('a fonte de vídeo falhou ao atualizar', () => screen.update(dt))
+    // WebMSX takes over, or fails, between frames.
+    if (this.emulator !== this.snapshot.emulator) this.publish()
 
     // Warmth changes every frame during the ramp; the HUD only needs to see it move,
     // so republish in coarse steps rather than sixty times a second.
@@ -479,7 +457,7 @@ class Interactions implements SceneModule {
     this.teardown.abort()
     window.clearTimeout(this.noteTimer)
     this.setInputSuspended(true)
-    this.stopScreen(false)
+    this.setPower(false)
   }
 
   // ── Discovery ──────────────────────────────────────────────────────────────
@@ -757,118 +735,39 @@ class Interactions implements SceneModule {
     this.keyboard?.setInUse(on)
     this.shakeCables(on ? 0.02 : 0.012)
 
-    if (on) {
-      void this.bootScreen()
-    } else {
-      this.releaseAllKeys()
-      this.stopScreen()
-    }
+    if (on) this.screenLoad ??= this.loadScreen()
+    else this.releaseAllKeys()
+    this.screen?.setPower(on)
     this.publish()
   }
 
   // ── Emulator ───────────────────────────────────────────────────────────────
 
-  /** The emulator, while it is on and past its boot. */
-  private get liveScreen(): ScreenPipeline | null {
-    return this.powerOn && this.screenRunning ? this.screen : null
+  /** What drives the tube, while the machine is on. */
+  private get emulator(): InteractionsState['emulator'] {
+    return this.powerOn && this.screen !== null ? this.screen.kind : null
   }
 
-  private async bootScreen(): Promise<void> {
-    const boot = new AbortController()
-    this.screenBoot = boot
+  /** Dynamic, so that the page never waits for the emulator's code (SPEC §10). */
+  private async loadScreen(): Promise<void> {
     try {
-      await this.startScreen(boot.signal)
-    } finally {
-      // WebMSX may still be loading with this signal: once booted, only `stop()` may end it.
-      if (this.screenBoot === boot) this.screenBoot = null
-    }
-  }
-
-  private async startScreen(signal: AbortSignal): Promise<void> {
-    const source = this.screen ?? (await this.connectScreen(signal))
-    if (source === null) return
-    try {
-      await source.start(signal)
-    } catch (error) {
-      if (signal.aborted) return
-      console.warn(`[Interactions] fonte de vídeo "${source.kind}" recusou iniciar:`, error)
-      this.setNote(TXT.emulatorMissing, true)
-      // One that has worked before may start next time.
-      if (this.screenReady) return
-      this.screen = null
-      source.dispose()
-      this.publish()
-      return
-    }
-    if (signal.aborted) return
-
-    this.emulator = source.kind
-    this.screenReady = true
-    this.screenRunning = true
-    for (const rig of this.slots.values()) {
-      const wanted = rig.phase === 'inserido' ? rig.romId : null
-      const applied = this.appliedCartridges.get(rig.slot)
-      if (applied === wanted) continue
-      if (applied) {
-        source.ejectCartridge(rig.slot)
-        this.appliedCartridges.set(rig.slot, null)
+      const { ScreenPipeline } = await import('../emulator/index')
+      const screen = new ScreenPipeline(this.ctx.renderer, (message) => this.setNote(message, true))
+      for (const { slot, phase, romId } of this.slots.values()) {
+        if (phase === 'inserido') screen.setCartridge(slot, romId)
       }
-      if (wanted !== null) await this.applyCartridge(rig)
-      if (signal.aborted) return
-    }
-    this.publish()
-  }
-
-  /**
-   * Builds the video pipeline and points the tube at it, once: its texture keeps its identity
-   * while the emulators swap underneath. `null` when the boot was aborted or the import failed.
-   */
-  private async connectScreen(signal: AbortSignal): Promise<ScreenPipeline | null> {
-    let source: ScreenPipeline
-    try {
-      // Dynamic, so the emulator chunk is fetched on first power-on, never at page load (SPEC §10).
-      const { ScreenPipeline } = await import('../emulator/index.ts')
-      if (signal.aborted) return null
-      source = new ScreenPipeline({
-        renderer: this.ctx.renderer,
-        // Slots vazios ficam no BASIC procedural; o WebMSX entra quando há cartucho.
-        // Sem isto o C-BIOS abre em "No cartridge found" e o teclado não faz nada.
-        webMsxNeedsCartridge: true,
-        // Falhas do WebMSX (CDN, SRI, tempo, canvas) e do tubo. Sem isto o HUD mostrava
-        // "MSX BASIC · interno" com um cartucho inserido, sem motivo.
-        onNotice: (message) => {
-          if (this.screen === source) this.setNote(message, true)
-        },
-      })
+      if (this.localRom !== null) screen.setLocalRom(this.localRom)
+      // The visitor may have switched the machine off meanwhile.
+      screen.setPower(this.powerOn)
+      this.crt?.setScreenTexture(screen.texture)
+      this.screen = screen
+      this.publish()
     } catch (error) {
-      console.error('[Interactions] o módulo de vídeo falhou ao importar:', error)
-      if (!signal.aborted) this.setNote(TXT.emulatorMissing, true)
-      return null
+      console.error('[Interactions] o módulo de vídeo falhou ao carregar:', error)
+      this.setNote(TXT.emulatorMissing, true)
+      // The next power-on tries again.
+      this.screenLoad = null
     }
-
-    // Connected before startup settles: `update()` drives it from now on, so the procedural
-    // route becomes visible at 500 ms while WebMSX may still promote on its own.
-    this.screen = source
-    this.emulator = source.kind
-    this.crt?.setScreenTexture(source.texture)
-    // ROM local carregada com a máquina desligada: aplica agora que há pipeline.
-    if (this.pendingLocalRom !== null) source.setLocalRom(this.pendingLocalRom)
-    this.publish()
-    return source
-  }
-
-  /**
-   * A pipeline that reached a usable route owns a one-shot WebMSX room, so it is retained for the
-   * next power-on. A still-pending one has no reusable contract: it is disposed, so that no stale
-   * startup or late promotion can publish behind the dark CRT.
-   */
-  private stopScreen(retain = this.screenReady): void {
-    this.screenGeneration += 1
-    this.screenBoot?.abort()
-    this.screenRunning = false
-    const source = this.screen
-    if (!retain) this.screen = null
-    attempt('falha ao parar a fonte de vídeo', () => (retain ? source?.stop() : source?.dispose()))
   }
 
   // ── Reset ──────────────────────────────────────────────────────────────────
@@ -881,12 +780,11 @@ class Interactions implements SceneModule {
   }
 
   private fireReset(): void {
-    const screen = this.liveScreen
-    if (screen === null) {
+    if (!this.powerOn || this.screen === null) {
       this.setNote(this.powerOn ? TXT.emulatorStarting : TXT.resetPowerOff)
       return
     }
-    if (!attempt('a fonte de vídeo não aceitou o reinício', () => screen.reset())) return
+    this.screen.reset()
     this.releaseAllKeys()
     this.shakeCables(0.008)
     this.setNote(TXT.resetDone)
@@ -970,22 +868,12 @@ class Interactions implements SceneModule {
   ejectCartridge(slot: SlotId): void {
     const rig = this.slots.get(slot)!
     if (!holds(rig)) return
-    this.startLeaving(rig)
-    const screen = this.liveScreen
-    if (
-      screen !== null &&
-      attempt('a fonte de vídeo não aceitou a ejeção', () => screen.ejectCartridge(slot))
-    ) {
-      this.appliedCartridges.set(slot, null)
-    }
-    this.publish()
-  }
-
-  /** Opens the flap and slides the cartridge out; {@link stepSlots} carries it home. */
-  private startLeaving(rig: SlotRig): void {
+    // Opens the flap and slides the cartridge out. {@link stepSlots} carries it home.
     rig.phase = 'saindo'
     rig.flap.drive(rig.openAngle)
     rig.insertion.push(0)
+    this.screen?.setCartridge(slot, null)
+    this.publish()
   }
 
   toggleCartridge(slot: SlotId, romId?: string): void {
@@ -1002,8 +890,7 @@ class Interactions implements SceneModule {
     // Validação mínima, com recusa honesta: teto de tamanho e a assinatura "AB"
     // num dos layouts que o WebMSX aceita (header em 0, 0x4000 ou 0x8000 — há
     // imagens de 32–64 KB com a página inteira e dumps pequenos legítimos).
-    // Formato/mapper é decisão do emulador: recusas legítimas dele voltam pelo
-    // caminho `cartridgeRejected` existente.
+    // O que passa aqui o WebMSX sempre aceita, no pior caso como ROM simples.
     if (bytes.length > LOCAL_ROM_MAX_BYTES) {
       this.setNote(TXT.romTooBig, true)
       return false
@@ -1016,26 +903,17 @@ class Interactions implements SceneModule {
       return false
     }
 
-    // A máquina NASCE desligada e `screen` só existe depois do primeiro ligar —
-    // a ROM fica armada aqui e é aplicada quando o pipeline subir.
-    this.pendingLocalRom = bytes
+    // The machine starts switched off, and the emulator comes with the first power-on.
+    this.localRom = bytes
     this.screen?.setLocalRom(bytes)
 
-    // Cartucho preto já no compartimento: recarrega o conteúdo na fonte viva.
-    // Fora dele: insere fisicamente no primeiro compartimento livre. Se não der
-    // (mesa vazia ou slots ocupados), a ROM fica armada para a próxima inserção.
-    const seated = [...this.slots.values()].find((rig) => rig.romId === 'preto-generico' && holds(rig))
+    // With no slot free, the ROM waits for the black cartridge to go in.
     const free = this.freeSlot()
-    if (seated === undefined) {
-      if (free !== undefined) this.insertCartridge(free, 'preto-generico')
-    } else if (this.liveScreen !== null && seated.phase === 'inserido') {
-      void this.applyCartridge(seated)
-    } else {
-      // A fonte retida ainda guarda os bytes antigos: o próximo sync reinsere.
-      this.appliedCartridges.set(seated.slot, null)
+    if (this.slotHolding('preto-generico') === undefined && free !== undefined) {
+      this.insertCartridge(free, 'preto-generico')
     }
 
-    const status = this.screen?.kind === 'webmsx' ? TXT.romSelected : TXT.romNeedsEmulator
+    const status = this.emulator === 'webmsx' ? TXT.romSelected : TXT.romNeedsEmulator
     this.setNote(`“${fileName}” — ${status}`)
     return true
   }
@@ -1092,7 +970,7 @@ class Interactions implements SceneModule {
     // A seated cartridge holds the flap open with no give at all.
     rig.flap.block(rig.openAngle)
     this.shakeCables(0.01)
-    if (this.liveScreen !== null) void this.applyCartridge(rig)
+    this.screen?.setCartridge(rig.slot, rig.romId)
     this.picker?.invalidate()
     this.publish()
   }
@@ -1108,25 +986,6 @@ class Interactions implements SceneModule {
     rig.flap.release()
     this.picker?.invalidate()
     this.publish()
-  }
-
-  private async applyCartridge(rig: SlotRig): Promise<void> {
-    const { screen, screenGeneration } = this
-    const { romId } = rig
-    if (screen === null || romId === null) return
-    const isCurrent = (): boolean =>
-      screenGeneration === this.screenGeneration && rig.phase === 'inserido' && rig.romId === romId
-    try {
-      await screen.insertCartridge(rig.slot, romId)
-    } catch (error) {
-      if (isAbortError(error) || !isCurrent()) return
-      console.warn('[Interactions] o emulador recusou o cartucho:', error)
-      this.startLeaving(rig)
-      this.setNote(TXT.cartridgeRejected, true)
-      this.picker?.invalidate()
-      return
-    }
-    if (isCurrent()) this.appliedCartridges.set(rig.slot, romId)
   }
 
   /**
@@ -1239,7 +1098,7 @@ class Interactions implements SceneModule {
   }
 
   private sendKey(code: string, down: boolean): void {
-    attempt('a fonte de vídeo recusou a tecla', () => this.liveScreen?.sendKey(code, down))
+    attempt('a fonte de vídeo recusou a tecla', () => this.screen?.sendKey(code, down))
   }
 
   /**
@@ -1445,7 +1304,7 @@ class Interactions implements SceneModule {
       wireframe: this.wireframeOn,
       xray: this.xrayOn,
       autoRotate: this.autoRotate,
-      emulator: this.screen && this.emulator,
+      emulator: this.emulator,
       hovered: this.hovered,
       note: this.note?.text ?? null,
       // Present only when it is real: the HUD keys its alert colour off the field, not its value.

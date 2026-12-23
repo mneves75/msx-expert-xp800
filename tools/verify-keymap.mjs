@@ -15,19 +15,18 @@ export async function runVerifyKeymap(browser, baseUrl = targetUrl()) {
     await page.goto(new URL('/src/emulator/__checks__.ts', baseUrl).href, {
       waitUntil: 'domcontentloaded',
     })
-    const result = await page.evaluate(async () => {
-      const keyboard = await import('/src/models/Keyboard.ts')
-      const checks = await import('/src/emulator/__checks__.ts')
-      return checks.verifyEmulatorKeymaps(keyboard.modeledKeyboardKeyCodes())
+    const checks = await page.evaluate(async () => {
+      const { modeledKeyboardKeyCodes } = await import('/src/models/Keyboard.ts')
+      const { checkKeymap } = await import('/src/emulator/__checks__.ts')
+      return checkKeymap(modeledKeyboardKeyCodes())
     })
-    for (const check of result.checks) {
-      console.log(`${check.pass ? '✓' : '✗'} ${check.code} — ${check.detail}`)
-    }
-    console.log(`\n${result.passed}/${result.checked} PASS`)
+    for (const { name, pass } of checks) console.log(`${pass ? '✓' : '✗'} ${name}`)
+    const passed = checks.filter(({ pass }) => pass).length
+    console.log(`\n${passed}/${checks.length} PASS`)
     await verifyRoutes(page)
     await verifyProperties(page)
     if (errors.length > 0) console.error(`Erros no console: ${[...new Set(errors)].join(' | ')}`)
-    return result.passed === result.checked && errors.length === 0
+    return passed === checks.length && errors.length === 0
   } finally {
     await page.close()
   }
