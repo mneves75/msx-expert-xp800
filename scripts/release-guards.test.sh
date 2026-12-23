@@ -93,18 +93,19 @@ FAKE
 # curl: the body of a URL is the file named after it in $FAKE_WEB (scheme dropped, / ? & = as _). For a
 # method other than GET the file is <name>.<METHOD>. A sibling <file>.status sets the HTTP status
 # (default 200) and <file>.headers the response headers, or <file>.gzip.headers for a client that
-# only accepts gzip. -f turns a status >= 400 into exit 22, -o sends
-# the body to a file, -D writes the headers to a file and -w '%{http_code}' prints the status.
+# only accepts gzip. An encoded body counts as smaller, unless <file>.uncompressed exists.
+# -f turns a status >= 400 into exit 22, -o sends the body to a file, -D writes the headers to a
+# file and -w prints the status, then the size if asked.
 cat > "$tmp/bin/curl" <<'FAKE'
 #!/bin/bash
 echo "curl $*" >> "$FAKE_STATE/calls.log"
-url=""; fail=0; code=0; method=GET; out=""; dump=""; headers=headers
+url=""; fail=0; format=""; method=GET; out=""; dump=""; headers=headers
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -X) method="$2"; shift ;;
     -o) out="$2"; shift ;;
     -D) dump="$2"; shift ;;
-    -w) code=1; shift ;;
+    -w) format="$2"; shift ;;
     -H) [ "$2" = "Accept-Encoding: gzip" ] && headers=gzip.headers; shift ;;
     --max-time) shift ;;
     http://* | https://*) url="$1" ;;
@@ -119,12 +120,19 @@ status=404; body=""
 if [ -f "$file" ]; then
   status=200; [ -f "$file.status" ] && status="$(cat "$file.status")"; body="$(cat "$file")"
 fi
+[ -f "$file.$headers" ] || headers=headers
+size=${#body}
+if [ -f "$file.$headers" ] && [ ! -f "$file.uncompressed" ]; then
+  case "$(cat "$file.$headers")" in *encoding:\ br*) size=$((size / 5)) ;; *encoding:*) size=$((size / 4)) ;; esac
+fi
 if [ -n "$dump" ]; then
-  [ -f "$file.$headers" ] || headers=headers
   { printf 'HTTP/2 %s\r\n' "$status"; if [ -f "$file.$headers" ]; then sed 's/$/\r/' "$file.$headers"; fi; } > "$dump"
 fi
 if [ -n "$out" ]; then printf '%s\n' "$body" > "$out"; fi
-if [ "$code" = 1 ]; then printf '%s' "$status"; exit 0; fi
+case "$format" in
+  *size_download*) printf '%s %s' "$status" "$size"; exit 0 ;;
+  ?*) printf '%s' "$status"; exit 0 ;;
+esac
 if [ "$fail" = 1 ] && [ "$status" -ge 400 ]; then exit 22; fi
 [ -n "$out" ] || printf '%s\n' "$body"
 FAKE
@@ -429,6 +437,9 @@ serve "$STAGING_URL" "$sha"
 printf 'content-type: text/javascript\ncontent-encoding: zstd\n' > "$FAKE_WEB/${skey}assets_index-abc.js.headers"
 vl_expect "verify-live fails when the edge ignores the Brotli rule" 1 "FAIL wiring: browsers receive the entry script as Brotli" -- staging
 serve "$STAGING_URL" "$sha"
+: > "$FAKE_WEB/${skey}assets_index-abc.js.uncompressed"
+vl_expect "verify-live fails when a plain body is labelled Brotli" 1 "FAIL wiring: browsers receive the entry script as Brotli" -- staging
+rm -f "$FAKE_WEB/${skey}assets_index-abc.js.uncompressed"
 printf 'content-type: text/javascript\ncontent-encoding: br\n' > "$FAKE_WEB/${skey}assets_index-abc.js.gzip.headers"
 vl_expect "verify-live fails when a client without Brotli is sent Brotli" 1 "FAIL wiring: a client without Brotli" -- staging
 serve "$STAGING_URL" "$sha"
