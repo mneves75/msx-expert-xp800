@@ -8,7 +8,7 @@
  * feature in use, so code behind these never runs. Check I37 fails when a shader asks for one.
  */
 export const UNUSED_SHADER_FEATURES = new Set(
-  `ALPHA_TO_COVERAGE DECODE_VIDEO_TEXTURE DECODE_VIDEO_TEXTURE_EMISSIVE FLAT_SHADED PREMULTIPLIED_ALPHA
+  `ALPHA_TO_COVERAGE FOG_EXP2 LAMBERT PHONG TOON USE_INSTANCING_MORPH USE_MORPHCOLORS USE_MORPHNORMALS DECODE_VIDEO_TEXTURE DECODE_VIDEO_TEXTURE_EMISSIVE FLAT_SHADED PREMULTIPLIED_ALPHA
   SHADOWMAP_TYPE_BASIC SHADOWMAP_TYPE_VSM USE_ALPHAHASH USE_ALPHAMAP USE_ANISOTROPY USE_ANISOTROPYMAP
   USE_BATCHING USE_BATCHING_COLOR USE_BUMPMAP USE_CLEARCOATMAP USE_CLEARCOAT_NORMALMAP
   USE_CLEARCOAT_ROUGHNESSMAP USE_COLOR_ALPHA USE_DIFFUSE_ROUGHNESS USE_DIFFUSE_ROUGHNESSMAP
@@ -100,61 +100,47 @@ export function dropUnusedBranches(source) {
 /** Called by the language or the browser, so no source mentions the call. */
 const CALLED_IMPLICITLY = ['constructor', 'toString', 'valueOf', 'toJSON', 'then', 'next', 'return', 'throw', 'handleEvent']
 
-const wordsOf = (text) => text.match(/[\w$]+/g) ?? []
+export const wordsOf = (text) => text.match(/[\w$]+/g) ?? []
+
+/** The member that `node` defines and nothing else, if that is all it does. */
+function definedMember(node) {
+  if (node.type === 'MethodDefinition') return node.computed ? undefined : node.key.name
+  if (node.type !== 'ExpressionStatement' || node.expression.type !== 'AssignmentExpression') return undefined
+  // Three's renderer parts are functions that fill in `this`: `this.clear = function () {…}`.
+  const { left, right, operator } = node.expression
+  const isMember = operator === '=' && left.type === 'MemberExpression' && left.object.type === 'ThisExpression' && !left.computed
+  return isMember && /^(FunctionExpression|ArrowFunctionExpression|Identifier)$/.test(right.type) ? left.property.name : undefined
+}
 
 /**
- * Finds the class methods and top-level functions whose name no reachable code mentions, not even
- * inside a string. `mentioned` holds the words that code outside this chunk uses.
- * @returns {{ start: number, end: number, name: string }[]} in source order
+ * Finds the methods whose name no reachable code mentions, not even inside a string. `mentioned`
+ * holds the words that code outside this chunk uses. The minifier then drops what only they used.
+ * @returns {{ start: number, end: number, name: string }[]} in source order, never overlapping
  */
-export function findUnusedCode(program, mentioned) {
-  const byName = new Map()
+export function findUnusedMembers(program, mentioned) {
+  const waiting = new Map()
   const reached = new Set([...CALLED_IMPLICITLY, ...mentioned])
-  const queue = []
+  const queue = [program.body]
   const reach = (name) => {
     if (reached.has(name)) return
     reached.add(name)
-    queue.push(name)
+    queue.push(waiting.get(name))
+    waiting.delete(name)
   }
-  const units = []
-  const defer = (name, node) => {
-    const unit = { name, node, visited: false }
-    units.push(unit)
-    byName.set(name, [...(byName.get(name) ?? []), unit])
-    if (reached.has(name)) visit(unit)
-  }
-  const walk = (node, isUnit = false) => {
+  const visit = (node) => {
     if (node === null || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child)
-      return
-    }
-    if (!isUnit && node.type === 'MethodDefinition' && !node.computed && node.key.type === 'Identifier') {
-      defer(node.key.name, node)
+    const name = node.type === undefined ? undefined : definedMember(node)
+    if (name !== undefined && !reached.has(name)) {
+      waiting.set(name, [...(waiting.get(name) ?? []), node])
       return
     }
     if (node.type === 'Identifier') reach(node.name)
     else if (node.type === 'Literal' && typeof node.value === 'string') wordsOf(node.value).forEach(reach)
     else if (node.type === 'TemplateElement') wordsOf(node.value.raw).forEach(reach)
-    for (const [key, child] of Object.entries(node)) {
-      // The unit's own name is a declaration, not a use.
-      if (key !== 'type' && !(isUnit && (key === 'key' || key === 'id'))) walk(child)
-    }
+    else Object.values(node).forEach(visit)
   }
-  const visit = (unit) => {
-    if (unit.visited) return
-    unit.visited = true
-    walk(unit.node, true)
-  }
-  for (const statement of program.body) {
-    if (statement.type === 'FunctionDeclaration') defer(statement.id.name, statement)
-    else walk(statement)
-  }
-  while (queue.length > 0) for (const unit of byName.get(queue.pop()) ?? []) visit(unit)
-  return units
-    .filter((unit) => !unit.visited)
-    .map(({ name, node }) => ({ name, start: node.start, end: node.end }))
+  while (queue.length > 0) visit(queue.pop() ?? null)
+  return [...waiting]
+    .flatMap(([name, nodes]) => nodes.map(({ start, end }) => ({ name, start, end })))
     .sort((a, b) => a.start - b.start)
 }
-
-export { wordsOf }

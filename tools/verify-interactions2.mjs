@@ -1,5 +1,6 @@
 // SPEC §8 verification, corrected to the REAL InteractionsHandle API.
 import { launchBrowser, targetUrl, WEBMSX_URL } from './browser.mjs'
+import { UNUSED_SHADER_FEATURES } from './shrink.mjs'
 const OFFLINE = process.argv.includes('--offline') || process.env.MSX_OFFLINE === '1'
 const group = process.env.MSX_CI_GROUP
 if (group !== undefined && (!OFFLINE || !['machine', 'interface'].includes(group))) {
@@ -20,12 +21,14 @@ await page.addInitScript(() => {
     return context
   }
 })
-// Which programs were linked, and which of them were drawn before and after the scene was ready.
+// Which programs were linked, which of them were drawn before and after the scene was ready, and
+// every switch their shaders turned on.
 await page.addInitScript(() => {
   const gl = WebGL2RenderingContext.prototype
   const names = new WeakMap()
   const programs = new Map()
   window.__programs = programs
+  window.__shaderSwitches = new Set()
   let current
   const before = (method, hook) => {
     const original = gl[method]
@@ -34,7 +37,10 @@ await page.addInitScript(() => {
       return original.apply(this, args)
     }
   }
-  before('shaderSource', (shader, source) => names.set(shader, /#define SHADER_NAME (.*)/.exec(source)?.[1] ?? 'sem nome'))
+  before('shaderSource', (shader, source) => {
+    names.set(shader, /#define SHADER_NAME (.*)/.exec(source)?.[1] ?? 'sem nome')
+    for (const [, name] of source.matchAll(/^#define (\w+)/gm)) window.__shaderSwitches.add(name)
+  })
   before('attachShader', (program, shader) => programs.set(program, { name: names.get(shader) }))
   before('linkProgram', (program) => { programs.get(program).late = window.__msxReady === true })
   before('useProgram', (program) => { current = programs.get(program) })
@@ -1172,6 +1178,12 @@ const renderFailure = await page.evaluate(async () => {
 check('I10', 'falha do PostFX interrompe a cena e oferece recarregar', renderFailure)
 
 }
+
+// The build deletes the code behind these switches, so turning one on would draw a wrong picture.
+const switches = await page.evaluate(() => [...window.__shaderSwitches])
+const deleted = switches.filter((name) => UNUSED_SHADER_FEATURES.has(name))
+check('I37', 'nenhum shader pede um recurso que o build removeu', switches.length > 0 && deleted.length === 0,
+  deleted.join(' '))
 
 const unexpectedErrors = errs.filter((error) => !error.includes('__verify_render_failure__'))
 check(

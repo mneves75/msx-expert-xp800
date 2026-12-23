@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { parseAst } from 'vite'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
 import { targetUrl } from './browser.mjs'
 import { buildSmaaAreaData, buildSmaaSearchData } from '../src/core/smaaTables.ts'
 import { packLights } from './pack-lights.mjs'
+import { dropUnusedBranches, findUnusedMembers, UNUSED_SHADER_FEATURES } from './shrink.mjs'
 
 test('procedural SMAA tables and packed area-light tables preserve expected digests and shrink', () => {
   const area = buildSmaaAreaData()
@@ -29,6 +31,86 @@ test('procedural SMAA tables and packed area-light tables preserve expected dige
   const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
   assert.ok(packLights(lights).length < lights.length / 6)
   assert.throws(() => packLights(lights.replace('const LTC_MAT_1', 'const UNKNOWN')), /area light/i)
+})
+
+test('removing unused shader branches never changes what a used combination of switches compiles', () => {
+  // What a shader compiler keeps when only `on` is defined.
+  const preprocess = (source, on) => {
+    const levels = []
+    return source.split('\n').filter((line) => {
+      const [, word, condition = ''] = /^#(if|ifdef|ifndef|elif|else|endif)\b ?(.*)$/.exec(line) ?? []
+      const holds = () => {
+        const test = word === 'ifdef' ? `defined(${condition})` : word === 'ifndef' ? `!defined(${condition})` : condition
+        return Function(`return ${test.replace(/defined\((\w+)\)/g, (_, name) => on.has(name)).replace(/\bN\b/g, '3')}`)()
+      }
+      if (word === undefined) return levels.every(({ active }) => active)
+      if (word === 'endif') levels.pop()
+      else if (word === 'else' || word === 'elif') {
+        const level = levels.at(-1)
+        assert.ok(!level.closed, 'a branch follows #else')
+        level.closed = word === 'else'
+        level.active = !level.done && (level.closed || holds())
+        level.done ||= level.active
+      } else {
+        const active = holds()
+        levels.push({ active, done: active })
+      }
+      return false
+    }).join('\n')
+  }
+  let seed = 1
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n
+  const unused = [...UNUSED_SHADER_FEATURES]
+  const name = () => (random(2) ? 'ABC'[random(3)] : unused[random(unused.length)])
+  const condition = (depth = 0) => {
+    if (depth > 2 || random(3) === 0) return random(5) === 0 ? `N > ${random(6)}` : `${random(2) ? '!' : ''}defined(${name()})`
+    return `${random(2) ? '!' : ''}(${condition(depth + 1)} ${random(2) ? '&&' : '||'} ${condition(depth + 1)})`
+  }
+  let line = 0
+  const shader = (depth = 0) => Array.from({ length: 1 + random(3) }, () => {
+    if (depth > 3 || random(2)) return `line${line++};`
+    const open = [`#ifdef ${name()}`, `#ifndef ${name()}`, `#if ${condition()}`][random(3)]
+    const middle = Array.from({ length: random(3) }, () => `#elif ${condition()}\n${shader(depth + 1)}`)
+    return [open, shader(depth + 1), ...middle, ...(random(2) ? ['#else', shader(depth + 1)] : []), '#endif'].join('\n')
+  }).join('\n')
+  let removed = 0
+  for (let round = 0; round < 150; round++) {
+    const source = shader()
+    const reduced = dropUnusedBranches(source)
+    removed += source.length - reduced.length
+    for (let mask = 0; mask < 8; mask++) {
+      const on = new Set([...'ABC'].filter((_, bit) => mask & (1 << bit)))
+      assert.equal(preprocess(reduced, on), preprocess(source, on), source)
+    }
+  }
+  assert.ok(removed > 3_000)
+  assert.throws(() => dropUnusedBranches('#ifdef A\nx;'), /#endif/)
+  assert.throws(() => dropUnusedBranches('x;\n#endif'), /#if/)
+})
+
+test('unused members are found by reachability, and anything mentioned in text stays', () => {
+  const source = `
+    class Part {
+      used() { this.chained() }
+      chained() {}
+      orphan() { this.onlyFromOrphan() }
+      onlyFromOrphan() {}
+      ['computed']() {}
+      toJSON() {}
+      byText() {}
+      byTool() {}
+    }
+    function Renderer() {
+      this.draw = function () {}
+      this.unusedDraw = function () { this.onlyFromUnused() }
+      this.onlyFromUnused = () => {}
+      this.state = createState()
+    }
+    new Part().used(); new Renderer().draw(); globalThis['x'] = 'part.byText()'`
+  const unused = findUnusedMembers(parseAst(source), ['byTool'])
+  assert.deepEqual(unused.map(({ name }) => name), ['orphan', 'onlyFromOrphan', 'unusedDraw', 'onlyFromUnused'])
+  assert.match(source.slice(unused[0].start, unused[0].end), /^orphan\(\) \{.*\}$/)
+  assert.match(source.slice(unused[2].start, unused[2].end), /^this\.unusedDraw = .*\}$/)
 })
 
 const headerText = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
