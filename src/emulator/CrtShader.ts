@@ -1,149 +1,54 @@
-import * as THREE from 'three'
+import { LinearMipmapLinearFilter, Vector3, type WebGLRenderer } from 'three'
+import { Compositor, FULLSCREEN_VERT } from '../core/Compositor'
+import { clamp } from '../core/util'
+import type { ScreenSource } from './ScreenSource'
 
 /**
- * Pipeline de vídeo do tubo (SPEC §5; ordem de implementação documentada após o passo 10).
+ * The tube's electronics (SPEC §5): turns the emulator's picture into the light its phosphor
+ * gives off. Two passes, because persistence belongs to the phosphor and must not blur what the
+ * glass adds later:
  *
- * Recebe a textura crua do emulador (sinal lógico 272×208 do WebMSX ou
- * 256×192 do renderer procedural, apresentado num canvas 272×240) e devolve
- * uma textura já "vista por trás do vidro": persistência, barril, sangramento
- * de croma NTSC, halação e vinheta. O `CrtMonitorModule` consome o resultado como
- * mapa da tela e aplica brilho/contraste/cantos, scanlines e máscara de fósforo
- * no espaço de tela, onde as derivadas preservam o passo físico desses padrões.
+ *  1. **Phosphor**, at the signal's own size: the last picture fades under the new one.
+ *  2. **Tube**, at up to 1536×1152: deflection, composite video, glow, vignette and warm-up.
  *
- * São dois passes, e a divisão não é arbitrária:
- *
- *  1. **Fósforo** (na resolução nativa, ~65 kpx): decaimento com realimentação
- *     do frame anterior. Persistência é propriedade do grão de fósforo, não da
- *     imagem ampliada — fazer isso depois da máscara borraria a própria máscara.
- *     Este passe faz ping-pong entre dois alvos.
- *  2. **Tubo** (1536×1152 por padrão): geometria, banda de composto, feixe,
- *     halação, vinheta e a rampa de aquecimento. Escreve sempre no
- *     mesmo alvo, então a textura exposta por {@link CrtProcessor.texture} tem
- *     identidade estável e pode ser plugada uma única vez no material da tela.
- *
- * O alvo final é half-float linear: sobra faixa acima de 1.0 para a halação
- * alimentar o bloom do pós-processamento em vez de estourar em branco chapado.
+ * The scanlines and the phosphor's stripes are not here. `CrtMonitor` draws them in screen space,
+ * where they keep their physical pitch at any distance. The result goes above 1, so that the
+ * scene's bloom can pick it up.
  */
 
-/** Parâmetros ajustáveis do tubo. */
-export interface CrtTuning {
-  /**
-   * Pincushion residual do jugo de deflexão. **Não** é a curvatura do vidro:
-   * essa mora na geometria da face (`CrtMonitor`, `faceSag`). Sobrepor um
-   * barril de UV aqui em cima da malha abaulada dobrava a distorção e era o
-   * que fazia a borda de baixo "escorrer" cinco vezes mais que a de cima.
-   * Valores da ordem de 0.03 = o erro de correção que um aparelho de 1985
-   * realmente tinha, simétrico em torno do centro geométrico.
-   */
-  curvature: number
-  /** Persistência do fósforo verde, em segundos (constante de tempo). */
-  persistence: number
-  /** Sangramento de croma do composto NTSC, 0..1. */
-  chroma: number
-  /** Dot crawl nas bordas de alto contraste, 0..1. */
-  dotCrawl: number
-  /**
-   * Gama residual do canhão, aplicada ao sinal antes da halação.
-   *
-   * **Fica em 1,0 e há um motivo forte para isso.** O material da tela agora
-   * fecha a cadeia com uma resposta fotográfica explícita — transferência sRGB
-   * com ombro — e depois desfaz a AgX do pós-processamento (`SCREEN_TONE` em
-   * `CrtMonitor`). Nesse arranjo o sinal *é* a cor de exibição pretendida: um
-   * campo de paleta com sinal `srgbToLinear(hex)` sai da tela valendo exatamente
-   * `hex`, que é o que a SPEC §5 exige das 15 cores. Qualquer gama aqui desloca
-   * a paleta inteira e não há como recuperá-la depois.
-   *
-   * O parâmetro continua exposto porque é o lugar certo para simular um monitor
-   * mal ajustado, mas o padrão correto é 1,0.
-   */
-  gunGamma: number
-  /** Halação: luz espalhada dentro do vidro. */
-  halation: number
-  /** Vinheta do tubo. */
-  vignette: number
-  /** Ganho geral do feixe. */
-  brightness: number
-  /** Ruído de vídeo, bem fino. */
-  noise: number
-}
+/** The strips of phosphor the beam excites fade at their own rates: green lasts, blue goes first. */
+const PERSISTENCE = [0.62, 1, 0.45].map((share) => share * 0.024)
 
-export const DEFAULT_CRT_TUNING: Readonly<CrtTuning> = Object.freeze({
-  curvature: 0.046,
-  persistence: 0.024,
-  chroma: 0.55,
-  dotCrawl: 0.35,
-  gunGamma: 1.0,
-  halation: 0.62,
-  vignette: 0.06,
-  brightness: 1.0,
-  noise: 0.01,
-})
+const MAX_WIDTH = 1536
+/** Twice an MSX1 signal, below which its pixels would start to merge. */
+const MIN_WIDTH = 544
 
-export interface CrtProcessorOptions {
-  /** Largura do alvo de saída. Padrão 1536 (≈3 px por tríade num tubo de 14"). */
-  readonly width?: number
-  /** Altura do alvo de saída. Padrão 1152 (4:3). */
-  readonly height?: number
-  /** Resolução nativa da fonte, se a textura ainda não tiver imagem. */
-  readonly sourceWidth?: number
-  readonly sourceHeight?: number
-  readonly tuning?: Partial<CrtTuning>
-}
-
-const FULLSCREEN_VERTEX = /* glsl */ `
+/** `max`, not `mix`: phosphor decays, it does not average. What stands still stays sharp. */
+const PHOSPHOR_FRAG = /* glsl */ `
 varying vec2 vUv;
+uniform sampler2D inputBuffer;
+uniform sampler2D source;
+uniform vec3 decay;
 void main() {
-  vUv = uv;
-  gl_Position = vec4( position.xy, 0.0, 1.0 );
+  gl_FragColor = vec4( max( texture2D( source, vUv ).rgb, texture2D( inputBuffer, vUv ).rgb * decay ), 1.0 );
 }
 `
 
-/**
- * Passe 1 — fósforo. `max()` em vez de `mix()`: fósforo decai, não faz média.
- * Assim o rastro só aparece quando algo brilhante apaga; o que está parado
- * continua nítido, sem o borrão de "motion blur" que denuncia um filtro falso.
- */
-const PHOSPHOR_FRAGMENT = /* glsl */ `
-precision highp float;
+const TUBE_FRAG = /* glsl */ `
 varying vec2 vUv;
-uniform sampler2D tSource;
-uniform sampler2D tPrev;
-uniform vec3 uDecay;
-void main() {
-  vec3 incoming = texture2D( tSource, vUv ).rgb;
-  vec3 residual = texture2D( tPrev, vUv ).rgb * uDecay;
-  gl_FragColor = vec4( max( incoming, residual ), 1.0 );
-}
-`
-
-const TUBE_FRAGMENT = /* glsl */ `
-precision highp float;
-
-varying vec2 vUv;
-
-uniform sampler2D tPhosphor;
-uniform vec2 uSourceSize;
-uniform vec2 uOutputSize;
-uniform float uTime;
-uniform float uFrame;
-uniform float uWarmup;
-
-uniform float uCurvature;
-uniform float uChroma;
-uniform float uDotCrawl;
-uniform float uGunGamma;
-uniform float uHalation;
-uniform float uVignette;
-uniform float uBrightness;
-uniform float uNoise;
+uniform sampler2D inputBuffer;
+/** One pixel of the signal, and how many there are. */
+uniform vec2 texelSize;
+uniform vec2 resolution;
+uniform float time;
+uniform float frame;
+uniform float warmth;
 
 const float TAU = 6.28318530718;
-/** Proporção da face do tubo (4:3). Usada para medir raios em unidades físicas. */
-const float CRT_ASPECT = 1.3333333;
+const float ASPECT = 1.3333333;
 
-// Matrizes YIQ do NTSC (SMPTE 170M). Luma com banda larga, croma com banda
-// estreita — é literalmente por isso que a cor "vaza" para os lados num MSX
-// ligado no composto.
+// NTSC sends luma with a wide band and colour with a narrow one, which is why colour bleeds
+// sideways on an MSX connected by composite video (SMPTE 170M).
 vec3 rgbToYiq( vec3 c ) {
   return vec3(
     dot( c, vec3( 0.299, 0.587, 0.114 ) ),
@@ -161,548 +66,157 @@ vec3 yiqToRgb( vec3 c ) {
 }
 
 /**
- * Erro de correção de pincushion do jugo, **não** a curvatura do vidro (essa é
- * geometria de malha, em CrtMonitor).
- *
- * Radialmente simétrico em torno do centro **geométrico do raster** e medido em
- * unidades físicas da face (por isso o "ASPECT"): a versão anterior trabalhava
- * em UV normalizado, o que faz "r2" crescer 1,78× mais rápido na horizontal que
- * na vertical e produz uma barriga anisotrópica — o tubo lia como um cilindro
- * dobrado no eixo horizontal, não como um bulbo. Normalizado no meio da borda
- * direita para não comer a primeira coluna de caracteres: um MSX de verdade tem
- * borda de sinal para gastar, e a nossa é de 8 px por lado.
+ * What the deflection yoke leaves uncorrected, not the curve of the glass: that is in the mesh.
+ * Measured in units of the face, so that it bulges evenly, and level at the middle of the right
+ * edge, so that it does not eat the first column of characters.
  */
-vec2 crtWarp( vec2 uv, float k ) {
-  vec2 p = ( uv - 0.5 ) * vec2( CRT_ASPECT, 1.0 );
+vec2 deflect( vec2 uv ) {
+  const float k = 0.046;
+  vec2 p = ( uv - 0.5 ) * vec2( ASPECT, 1.0 );
   float r2 = dot( p, p );
-  float ref = 0.25 * CRT_ASPECT * CRT_ASPECT;
+  float ref = 0.25 * ASPECT * ASPECT;
   float f = ( 1.0 + k * ( r2 + 0.32 * r2 * r2 ) ) / ( 1.0 + k * ( ref + 0.32 * ref * ref ) );
-  return 0.5 + p * f / vec2( CRT_ASPECT, 1.0 );
+  return 0.5 + p * f / vec2( ASPECT, 1.0 );
 }
 
 /**
- * Amostra travada no *centro do pixel de origem*, nas duas direções.
- *
- * Vertical: cada linha do VDP é um traço discreto do feixe, e borrar entre
- * linhas mata a scanline. Horizontal: era interpolação bilinear, que somava um
- * borrão de meio texel a tudo — é o que fazia a borda de um glifo branco subir
- * em 16 px enquanto a borda de uma caixa gráfica subia em 4. A limitação de
- * banda do composto tem de vir dos filtros de luma/croma abaixo, que são
- * calibrados em MHz, e de nenhum outro lugar.
+ * Reads the centre of a signal pixel. Each line of the video chip is one sweep of the beam, and
+ * only the filters below, set in MHz, may soften it.
  */
-vec3 sampleLine( vec2 uv, float dx ) {
-  vec2 t = ( floor( vec2( uv.x + dx, uv.y ) * uSourceSize ) + 0.5 ) / uSourceSize;
-  return texture2D( tPhosphor, t ).rgb;
+vec3 signal( vec2 uv, float dx ) {
+  return texture2D( inputBuffer, ( floor( vec2( uv.x + dx, uv.y ) * resolution ) + 0.5 ) / resolution ).rgb;
 }
 
 void main() {
-  vec2 uv = crtWarp( vUv, uCurvature );
+  vec2 uv = deflect( vUv );
 
-  // Aquecimento: o tubo abre a partir de uma faixa central e o feixe sobe.
-  // Nunca liga de estalo (SPEC §8).
-  float warm = clamp( uWarmup, 0.0, 1.0 );
-  float openAmount = smoothstep( 0.0, 0.42, warm );
-  float vScale = mix( 0.045, 1.0, openAmount );
-  uv.y = 0.5 + ( uv.y - 0.5 ) / max( vScale, 0.001 );
-
-  // Alta tensão ainda instável enquanto aquece: leve tremor horizontal.
-  float instability = ( 1.0 - smoothstep( 0.25, 0.85, warm ) ) * 0.0022;
-  uv.x += sin( uTime * 41.0 + uv.y * 27.0 ) * instability;
-
-  float inside = step( 0.0, uv.x ) * step( uv.x, 1.0 ) * step( 0.0, uv.y ) * step( uv.y, 1.0 );
-  if ( inside < 0.5 ) {
-    // Fora da área varrida: fósforo apagado, sem clarão de borda.
+  // The picture opens from a band across the middle, trembling while the high voltage settles.
+  float open = smoothstep( 0.0, 0.42, warmth );
+  uv.y = 0.5 + ( uv.y - 0.5 ) / mix( 0.045, 1.0, open );
+  uv.x += sin( time * 41.0 + uv.y * 27.0 ) * ( 1.0 - smoothstep( 0.25, 0.85, warmth ) ) * 0.0022;
+  if ( uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ) {
     gl_FragColor = vec4( 0.0, 0.0, 0.0, 1.0 );
     return;
   }
 
-  float texel = 1.0 / uSourceSize.x;
-
-  // --- 1. Composto NTSC: luma banda larga, croma banda estreita -------------
-  vec3 yiqCentre = rgbToYiq( sampleLine( uv, 0.0 ) );
-  vec3 chromaAcc = vec3( 0.0 );
-  float wsum = 0.0;
-  // Passa-baixa de croma **assimétrica**: o núcleo é centrado 1,4 texel à
-  // direita. Um FIR simétrico produz um halo igual dos dois lados — que é o que
-  // faz o efeito ler como "borrão tingido" em vez de composto. O atraso de
-  // grupo do demodulador de croma real arrasta a cor para a direita da borda,
-  // e é esse rastro (2–4 px) que se vê num MSX ligado no vídeo composto.
-  for ( int i = -6; i <= 3; i++ ) {
-    float fi = float( i ) + 1.4;
-    float w = exp( -fi * fi / 9.0 );
-    chromaAcc += rgbToYiq( sampleLine( uv, float( i ) * texel ) ) * w;
-    wsum += w;
+  // Composite video. The colour filter leans 1.4 pixels to the right, like the delay of a real
+  // decoder: a centred one would read as a tinted blur, not as composite.
+  float texel = texelSize.x;
+  vec3 yiq = rgbToYiq( signal( uv, 0.0 ) );
+  vec3 chroma = vec3( 0.0 );
+  float total = 0.0;
+  for ( int i = -6; i <= 3; i ++ ) {
+    float offset = float( i ) + 1.4;
+    float weight = exp( -offset * offset / 9.0 );
+    chroma += rgbToYiq( signal( uv, float( i ) * texel ) ) * weight;
+    total += weight;
   }
-  chromaAcc /= wsum;
-
-  vec3 yiq = vec3( yiqCentre.x, mix( yiqCentre.yz, chromaAcc.yz, uChroma ) );
-
-  // 3,58 MHz de banda não passam um degrau perfeito: luma levemente suavizada.
-  float lumaSoft = ( rgbToYiq( sampleLine( uv, -texel * 0.5 ) ).x
-    + rgbToYiq( sampleLine( uv, texel * 0.5 ) ).x ) * 0.5;
-  yiq.x = mix( yiq.x, lumaSoft, 0.28 );
-
-  // Dot crawl: resíduo da subportadora que o filtro não separou. Só aparece
-  // onde há gradiente forte de luma, exatamente como num MSX de verdade.
-  float grad = abs( sampleLine( uv, texel ).g - sampleLine( uv, -texel ).g );
-  float phase = TAU * ( uv.x * uSourceSize.x * 0.5
-    + floor( uv.y * uSourceSize.y ) * 0.5 + uFrame * 0.5 );
-  yiq.yz += sin( phase + vec2( 0.0, 1.5707963 ) ) * grad * uDotCrawl * 0.16;
-
+  yiq.yz = mix( yiq.yz, chroma.yz / total, 0.55 );
+  // 3.58 MHz cannot carry a perfect step.
+  float soft = ( rgbToYiq( signal( uv, -texel * 0.5 ) ).x + rgbToYiq( signal( uv, texel * 0.5 ) ).x ) * 0.5;
+  yiq.x = mix( yiq.x, soft, 0.28 );
+  // Dot crawl: what the decoder leaves of the colour carrier, where the brightness jumps.
+  float jump = abs( signal( uv, texel ).g - signal( uv, -texel ).g );
+  float phase = TAU * ( uv.x * resolution.x * 0.5 + floor( uv.y * resolution.y ) * 0.5 + frame * 0.5 );
+  yiq.yz += sin( phase + vec2( 0.0, 1.5707963 ) ) * jump * 0.35 * 0.16;
   vec3 colour = max( yiqToRgb( yiq ), 0.0 );
 
-  // Transferência do canhão. Antes da halação, porque a halação espalha a luz
-  // *emitida* — inverter a ordem borraria o sinal e depois o curvaria, o que
-  // engorda o glifo e some com a separação que a gama acabou de criar.
-  colour = pow( colour, vec3( uGunGamma ) );
-
-  // --- 2. Halação em duas escalas -------------------------------------------
-  // O nível de preto de um TRC **não** é um offset somado: é luz de verdade,
-  // espalhada dentro do faceplate. Por isso são duas escalas — um halo curto,
-  // que engorda o glifo, e uma cauda muito larga e fraca, que é o que levanta o
-  // interior de uma caixa preta cercada de azul e dá a ela um viés de cor. A
-  // cauda longa é o que vende o vidro; sem ela sobra um cinza chapado.
-  // O halo curto é **anisotrópico**: 1 px de fósforo tem ~3,5× mais largura que
-  // altura no quadro de 272×240 esticado para 4:3, e o feixe corre na
-  // horizontal. Um anel isotrópico em espaço de texel produz um halo redondo
-  // igual dos quatro lados — a assinatura de um blur tingido, não de halação.
-  vec2 halTexel = 1.0 / uSourceSize;
-  vec2 nearAspect = vec2( 1.55, 0.85 );
+  // Light that spreads inside the glass, at two scales. The short one fattens a bright character,
+  // and more to the sides, as the beam runs that way. The long, faint one gives a black box in a
+  // blue field its blue cast; any stronger and a full blue screen turns milky.
   vec3 near = vec3( 0.0 );
   vec3 wide = vec3( 0.0 );
-  for ( int i = 0; i < 8; i++ ) {
+  for ( int i = 0; i < 8; i ++ ) {
     float a = TAU * ( float( i ) + 0.5 ) / 8.0;
-    vec2 dir = vec2( cos( a ), sin( a ) );
-    near += texture2D( tPhosphor, uv + dir * nearAspect * halTexel * 2.0 ).rgb * 0.62;
-    near += texture2D( tPhosphor, uv + dir * nearAspect * halTexel * 5.0 ).rgb * 0.38;
-    // Cauda longa: dois anéis bem afastados, girados meia fase entre si para
-    // não deixar o octógono aparecer. Esta é a luz espalhada *dentro do vidro*,
-    // que é isotrópica de verdade — só o halo curto segue o feixe.
-    vec2 dirB = vec2( cos( a + 0.3927 ), sin( a + 0.3927 ) );
-    wide += texture2D( tPhosphor, uv + dirB * halTexel * 13.0 ).rgb;
-    wide += texture2D( tPhosphor, uv + dir * halTexel * 30.0 ).rgb;
+    vec2 ray = vec2( cos( a ), sin( a ) ) * texelSize;
+    near += texture2D( inputBuffer, uv + ray * vec2( 1.55, 0.85 ) * 2.0 ).rgb * 0.62;
+    near += texture2D( inputBuffer, uv + ray * vec2( 1.55, 0.85 ) * 5.0 ).rgb * 0.38;
+    // Half a step round, so that the two rings do not show as an octagon.
+    wide += texture2D( inputBuffer, uv + vec2( cos( a + 0.3927 ), sin( a + 0.3927 ) ) * texelSize * 13.0 ).rgb;
+    wide += texture2D( inputBuffer, uv + ray * 30.0 ).rgb;
   }
   near /= 8.0;
   wide /= 16.0;
-  float nearLuma = dot( near, vec3( 0.299, 0.587, 0.114 ) );
-  // O halo curto é super-linear (só glifo branco engorda de verdade); a cauda
-  // larga é linear, porque um campo azul inteiro também espalha.
-  colour += near * vec3( 1.0, 0.95, 0.88 ) * nearLuma * uHalation * 0.95;
-  // A cauda longa é **fraca**. Ela existe para dar viés de cor ao preto cercado
-  // de azul, não para levantar a tela inteira: com peso alto, um campo azul de
-  // tela cheia espalha em si mesmo e o tubo vira um painel leitoso onde texto
-  // branco e fundo ficam a um passo de distância. 0,04 é o limite onde ainda se
-  // enxerga o efeito no interior de uma caixa preta sem lavar o resto.
-  colour += wide * vec3( 0.86, 0.92, 1.0 ) * uHalation * 0.04;
+  colour += near * vec3( 1.0, 0.95, 0.88 ) * dot( near, vec3( 0.299, 0.587, 0.114 ) ) * 0.62 * 0.95;
+  colour += wide * vec3( 0.86, 0.92, 1.0 ) * 0.62 * 0.04;
 
-  // --- 3. Vinheta + queda de eficiência nas quinas --------------------------
-  vec2 vc = vUv - 0.5;
-  float r2 = dot( vc, vc );
-  colour *= 1.0 - uVignette * r2 * ( 1.1 + 0.9 * r2 );
+  // The beam loses strength towards the corners.
+  vec2 fromCentre = vUv - 0.5;
+  float r2 = dot( fromCentre, fromCentre );
+  colour *= 1.0 - 0.06 * r2 * ( 1.1 + 0.9 * r2 );
 
-  // --- 4. Ruído de vídeo, bem fino ------------------------------------------
-  // Só o ruído do *sinal*. O grão do fósforo é por pixel de tela e mora no
-  // material da tela — aqui ele seria borrado pelo mipmap do alvo.
-  float n = fract( sin( dot( vUv * uOutputSize + uTime * 60.0, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
-  colour *= 1.0 + ( n - 0.5 ) * uNoise;
+  // Noise of the signal. The phosphor's grain is in the screen's material.
+  float noise = fract( sin( dot( gl_FragCoord.xy + time * 60.0, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+  colour *= 1.0 + ( noise - 0.5 ) * 0.01;
 
-  // --- 5. Rampa de aquecimento ----------------------------------------------
-  // O filamento esquenta antes de o brilho estabilizar: o ganho sobe rápido,
-  // passa um pouco do ponto no meio da rampa e a cor sai do azulado.
-  float gain = pow( warm, 0.75 );
-  float overshoot = 1.0 + 0.22 * exp( -pow( ( warm - 0.55 ) * 4.5, 2.0 ) );
-  colour *= gain * overshoot * uBrightness;
-  colour *= mix( vec3( 0.72, 0.82, 1.15 ), vec3( 1.0 ), smoothstep( 0.1, 0.8, warm ) );
-  // Traço incandescente no instante em que a faixa central abre.
-  colour += vec3( 0.35, 0.36, 0.42 ) * ( 1.0 - openAmount ) * gain
-    * exp( -pow( ( vUv.y - 0.5 ) * 46.0, 2.0 ) );
+  // The brightness rises fast, overshoots a little and starts out blue.
+  float gain = pow( warmth, 0.75 );
+  colour *= gain * ( 1.0 + 0.22 * exp( -pow( ( warmth - 0.55 ) * 4.5, 2.0 ) ) );
+  colour *= mix( vec3( 0.72, 0.82, 1.15 ), vec3( 1.0 ), smoothstep( 0.1, 0.8, warmth ) );
+  // The bright line of the moment the picture opens.
+  colour += vec3( 0.35, 0.36, 0.42 ) * ( 1.0 - open ) * gain * exp( -pow( ( vUv.y - 0.5 ) * 46.0, 2.0 ) );
 
   gl_FragColor = vec4( colour, 1.0 );
 }
 `
 
-function makeTarget(
-  width: number,
-  height: number,
-  name: string,
-  mipmapped: boolean,
-): THREE.WebGLRenderTarget {
-  const target = new THREE.WebGLRenderTarget(width, height, {
-    type: THREE.HalfFloatType,
-    format: THREE.RGBAFormat,
-    depthBuffer: false,
-    stencilBuffer: false,
-    minFilter: mipmapped ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    generateMipmaps: mipmapped,
-  })
-  if (mipmapped) {
-    // Na cena a tela sempre aparece menor que o alvo, e uma grade de máscara
-    // sem mipmap bate contra a grade do monitor do usuário: moiré em anéis,
-    // que denuncia shader na hora. Mipmap + anisotropia resolvem, e de quebra
-    // reproduzem o certo: um tubo visto de longe não mostra as tríades.
-    target.texture.anisotropy = 8
-  }
-  // Tudo aqui é linear e sai linear: o material da tela do monitor é
-  // `MeshBasicMaterial`, que converte o mapa para o espaço de trabalho. Marcar
-  // como sRGB aplicaria uma segunda transferência e lavaria a imagem.
-  target.texture.colorSpace = THREE.LinearSRGBColorSpace
-  target.texture.wrapS = THREE.ClampToEdgeWrapping
-  target.texture.wrapT = THREE.ClampToEdgeWrapping
-  target.texture.name = name
-  return target
-}
-
-function readImageSize(texture: THREE.Texture): { width: number; height: number } | null {
-  const image: unknown = texture.image
-  if (typeof image !== 'object' || image === null) return null
-  const candidate = image as { width?: unknown; height?: unknown }
-  if (typeof candidate.width !== 'number' || typeof candidate.height !== 'number') return null
-  if (candidate.width <= 0 || candidate.height <= 0) return null
-  return { width: candidate.width, height: candidate.height }
-}
-
-function normalizeTargetSize(width: number, height: number): { width: number; height: number } {
-  return {
-    width: Math.max(1, Math.round(Number.isFinite(width) ? width : 1)),
-    height: Math.max(1, Math.round(Number.isFinite(height) ? height : 1)),
-  }
-}
-
-/** Rampa de aquecimento do tubo, dirigida pela energia do ScreenPipeline. */
-export class CrtWarmup {
-  private value = 0
-  private target = 0
-
-  /** Constante de tempo da subida; a descida é bem mais rápida, como no vidro. */
-  public constructor(
-    private readonly riseTau = 0.5,
-    private readonly fallTau = 0.14,
-  ) {}
-
-  public powerOn(): void {
-    this.target = 1
-  }
-
-  public powerOff(): void {
-    this.target = 0
-  }
-
-  public update(dt: number): number {
-    const tau = this.target > this.value ? this.riseTau : this.fallTau
-    const k = 1 - Math.exp(-Math.max(dt, 0) / Math.max(tau, 1e-3))
-    this.value += (this.target - this.value) * k
-    if (this.target === 0 && this.value < 0.002) this.value = 0
-    if (this.target === 1 && this.value > 0.998) this.value = 1
-    return this.value
-  }
-}
-
-/** Passe de tubo fora de tela, com realimentação de fósforo. */
 export class CrtProcessor {
-  private readonly scene = new THREE.Scene()
-  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1)
-  private readonly geometry = new THREE.PlaneGeometry(2, 2)
-  private readonly quad: THREE.Mesh
-  private readonly phosphorMaterial: THREE.ShaderMaterial
-  private readonly tubeMaterial: THREE.ShaderMaterial
-  private readonly tuning: CrtTuning
+  private readonly compositor
+  private readonly uniforms = {
+    source: { value: null as ScreenSource['texture'] | null },
+    decay: { value: new Vector3() },
+    time: { value: 0 },
+    frame: { value: 0 },
+    warmth: { value: 0 },
+  }
+  private readonly phosphorPass
+  private readonly tubePass
+  private front
+  private back
+  private readonly tube
 
-  private readonly phosphorUniforms: {
-    tSource: { value: THREE.Texture | null }
-    tPrev: { value: THREE.Texture | null }
-    uDecay: { value: THREE.Vector3 }
+  constructor(renderer: WebGLRenderer) {
+    const compositor = new Compositor(renderer)
+    this.compositor = compositor
+    this.phosphorPass = compositor.material(FULLSCREEN_VERT, PHOSPHOR_FRAG, this.uniforms)
+    this.tubePass = compositor.material(FULLSCREEN_VERT, TUBE_FRAG, this.uniforms)
+    this.front = compositor.target()
+    this.back = compositor.target()
+    // The scene shows the tube smaller than this. Without mipmaps its lines would beat against
+    // the visitor's pixels.
+    this.tube = compositor.target(0, { minFilter: LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 8 })
+    this.tube.texture.name = 'crt-tubo'
   }
 
-  private readonly tubeUniforms: {
-    tPhosphor: { value: THREE.Texture | null }
-    uSourceSize: { value: THREE.Vector2 }
-    uOutputSize: { value: THREE.Vector2 }
-    uTime: { value: number }
-    uFrame: { value: number }
-    uWarmup: { value: number }
-    uCurvature: { value: number }
-    uChroma: { value: number }
-    uDotCrawl: { value: number }
-    uGunGamma: { value: number }
-    uHalation: { value: number }
-    uVignette: { value: number }
-    uBrightness: { value: number }
-    uNoise: { value: number }
+  /** The light of the tube. The same texture for life, so the monitor takes it once. */
+  get texture() {
+    return this.tube.texture
   }
 
-  private phosphorFront: THREE.WebGLRenderTarget
-  private phosphorBack: THREE.WebGLRenderTarget
-  private readonly tubeTarget: THREE.WebGLRenderTarget
-  private readonly sample = document.createElement('canvas')
-  private readonly averageColour = new THREE.Color(0)
-  private readonly pixel = new THREE.Color()
-  private elapsed = 0
-  private frame = 0
-  private outputWidth: number
-  private outputHeight: number
-  private primed = false
-  private disposed = false
-
-  public constructor(source: THREE.Texture, options: CrtProcessorOptions = {}) {
-    const output = normalizeTargetSize(options.width ?? 1536, options.height ?? 1152)
-    const width = output.width
-    const height = output.height
-    this.outputWidth = width
-    this.outputHeight = height
-    this.tuning = { ...DEFAULT_CRT_TUNING, ...options.tuning }
-
-    const measured = readImageSize(source)
-    const sourceWidth = options.sourceWidth ?? measured?.width ?? 272
-    const sourceHeight = options.sourceHeight ?? measured?.height ?? 240
-
-    this.phosphorFront = makeTarget(sourceWidth, sourceHeight, 'crt-fosforo-a', false)
-    this.phosphorBack = makeTarget(sourceWidth, sourceHeight, 'crt-fosforo-b', false)
-    this.tubeTarget = makeTarget(width, height, 'crt-tubo', true)
-
-    this.phosphorUniforms = {
-      tSource: { value: source },
-      tPrev: { value: this.phosphorBack.texture },
-      uDecay: { value: new THREE.Vector3(0, 0, 0) },
-    }
-
-    this.tubeUniforms = {
-      tPhosphor: { value: this.phosphorFront.texture },
-      uSourceSize: { value: new THREE.Vector2(sourceWidth, sourceHeight) },
-      uOutputSize: { value: new THREE.Vector2(width, height) },
-      uTime: { value: 0 },
-      uFrame: { value: 0 },
-      uWarmup: { value: 0 },
-      uCurvature: { value: this.tuning.curvature },
-      uChroma: { value: this.tuning.chroma },
-      uDotCrawl: { value: this.tuning.dotCrawl },
-      uGunGamma: { value: this.tuning.gunGamma },
-      uHalation: { value: this.tuning.halation },
-      uVignette: { value: this.tuning.vignette },
-      uBrightness: { value: this.tuning.brightness },
-      uNoise: { value: this.tuning.noise },
-    }
-
-    this.phosphorMaterial = new THREE.ShaderMaterial({
-      name: 'crt-fosforo',
-      uniforms: this.phosphorUniforms,
-      vertexShader: FULLSCREEN_VERTEX,
-      fragmentShader: PHOSPHOR_FRAGMENT,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    })
-
-    this.sample.width = this.sample.height = 6
-
-    this.tubeMaterial = new THREE.ShaderMaterial({
-      name: 'crt-tubo',
-      uniforms: this.tubeUniforms,
-      vertexShader: FULLSCREEN_VERTEX,
-      fragmentShader: TUBE_FRAGMENT,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    })
-
-    this.quad = new THREE.Mesh(this.geometry, this.phosphorMaterial)
-    this.quad.frustumCulled = false
-    this.scene.add(this.quad)
-
-    this.publishSourceSize(sourceWidth, sourceHeight)
-    applySourceFiltering(source)
-  }
-
-  /**
-   * Carimba a resolução do sinal na textura de saída.
-   *
-   * O material da tela do monitor desenha as linhas de varredura e precisa saber
-   * quantas existem, mas só recebe o alvo já ampliado (1536×1152) — a contagem
-   * de linhas se perde no caminho. Publicar aqui mantém as duas camadas
-   * desacopladas: quem consome lê `texture.userData` se quiser, e continua
-   * funcionando se não ler. Sem isso, trocar o procedural (192 linhas) pelo
-   * WebMSX (240) deixaria a grade de varredura batendo contra as linhas de
-   * pixel da fonte — o moiré clássico de shader de CRT mal calibrado.
-   */
-  private publishSourceSize(width: number, height: number): void {
-    const data = this.tubeTarget.texture.userData as Record<string, unknown>
-    data['crtSourceWidth'] = width
-    data['crtSourceHeight'] = height
-    // Referência **estável** para a cor média: quem consome a textura lê este
-    // objeto uma vez e vê o valor mudar sozinho. É como o monitor descobre de
-    // que cor é a luz que a tela derrama sem conhecer o processador.
-    data['crtFrameAverage'] = this.averageColour
-  }
-
-  /**
-   * Textura processada, pronta para virar o mapa da tela do monitor. A
-   * identidade é estável durante toda a vida do objeto — pode ser plugada uma
-   * vez só, no boot.
-   */
-  public get texture(): THREE.Texture {
-    return this.tubeTarget.texture
-  }
-
-  /** Resolução nativa da fonte em uso. */
-  public get sourceSize(): THREE.Vector2 {
-    return this.tubeUniforms.uSourceSize.value
-  }
-
-  /** Troca a fonte — por exemplo, WebMSX assumindo o lugar do procedural. */
-  public setSource(source: THREE.Texture, width?: number, height?: number): void {
-    if (this.disposed) return
-    this.phosphorUniforms.tSource.value = source
-    applySourceFiltering(source)
-
-    const measured = readImageSize(source)
-    const w = width ?? measured?.width
-    const h = height ?? measured?.height
-    if (w === undefined || h === undefined) return
-    if (w === this.tubeUniforms.uSourceSize.value.x && h === this.tubeUniforms.uSourceSize.value.y) {
-      return
-    }
-    this.tubeUniforms.uSourceSize.value.set(w, h)
-    this.phosphorFront.setSize(w, h)
-    this.phosphorBack.setSize(w, h)
-    this.publishSourceSize(w, h)
-    this.primed = false
-  }
-
-  public get frameAverage(): { readonly r: number; readonly g: number; readonly b: number } {
-    return this.averageColour
-  }
-
-  // WebMSX exposes only its canvas. Sample before submitting the CRT passes.
-  private sampleSpill(): void {
-    const image: unknown = this.phosphorUniforms.tSource.value?.image
-    if (!(image instanceof HTMLCanvasElement) || !image.width || !image.height) return
-    const ctx = this.sample.getContext('2d', { willReadFrequently: true })
-    if (!ctx) return
-    ctx.imageSmoothingEnabled = false
-    ctx.drawImage(image, 0, 0, 6, 6)
-    const { data } = ctx.getImageData(0, 0, 6, 6)
-    this.averageColour.setRGB(0, 0, 0)
-    for (let i = 0; i < data.length; i += 4) {
-      this.pixel.setRGB(data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255, THREE.SRGBColorSpace)
-      this.averageColour.add(this.pixel)
-    }
-    this.averageColour.multiplyScalar(1 / 36)
-  }
-
-  /** Rampa de aquecimento 0→1, dirigida pela sequência de energia. */
-  public setWarmup(value: number): void {
-    this.tubeUniforms.uWarmup.value = Math.min(1, Math.max(0, value))
-  }
-
-  public getTuning(): Readonly<CrtTuning> {
-    return this.tuning
-  }
-
-  public setTuning(patch: Partial<CrtTuning>): void {
-    Object.assign(this.tuning, patch)
-    this.tubeUniforms.uCurvature.value = this.tuning.curvature
-    this.tubeUniforms.uChroma.value = this.tuning.chroma
-    this.tubeUniforms.uDotCrawl.value = this.tuning.dotCrawl
-    this.tubeUniforms.uGunGamma.value = this.tuning.gunGamma
-    this.tubeUniforms.uHalation.value = this.tuning.halation
-    this.tubeUniforms.uVignette.value = this.tuning.vignette
-    this.tubeUniforms.uBrightness.value = this.tuning.brightness
-    this.tubeUniforms.uNoise.value = this.tuning.noise
-  }
-
-  /** Redimensiona só o alvo de saída (o de fósforo segue a fonte). */
-  public setSize(width: number, height: number): boolean {
-    if (this.disposed) return false
-    const output = normalizeTargetSize(width, height)
-    if (output.width === this.outputWidth && output.height === this.outputHeight) return false
-    this.outputWidth = output.width
-    this.outputHeight = output.height
-    this.tubeTarget.setSize(output.width, output.height)
-    this.tubeUniforms.uOutputSize.value.set(output.width, output.height)
+  /** Follows the width of the canvas. Whether the tube lost its picture, and needs {@link render}. */
+  resize(canvasWidth: number): boolean {
+    const width = clamp(canvasWidth, MIN_WIDTH, MAX_WIDTH)
+    if (width === this.tube.width) return false
+    this.tube.setSize(width, Math.round(width * 0.75))
     return true
   }
 
-  /**
-   * Roda os dois passes. Deve ser chamado antes do render principal da cena,
-   * com o mesmo `dt` do laço — a persistência depende do tempo decorrido de
-   * verdade, não da contagem de frames.
-   */
-  public render(renderer: THREE.WebGLRenderer, dt: number, sourceAverage?: THREE.Color): void {
-    if (this.disposed) return
-    const step = Math.max(dt, 1 / 480)
-    this.elapsed += step
-    this.frame += 1
+  /** @param warmth 0 with the tube cold, 1 once the picture is steady. */
+  render(source: ScreenSource, dt: number, warmth: number): void {
+    const { uniforms, front, back, tube } = this
+    front.setSize(source.width, source.height)
+    back.setSize(source.width, source.height)
+    // For the monitor, which draws one scanline a line and casts the picture's light on the desk.
+    Object.assign(tube.texture.userData, { crtSourceHeight: source.height, crtFrameAverage: source.frameAverage })
 
-    // P22: o verde persiste mais que o vermelho, e o azul apaga primeiro.
-    const tau = Math.max(this.tuning.persistence, 1e-4)
-    const decay = this.primed ? 1 : 0
-    this.phosphorUniforms.uDecay.value.set(
-      Math.exp(-step / (tau * 0.62)) * decay,
-      Math.exp(-step / tau) * decay,
-      Math.exp(-step / (tau * 0.45)) * decay,
-    )
-    this.phosphorUniforms.tPrev.value = this.phosphorBack.texture
-
-    this.tubeUniforms.uTime.value = this.elapsed
-    this.tubeUniforms.uFrame.value = this.frame % 2
-
-    const previousTarget = renderer.getRenderTarget()
-    const previousCubeFace = renderer.getActiveCubeFace()
-    const previousMipLevel = renderer.getActiveMipmapLevel()
-    if (sourceAverage) this.averageColour.copy(sourceAverage)
-    else if (this.frame % 6 === 0) this.sampleSpill()
-
-    try {
-      // Passe 1 — fósforo, na resolução nativa.
-      this.quad.material = this.phosphorMaterial
-      renderer.setRenderTarget(this.phosphorFront)
-      renderer.render(this.scene, this.camera)
-
-      // Passe 2 — tubo, no alvo estável.
-      this.tubeUniforms.tPhosphor.value = this.phosphorFront.texture
-      this.quad.material = this.tubeMaterial
-      renderer.setRenderTarget(this.tubeTarget)
-      renderer.render(this.scene, this.camera)
-
-      // Ping-pong: o que acabou de sair vira o resíduo da próxima volta.
-      const swap = this.phosphorFront
-      this.phosphorFront = this.phosphorBack
-      this.phosphorBack = swap
-      this.primed = true
-    } finally {
-      // Uma falha de upload/render nunca pode deixar o Engine desenhando no
-      // alvo interno do tubo.
-      renderer.setRenderTarget(previousTarget, previousCubeFace, previousMipLevel)
-    }
+    uniforms.source.value = source.texture
+    uniforms.decay.value.fromArray(PERSISTENCE.map((seconds) => Math.exp(-dt / seconds)))
+    uniforms.time.value += dt
+    uniforms.frame.value = 1 - uniforms.frame.value
+    uniforms.warmth.value = warmth
+    this.compositor.draw(this.phosphorPass, back, front)
+    this.compositor.draw(this.tubePass, front, tube)
+    this.front = back
+    this.back = front
   }
-
-  public dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.scene.remove(this.quad)
-    this.geometry.dispose()
-    this.phosphorMaterial.dispose()
-    this.tubeMaterial.dispose()
-    this.phosphorFront.dispose()
-    this.phosphorBack.dispose()
-    this.tubeTarget.dispose()
-  }
-}
-
-/**
- * A fonte precisa ser linear e sem mipmap: o shader trava a coordenada no
- * centro da linha de varredura, então a interpolação bilinear passa a ser
- * exatamente a limitação de banda horizontal do composto — e nada mais.
- */
-function applySourceFiltering(source: THREE.Texture): void {
-  // Defensivo: este módulo é varrido por camadas que instanciam exports às
-  // cegas para descobrir fontes de vídeo. Se algo que não é textura chegar
-  // aqui, não saímos escrevendo propriedades no objeto dos outros.
-  if (source === null || typeof source !== 'object' || source.isTexture !== true) return
-  source.minFilter = THREE.LinearFilter
-  source.magFilter = THREE.LinearFilter
-  source.generateMipmaps = false
-  source.wrapS = THREE.ClampToEdgeWrapping
-  source.wrapT = THREE.ClampToEdgeWrapping
-  source.needsUpdate = true
 }

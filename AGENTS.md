@@ -32,9 +32,9 @@ Each boundary protects a deliberate decision; violating one is not cleanup.
 
    Do not vendor, bundle, commit, or proxy `wmsx.js`. Offline behavior is the job of
    `src/emulator/ProceduralScreen.ts`. C-BIOS only — no copyrighted MSX ROMs, ever.
-   Cartridge content is **authorial Z80 built in code** (`SuperCosmicoRom.ts`,
-   `buildDemoRom`), and the HUD's "Carregar ROM…" runs a user's own file entirely
-   in-browser — bytes stay in memory, are never persisted, uploaded, or served.
+   Cartridge content is **authorial Z80 built in code** (`src/emulator/Roms.ts`), and the
+   HUD's "Carregar ROM…" runs a user's own file entirely in-browser — bytes stay in
+   memory, are never persisted, uploaded, or served.
    Neither path distributes anything; do not turn either into one.
 
 2. **Everything is procedural** — every mesh and every texture is generated in code; no
@@ -65,9 +65,9 @@ Cloudflare API call.
 
 `Engine` composes `SceneModule`s from `src/core/types.ts`. Physical models share contracts
 and `MaterialLibrary`; the interaction layer coordinates their explicit control APIs.
-Each module releases its owned GPU resources in `dispose()`, including InstancedMesh
-buffers. Shared cached textures belong to the cache. `Engine` disposes modules in reverse
-order and never deep-disposes their internals. The HUD consumes one typed interaction
+Teardown runs only after a failed boot, where `Engine.dispose()` loses the WebGL context and
+so frees all GPU memory at once. A module's `dispose()` undoes what outlives the context:
+listeners, timers, DOM and the emulator. The HUD consumes one typed interaction
 subscription; do not add a second state store or event-discovery path.
 
 Use the UI SDK skill and the installed core documentation for shortcut changes. Keep the HUD's native controls.
@@ -80,11 +80,14 @@ delays a first visit, so give a new material the features of an existing one.
 in `tools/` mentions it, so one you call only from a browser console is gone in production.
 Before a material turns on another Three feature, take its switch out of
 `UNUSED_SHADER_FEATURES`. Check I37 fails until you do: the shader would draw a wrong picture.
+The build also minifies shader text. Anchor an `onBeforeCompile` replacement on an
+`#include <…>` line, which survives: any other anchor matches in development only.
 `yieldToMain` must not use `scheduler.yield()`, which resumes ahead of the timers the
 warm-up depends on.
 When changing Three or N8AO, check the coefficient round trip during build, confirm the
 procedural AO module replaces the upstream table and compare production captures.
-See [state transitions](docs/state-machines.md) before changing emulator promotion.
+Read [the state map](docs/state-machines.md) before changing what drives the tube, boot
+recovery or key ownership, and change the TLA+ model in `formal/` with the code.
 Check SMAA lookup coordinates before updating the reviewed shader digest. Keep
 the first 96 atlas rows intact. Check p99 and frames over budget as well as
 the mean when profiling. BASIC must never read pixels back to drive the light.
@@ -148,7 +151,7 @@ Source inspection cannot judge this project. Use the tool whose trigger matches:
 | Transfer size or startup | `node tools/bench-load.mjs --paths / --runs 5` against preview | Cold HTTP bytes in both directions, document and scene timings. The shader cache stays warm, as on a repeat visit: add `--cold-shaders` for a first one. Add `--game --width 390 --height 844` for WebMSX |
 | Anything visible | `node tools/shoot.mjs` (15 poses; `--pose x,y` for a subset) | Renders + a lit-subject gate that fails the batch if the CRT is dark when it shouldn't be |
 | Interaction logic, power, cartridges, HUD state | `node tools/verify-interactions2.mjs` | Live behavioral checks (online mode requires actual WebMSX promotion) |
-| Keyboard layout or key mapping | `node tools/verify-keymap.mjs` | Every modeled key vs both screen sources (incl. `Ç` and `NumpadEqual`) |
+| Keyboard layout, key mapping, screen route, physics, BASIC | `node tools/verify-keymap.mjs` | Every modeled key against the MSX matrix (incl. `Ç` and `NumpadEqual`), then 12,000 random steps of the screen pipeline and the generated properties. Needs a dev server started after your last edit: Vite serves a file edited since under a second URL, and the check would patch a copy |
 | Exposure, lighting, or tone mapping | `node tools/tune-exposure.mjs` and `node tools/tune-case.mjs` | Clean surface RGB and local photo contrast, with the CRT off; screenshots/JSON in `.scratch/calibration/` |
 | The deployed site | `node tools/verify-prod.mjs [url]` | Asserts CSP/HSTS/nosniff/X-Frame-Options on the real response, then that the emulator loads under that CSP, the tube warms, and a cartridge inserts — exiting non-zero on any failure |
 | Frame cost, draw calls, pass cost, CPU hotspots | `node tools/profile.mjs --label <name> [--width N --height N --dpr N]` | rAF frame times (vsync and the app presentation cap off), effective DPR/drawing buffer, host load, per-pass A/B in interleaved rounds, draw-call counters (with/without frozen shadows), CDP CPU profile → `.scratch/profile/<name>.json`. Compare labels before claiming a perf win |
@@ -167,7 +170,7 @@ clamp inside a module turns a slow frame into slow motion.
 Preserve these contracts, and measure active frame cost separately from idle work.
 
 After capturing, open the PNGs beside `reference/raw/`; an unseen change is not done. If
-a visual defect resists a material fix, A/B `window.__msx.postFX.effects` first. The
+a visual defect resists a material fix, A/B `window.__msx.postFX.passes` first. The
 project's costliest visual detour was chasing a bloom artifact through materials.
 
 ## Performance targets

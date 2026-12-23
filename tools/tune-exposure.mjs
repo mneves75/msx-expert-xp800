@@ -73,7 +73,7 @@ try {
   console.log('Comparação de aparência sRGB; exposição, flash e tone mapping impedem inferir albedo ou um alvo absoluto.')
   for (const exp of [1.0, 0.85, 0.72, 0.6]) {
     await page.evaluate((e) => {
-      window.__msx.postFX.setExposure(e)
+      window.__msx.engine.renderer.toneMappingExposure = e
       // Mutação externa precisa reapresentar o quadro quando a cena está parada.
       window.__msx.engine.requestRender(2)
     }, exp)

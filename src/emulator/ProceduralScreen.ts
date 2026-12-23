@@ -1,1302 +1,579 @@
-import * as THREE from 'three'
-
-import type { ScreenSource } from '../core/types.ts'
-import { proceduralKeyForCode } from './Keymap.ts'
-
-/**
- * Renderer MSX procedural — o caminho de reserva do `ScreenSource` (SPEC §9).
- *
- * Entra em cena quando o WebMSX não pode ser usado: CDN fora do ar, rede
- * bloqueada, integridade SRI recusada, canvas contaminado. Não é um stub: roda
- * um TMS9918 de mentira mas honesto — 256×192, paleta de 15 cores exata, células
- * de 8×8, tela de boot da BIOS, prompt de BASIC que aceita digitação de verdade
- * e um modo de demonstração quando a máquina fica parada.
- *
- * Nada aqui depende de rede, e nenhuma ROM de terceiros é distribuída: a fonte
- * de caracteres foi desenhada para este projeto no estilo do character ROM do
- * MSX, e o "BASIC" é um interpretador mínimo escrito aqui mesmo.
- */
-
-// ---------------------------------------------------------------------------
-// Paleta
-// ---------------------------------------------------------------------------
+import { Color } from 'three'
+import { evaluate, format, type BasicValue } from './Basic'
+import { matrixKeyFor } from './Keymap'
+import { signalTexture, type ScreenSource, type Slot } from './ScreenSource'
 
 /**
- * As 15 cores do TMS9918 (índice 0 = transparente, renderizado como o backdrop).
- *
- * Fonte: valores RGB derivados da tabela de cores do *TMS9918A/TMS9928A/TMS9929A
- * Video Display Processors Data Manual* (Texas Instruments, 1982) — o mesmo
- * conjunto adotado como paleta padrão do TMS99x8 no openMSX e reproduzido no
- * MSX Red Book. É a referência clássica; chips reais e monitores de composto
- * variam alguns pontos, e o passe de tubo em `CrtShader.ts` cuida disso.
+ * The internal screen: what the tube shows with both cartridge slots empty, or when WebMSX cannot
+ * run. It draws only what a TMS9918 could, 256×192 in 15 colours and 8×8 cells: the boot screen, a
+ * BASIC prompt that takes typing and, after 45 idle seconds, a demo. It needs no network, and its
+ * font was drawn for this project in the style of the MSX's.
  */
-export const TMS9918_PALETTE: readonly number[] = Object.freeze([
-  0x000000, // 0 transparente (mostra o backdrop)
-  0x000000, // 1 preto
-  0x21c842, // 2 verde médio
-  0x5edc78, // 3 verde claro
-  0x5455ed, // 4 azul escuro
-  0x7d76fc, // 5 azul claro
-  0xd4524d, // 6 vermelho escuro
-  0x42ebf5, // 7 ciano
-  0xfc5554, // 8 vermelho médio
-  0xff7978, // 9 vermelho claro
-  0xd4c154, // 10 amarelo escuro
-  0xe6ce80, // 11 amarelo claro
-  0x21b03b, // 12 verde escuro
+
+/**
+ * The TMS9918's palette, from the colour table of the *TMS9918A/TMS9928A/TMS9929A Video Display
+ * Processors Data Manual* (Texas Instruments, 1982): the values openMSX and the MSX Red Book use.
+ */
+const PALETTE = [
+  0x000000, // 0 transparent, over a black border
+  0x000000, // 1 black
+  0x21c842, // 2 medium green
+  0x5edc78, // 3 light green
+  0x5455ed, // 4 dark blue
+  0x7d76fc, // 5 light blue
+  0xd4524d, // 6 dark red
+  0x42ebf5, // 7 cyan
+  0xfc5554, // 8 medium red
+  0xff7978, // 9 light red
+  0xd4c154, // 10 dark yellow
+  0xe6ce80, // 11 light yellow
+  0x21b03b, // 12 dark green
   0xc95bba, // 13 magenta
-  0xcccccc, // 14 cinza
-  0xffffff, // 15 branco
+  0xcccccc, // 14 grey
+  0xffffff, // 15 white
+]
+const BLACK = 1
+const GREEN = 2
+const LIGHT_GREEN = 3
+const DARK_BLUE = 4
+const LIGHT_BLUE = 5
+const CYAN = 7
+const RED = 8
+const LIGHT_YELLOW = 11
+const DARK_GREEN = 12
+const GREY = 14
+const WHITE = 15
+
+/** The palette as the pixels of a canvas, in the byte order of every machine that runs WebGL. */
+const PIXELS = Uint32Array.from(PALETTE, (hex) => 0xff000000 | ((hex & 0xff) << 16) | (hex & 0xff00) | (hex >> 16))
+const LIGHTS = PALETTE.map((hex) => new Color(hex))
+
+/** 8 bytes a glyph, one a row, its left column in the high bit: 0x20 to 0x7F, then {@link EXTRA_GLYPHS}. */
+const FONT = Uint8Array.from(
+  (
+    '0000000000000000202020202000200050505000000000005050f850f8505000' +
+    '2078a07028f02000c4c810204c8c00006090a040a89068002020400000000000' +
+    '102040404020100040201010102040000020a870a8200000002020f820200000' +
+    '0000000000302040000000f80000000000000000003030000408102040800000' +
+    '708898a8c88870002060202020207000708808102040f800f810201008887000' +
+    '10305090f8101000f880f00808887000304080f088887000f808102040404000' +
+    '7088887088887000708888780810600000303000303000000030300030204000' +
+    '10204080402010000000f800f800000040201008102040007088081020002000' +
+    '7088b8a8b880700020508888f8888800f08888f08888f0007088808080887000' +
+    'e09088888890e000f88080e08080f800f88080e080808000708880b088887000' +
+    '888888f888888800702020202020700008080808888870008890a0c0a0908800' +
+    '808080808080f80088d8a8a8888888008888c8a8988888007088888888887000' +
+    'f08888f08080800070888888a8906800f08888f0a09088007088807008887000' +
+    'f82020202020200088888888888870008888888888502000888888a8a8d88800' +
+    '88885020508888008888502020202000f80810204080f8007040404040407000' +
+    '80402010080400007010101010107000205088000000000000000000000000fc' +
+    '402010000000000000007008788878008080f0888888f0000000788080807800' +
+    '080878888888780000007088f8807000304840e0404040000078888878087000' +
+    '8080f0888888880020006020202070001000301010906000808090a0c0a09000' +
+    '60202020202070000000d0a8a88888000000f088888888000000708888887000' +
+    '00f08888f080800000788888780808000000b0c880808000000078807008f000' +
+    '4040e040404830000000888888986800000088888850200000008888a8a85000' +
+    '000088502050880000888888780870000000f8102040f8001820204020201800' +
+    '202020002020200060101008101060006498000000000000fcfcfcfcfcfcfcfc' +
+    '70888080887020600000788080782060002040f840200000002070a820200000' +
+    '1020700878887800402070087888780020507008788878006498700878887800' +
+    '10207088f880700020507088f880700010206020202070001020708888887000' +
+    '2050708888887000649870888888700010208888889868001820508888f88888' +
+    '18f88080e08080f8187020202020207018708888888888701888888888888870' +
+    '7820508888f888887870888888888870' +
+    '0000000030300000'
+  ).match(/../g)!,
+  (byte) => Number.parseInt(byte, 16),
+)
+const EXTRA_GLYPHS = 'Çç←↑áàâãéêíóôõúÁÉÍÓÚÃÕ·'
+const CURSOR_GLYPH = 0x7f - 0x20
+
+/** The character's place in {@link FONT}. One it does not have is a space. */
+function glyphOf(char: string): number {
+  const index = char.charCodeAt(0) - 0x20
+  if (index >= 0 && index < 0x60) return index
+  const extra = EXTRA_GLYPHS.indexOf(char)
+  return extra < 0 ? 0 : 0x60 + extra
+}
+
+/** What each key types, alone and with SHIFT. */
+const CHARACTERS = new Map([
+  ['Space', '  '],
+  ['Minus', '-_'],
+  ['Equal', '=+'],
+  ['BracketLeft', '[{'],
+  ['BracketRight', ']}'],
+  ['Backslash', '\\|'],
+  ['IntlBackslash', '\\|'],
+  ['Semicolon', ';:'],
+  ['Quote', '\'"'],
+  ['Backquote', '~^'],
+  ['Comma', ',<'],
+  ['Period', '.>'],
+  ['Slash', '/?'],
+  ['IntlRo', '/?'],
+  ['Cedilla', 'çÇ'],
+  ['NumpadDecimal', '..'],
+  ['NumpadAdd', '++'],
+  ['NumpadSubtract', '--'],
+  ['NumpadMultiply', '**'],
+  ['NumpadDivide', '//'],
+  ['NumpadEqual', '=='],
+])
+for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') CHARACTERS.set(`Key${letter}`, letter.toLowerCase() + letter)
+for (const [digit, shifted] of Object.entries(')!@#$%^&*(')) {
+  CHARACTERS.set(`Digit${digit}`, digit + shifted)
+  CHARACTERS.set(`Numpad${digit}`, digit + digit)
+}
+
+/** What the function keys type, as BASIC programs them. */
+const FUNCTION_KEYS = new Map([
+  ['F1', 'color '],
+  ['F2', 'auto '],
+  ['F3', 'goto '],
+  ['F4', 'list '],
+  ['F5', 'run'],
+  ['Tab', '    '],
 ])
 
-/** Índices nomeados, para o código ficar legível. */
-const C = {
-  transparent: 0,
-  black: 1,
-  green: 2,
-  lightGreen: 3,
-  darkBlue: 4,
-  lightBlue: 5,
-  darkRed: 6,
-  cyan: 7,
-  red: 8,
-  lightRed: 9,
-  darkYellow: 10,
-  lightYellow: 11,
-  darkGreen: 12,
-  magenta: 13,
-  grey: 14,
-  white: 15,
-} as const
-
-// ---------------------------------------------------------------------------
-// Fonte 8×8
-// ---------------------------------------------------------------------------
-
-/**
- * Character ROM 8×8 desenhado para este projeto, no estilo do MSX: o glifo ocupa
- * as 6 colunas da esquerda, um byte por linha de varredura, bit mais
- * significativo à esquerda.
- *
- * Ordem: ASCII 0x20–0x7F (0x7F é o bloco cheio, usado pelo cursor), seguidos dos
- * extras em {@link EXTRA_GLYPHS} — Ç, ç, setas e as vogais acentuadas que o
- * conjunto internacional do MSX também trazia (é o que permite escrever em
- * português correto na tela).
- */
-const FONT_HEX =
-  '0000000000000000202020202000200050505000000000005050f850f8505000' +
-  '2078a07028f02000c4c810204c8c00006090a040a89068002020400000000000' +
-  '102040404020100040201010102040000020a870a8200000002020f820200000' +
-  '0000000000302040000000f80000000000000000003030000408102040800000' +
-  '708898a8c88870002060202020207000708808102040f800f810201008887000' +
-  '10305090f8101000f880f00808887000304080f088887000f808102040404000' +
-  '7088887088887000708888780810600000303000303000000030300030204000' +
-  '10204080402010000000f800f800000040201008102040007088081020002000' +
-  '7088b8a8b880700020508888f8888800f08888f08888f0007088808080887000' +
-  'e09088888890e000f88080e08080f800f88080e080808000708880b088887000' +
-  '888888f888888800702020202020700008080808888870008890a0c0a0908800' +
-  '808080808080f80088d8a8a8888888008888c8a8988888007088888888887000' +
-  'f08888f08080800070888888a8906800f08888f0a09088007088807008887000' +
-  'f82020202020200088888888888870008888888888502000888888a8a8d88800' +
-  '88885020508888008888502020202000f80810204080f8007040404040407000' +
-  '80402010080400007010101010107000205088000000000000000000000000fc' +
-  '402010000000000000007008788878008080f0888888f0000000788080807800' +
-  '080878888888780000007088f8807000304840e0404040000078888878087000' +
-  '8080f0888888880020006020202070001000301010906000808090a0c0a09000' +
-  '60202020202070000000d0a8a88888000000f088888888000000708888887000' +
-  '00f08888f080800000788888780808000000b0c880808000000078807008f000' +
-  '4040e040404830000000888888986800000088888850200000008888a8a85000' +
-  '000088502050880000888888780870000000f8102040f8001820204020201800' +
-  '202020002020200060101008101060006498000000000000fcfcfcfcfcfcfcfc' +
-  '70888080887020600000788080782060002040f840200000002070a820200000' +
-  '1020700878887800402070087888780020507008788878006498700878887800' +
-  '10207088f880700020507088f880700010206020202070001020708888887000' +
-  '2050708888887000649870888888700010208888889868001820508888f88888' +
-  '18f88080e08080f8187020202020207018708888888888701888888888888870' +
-  '7820508888f888887870888888888870' +
-  // ponto médio '·', usado como separador nas telas de demonstração
-  '0000000030300000'
-
-/** Extras, na ordem em que aparecem em {@link FONT_HEX} depois do 0x7F. */
-const EXTRA_GLYPHS = 'Çç←↑áàâãéêíóôõúÁÉÍÓÚÃÕ·'
-
-const FONT: Uint8Array = (() => {
-  const bytes = new Uint8Array(FONT_HEX.length / 2)
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = Number.parseInt(FONT_HEX.slice(i * 2, i * 2 + 2), 16)
-  }
-  return bytes
-})()
-
-const GLYPH_COUNT = FONT.length / 8
-/** Índice do bloco cheio (0x7F), usado como cursor. */
-const GLYPH_BLOCK = 0x7f - 0x20
-const GLYPH_SPACE = 0
-
-const EXTRA_INDEX: ReadonlyMap<string, number> = (() => {
-  const map = new Map<string, number>()
-  const base = 0x80 - 0x20
-  for (let i = 0; i < EXTRA_GLYPHS.length; i++) {
-    const ch = EXTRA_GLYPHS[i]
-    if (ch !== undefined) map.set(ch, base + i)
-  }
-  return map
-})()
-
-function glyphOf(ch: string): number {
-  const code = ch.charCodeAt(0)
-  if (code >= 0x20 && code <= 0x7f) return code - 0x20
-  return EXTRA_INDEX.get(ch) ?? GLYPH_SPACE
+export function characterFor(code: string, shift: boolean, caps: boolean): string | undefined {
+  const pair = CHARACTERS.get(code)
+  if (pair === undefined) return undefined
+  // CAPS turns only the letters around, and SHIFT turns them back.
+  const isLetter = pair[0]!.toUpperCase() === pair[1]
+  return pair[Number(isLetter ? caps !== shift : shift)]
 }
 
-// ---------------------------------------------------------------------------
-// Geometria da tela
-// ---------------------------------------------------------------------------
-
-/**
- * Textura de apresentação 272×240, com o framebuffer procedural nativo de
- * 256×192 centrado dentro dela.
- *
- * `ScreenSource.width/height` reportam os 256×192 nativos. A textura é maior
- * apenas para conservar a borda/overscan na apresentação sem mentir sobre a
- * resolução da fonte.
- */
-const SCREEN_W = 272
-const SCREEN_H = 240
-const ACTIVE_W = 256
-const ACTIVE_H = 192
-const ORIGIN_X = (SCREEN_W - ACTIVE_W) / 2
-const ORIGIN_Y = (SCREEN_H - ACTIVE_H) / 2
+// The picture is 256×192, in a 272×240 canvas so that it keeps a border.
+const WIDTH = 256
+const HEIGHT = 192
+const CANVAS_WIDTH = 272
+const CANVAS_HEIGHT = 240
+const BORDER_X = (CANVAS_WIDTH - WIDTH) / 2
+const BORDER_Y = (CANVAS_HEIGHT - HEIGHT) / 2
 const COLS = 32
-const ROWS = 24
-
-const linearPalette = TMS9918_PALETTE.map(hex => new THREE.Color(hex))
-
-type Mode = 'off' | 'splash' | 'basic' | 'attract'
-/**
- * Instantes em que a abertura muda de aparência. O splash não é animação
- * contínua: `drawSplash()` acende elementos em degraus, como carga de VRAM, e
- * estes são exatamente os limiares dele. Só nesses cruzamentos há quadro novo
- * para desenhar — manter as duas listas em sincronia.
- */
-const SPLASH_PHASES = [0.15, 0.45, 0.65, 0.85, 1.05, 1.3] as const
-
-const PROCEDURAL_CHARACTERS_BY_CODE: Readonly<
-  Record<string, readonly [normal: string, shifted: string]>
-> = Object.freeze({
-  Minus: ['-', '_'],
-  Equal: ['=', '+'],
-  BracketLeft: ['[', '{'],
-  BracketRight: [']', '}'],
-  Backslash: ['\\', '|'],
-  Semicolon: [';', ':'],
-  Quote: ["'", '"'],
-  Backquote: ['~', '^'],
-  Comma: [',', '<'],
-  Period: ['.', '>'],
-  Slash: ['/', '?'],
-  IntlBackslash: ['\\', '|'],
-  IntlRo: ['/', '?'],
-  Cedilla: ['Ç', 'ç'],
-  NumpadDecimal: ['.', '.'],
-  NumpadAdd: ['+', '+'],
-  NumpadSubtract: ['-', '-'],
-  NumpadMultiply: ['*', '*'],
-  NumpadDivide: ['/', '/'],
-  NumpadEqual: ['=', '='],
-})
-
-/** Pares imprimíveis usados pelo fallback; exportado para a sonda de regressão. */
-export function proceduralCharactersForCode(
-  code: string,
-): readonly [normal: string, shifted: string] | null {
-  if (!Object.hasOwn(PROCEDURAL_CHARACTERS_BY_CODE, code)) return null
-  return PROCEDURAL_CHARACTERS_BY_CODE[code] ?? null
-}
-
-interface BasicValue {
-  readonly text: string | null
-  readonly num: number
-}
-
-// ---------------------------------------------------------------------------
-// Renderer
-// ---------------------------------------------------------------------------
+const CELLS = COLS * 24
+/** The longest line BASIC takes. */
+const MAX_INPUT = COLS * 2 - 1
 
 export class ProceduralScreen implements ScreenSource {
-  public readonly kind = 'procedural' as const
-  public readonly width = ACTIVE_W
-  public readonly height = ACTIVE_H
-  /** Tamanho da textura de apresentação, incluindo a borda procedural. */
-  public readonly presentationWidth = SCREEN_W
-  public readonly presentationHeight = SCREEN_H
-  /** Quadro cru do VDP, com identidade estável durante toda a vida da fonte. */
-  public get texture(): THREE.Texture {
-    return this.canvasTexture
-  }
+  // The signal carries the border too. Leaving it out would squeeze 240 lines into 192.
+  readonly width = CANVAS_WIDTH
+  readonly height = CANVAS_HEIGHT
+  readonly texture
+  /** Taken from the frame itself: reading the canvas back would wait for the whole GPU queue. */
+  readonly frameAverage = new Color(0)
 
-  readonly frameAverage = new THREE.Color(0)
-  private readonly canvasTexture: THREE.CanvasTexture
+  private readonly ctx
+  private readonly image
+  private readonly pixels
+  /** The frame, in palette indices. */
+  private readonly frame = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT)
 
-  private readonly ctx: CanvasRenderingContext2D
-  private readonly image: ImageData
-  private readonly rgba: Uint8ClampedArray
-  /** Framebuffer em índices de paleta — como o VDP de verdade. */
-  private readonly indices = new Uint8Array(SCREEN_W * SCREEN_H)
-  private readonly paletteRGB: Uint8Array
-
-  // Modelo de texto (SCREEN 1: 32×24 células de 8×8).
-  private readonly cells = new Uint8Array(COLS * ROWS)
-  private readonly cellFg = new Uint8Array(COLS * ROWS)
-  private readonly cellBg = new Uint8Array(COLS * ROWS)
-
-  private mode: Mode = 'off'
-  private running = false
+  private mode: 'off' | 'splash' | 'basic' | 'attract' = 'off'
   private modeTime = 0
-  private elapsed = 0
-  private accumulator = 0
   private idleTime = 0
-  private cursorCol = 0
-  private cursorRow = 0
+  private clock = 0
   private cursorVisible = true
-  private fg: number = C.white
-  private bg: number = C.darkBlue
+  /** The BASIC screen has changed since it was drawn. The other modes move all the time. */
+  private dirty = false
+
+  // The text screen: a glyph and its colour in each cell, over one background.
+  private readonly cells = new Uint8Array(CELLS)
+  private readonly inks = new Uint8Array(CELLS)
+  private cursor = 0
+  private ink = WHITE
+  private paper = DARK_BLUE
+
+  /** SHIFT and CONTROL keys held down. Either of a pair will do. */
+  private readonly modifiers = new Set<string>()
+  private caps = true
   private inputLine = ''
   private readonly program = new Map<number, string>()
   private readonly variables = new Map<string, BasicValue>()
-  // Os dois Shift (e Control) mapeiam na mesma tecla: vale enquanto algum estiver preso.
-  private readonly shiftCodes = new Set<string>()
-  private readonly controlCodes = new Set<string>()
-  private get shift(): boolean {
-    return this.shiftCodes.size > 0
-  }
-  private get control(): boolean {
-    return this.controlCodes.size > 0
-  }
-  private caps = true
-  private cartTitle: string | null = null
-  private readonly cartridges = new Map<'A' | 'B', string>()
-  private savedScreen: { cells: Uint8Array; fg: Uint8Array; bg: Uint8Array } | null = null
-  private dirty = false
-  private disposed = false
 
-  public constructor() {
+  /** @param cartridges What is in the slots, read at every boot. */
+  constructor(private readonly cartridges: ReadonlyMap<Slot, string>) {
     const canvas = document.createElement('canvas')
-    canvas.width = SCREEN_W
-    canvas.height = SCREEN_H
-    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: false })
-    if (ctx === null) {
-      throw new Error('ProceduralScreen: contexto 2D indisponível neste navegador.')
-    }
-    this.ctx = ctx
-    this.image = ctx.createImageData(SCREEN_W, SCREEN_H)
-    this.rgba = this.image.data
-
-    this.paletteRGB = new Uint8Array(TMS9918_PALETTE.length * 3)
-    for (let i = 0; i < TMS9918_PALETTE.length; i++) {
-      const hex = TMS9918_PALETTE[i] ?? 0
-      this.paletteRGB[i * 3] = (hex >> 16) & 0xff
-      this.paletteRGB[i * 3 + 1] = (hex >> 8) & 0xff
-      this.paletteRGB[i * 3 + 2] = hex & 0xff
-    }
-
-    const texture = new THREE.CanvasTexture(canvas)
-    texture.name = 'msx-tela-procedural'
-    texture.colorSpace = THREE.SRGBColorSpace
-    texture.generateMipmaps = false
-    texture.minFilter = THREE.LinearFilter
-    texture.magFilter = THREE.LinearFilter
-    texture.wrapS = THREE.ClampToEdgeWrapping
-    texture.wrapT = THREE.ClampToEdgeWrapping
-    this.canvasTexture = texture
-
-    this.clearIndices(C.black)
-    this.blit()
+    canvas.width = CANVAS_WIDTH
+    canvas.height = CANVAS_HEIGHT
+    this.ctx = canvas.getContext('2d', { alpha: false })!
+    this.image = this.ctx.createImageData(CANVAS_WIDTH, CANVAS_HEIGHT)
+    this.pixels = new Uint32Array(this.image.data.buffer)
+    this.texture = signalTexture(canvas, 'msx-tela-procedural')
+    this.present()
   }
 
-  // -------------------------------------------------------------------------
-  // ScreenSource
-  // -------------------------------------------------------------------------
-
-  public start(signal?: AbortSignal): Promise<void> {
-    if (this.disposed) {
-      return Promise.reject(new Error('A tela procedural já foi descartada.'))
-    }
-    if (signal?.aborted === true) {
-      return Promise.reject(new DOMException('Inicialização da tela cancelada.', 'AbortError'))
-    }
-    this.running = true
-    this.enterSplash()
-    return Promise.resolve()
-  }
-
-  public stop(): void {
-    this.running = false
-    // Com a fonte parada o keyup nunca chega; modificador preso sobreviveria ao religar.
-    this.shiftCodes.clear()
-    this.controlCodes.clear()
-    this.mode = 'off'
-    this.dirty = true
-    this.flushFrame()
-  }
-
-  public reset(): void {
-    if (!this.running) return
+  /** Power on or reset: either way the machine loses its RAM. */
+  boot(): void {
     this.program.clear()
     this.variables.clear()
     this.inputLine = ''
-    this.cartTitle = this.cartridges.get('A') ?? this.cartridges.get('B') ?? null
-    this.enterSplash()
+    this.enter('splash')
   }
 
-  public insertCartridge(slot: 'A' | 'B', romId: string): Promise<void> {
-    if (!this.running) {
-      return Promise.reject(new Error('Ligue o computador antes de carregar o cartucho.'))
-    }
-    if (
-      romId !== 'arcade-vermelho' &&
-      romId !== 'preto-generico' &&
-      romId !== 'demo' &&
-      romId !== 'gradiente-demo'
-    ) {
-      return Promise.reject(new Error(`Cartucho “${romId}” não disponível no emulador interno.`))
-    }
-    this.cartridges.set(slot, romId)
-    this.reset()
-    return Promise.resolve()
+  stop(): void {
+    // Their keyup never arrives with the machine off.
+    this.modifiers.clear()
+    this.mode = 'off'
+    this.present()
   }
 
-  public ejectCartridge(slot: 'A' | 'B'): void {
-    if (!this.running) return
-    if (!this.cartridges.delete(slot)) return
-    this.reset()
+  update(dt: number): void {
+    if (this.mode === 'off') return
+    this.clock += dt
+    this.modeTime += dt
+    this.idleTime += dt
+    if (this.mode === 'splash' && this.modeTime > 2.2) this.startBasic()
+    else if (this.mode === 'basic' && this.idleTime > 45) this.enter('attract')
+
+    const cursorVisible = Math.floor(this.clock / 0.3) % 2 === 0
+    if (cursorVisible !== this.cursorVisible) this.dirty = true
+    this.cursorVisible = cursorVisible
+    if (this.dirty || this.mode !== 'basic') this.present()
   }
 
-  public update(dt: number): void {
-    if (this.running) {
-      this.accumulator += Math.min(dt, 0.25)
-      const frame = 1 / 60
-      while (this.accumulator >= frame) {
-        this.accumulator -= frame
-        this.tick(frame)
-      }
-      if (this.dirty) this.flushFrame()
-    }
-  }
-
-  /**
-   * `code` é um `KeyboardEvent.code` (posição física, layout US-ANSI), que é o
-   * que tanto o teclado do host quanto as teclas 3D emitem. `Cedilla` é aceito
-   * para o Ç do teclado brasileiro, que o Expert tem e o ANSI não.
-   */
-  public sendKey(code: string, down: boolean): void {
-    if (!this.running || proceduralKeyForCode(code) === null) return
-    if (code === 'ShiftLeft' || code === 'ShiftRight') {
-      if (down) this.shiftCodes.add(code)
-      else this.shiftCodes.delete(code)
-      return
-    }
-    if (code === 'ControlLeft' || code === 'ControlRight') {
-      if (down) this.controlCodes.add(code)
-      else this.controlCodes.delete(code)
+  /** `code` is a key's place on the keyboard, whether the visitor's or the 3D one. */
+  sendKey(code: string, down: boolean): void {
+    if (this.mode === 'off' || matrixKeyFor(code) === undefined) return
+    if (/^(Shift|Control)/.test(code)) {
+      if (down) this.modifiers.add(code)
+      else this.modifiers.delete(code)
       return
     }
     if (!down) return
     this.idleTime = 0
-
-    if (code === 'CapsLock') {
-      this.caps = !this.caps
-      return
-    }
-
-    if (this.mode === 'attract') {
-      this.leaveAttract()
-      return
-    }
-    if (this.mode !== 'basic') return
-
-    switch (code) {
-      case 'Enter':
-      case 'NumpadEnter':
-        this.submitLine()
-        return
-      case 'Backspace':
-        if (this.inputLine.length > 0) {
-          this.inputLine = this.inputLine.slice(0, -1)
-          this.moveCursorBack()
-        }
-        return
-      case 'Escape':
-        this.clearInputLine()
-        return
-      case 'Tab':
-        this.typeText('    ')
-        return
-      case 'Home':
-        this.cls()
-        return
-      case 'F1':
-        this.typeText('color ')
-        return
-      case 'F2':
-        this.typeText('auto ')
-        return
-      case 'F3':
-        this.typeText('goto ')
-        return
-      case 'F4':
-        this.typeText('list ')
-        return
-      case 'F5':
-        this.typeText('run')
-        this.submitLine()
-        return
-      default:
-        break
-    }
-
-    if (this.control) return
-    const ch = this.charFor(code)
-    if (ch !== null) this.typeText(ch)
+    if (code === 'CapsLock') this.caps = !this.caps
+    else if (this.mode === 'attract') this.enter('basic')
+    else if (this.mode === 'basic') this.typeKey(code)
   }
 
-  public dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.stop()
-    this.canvasTexture.dispose()
+  private get shift(): boolean {
+    return this.modifiers.has('ShiftLeft') || this.modifiers.has('ShiftRight')
   }
 
-  // -------------------------------------------------------------------------
-  // Relógio
-  // -------------------------------------------------------------------------
-
-  private tick(dt: number): void {
-    const previousModeTime = this.modeTime
-    this.elapsed += dt
-    this.modeTime += dt
-
-    switch (this.mode) {
-      case 'splash':
-        // A BIOS segura o logo por ~2,2 s antes de entregar o BASIC.
-        if (this.modeTime > 2.2) this.enterBasic()
-        else if (
-          SPLASH_PHASES.some(
-            (threshold) => previousModeTime <= threshold && this.modeTime > threshold,
-          )
-        ) {
-          this.dirty = true
-        }
-        break
-      case 'basic':
-        this.idleTime += dt
-        if (this.idleTime > 45) this.enterAttract()
-        break
-      case 'attract':
-        this.dirty = true
-        break
-      case 'off':
-        break
-    }
-
-    // Cursor do MSX: ~1,7 Hz, meio a meio.
-    const cursorVisible = Math.floor(this.elapsed / 0.3) % 2 === 0
-    if (cursorVisible !== this.cursorVisible) {
-      this.cursorVisible = cursorVisible
-      this.dirty = true
-    }
+  private get control(): boolean {
+    return this.modifiers.has('ControlLeft') || this.modifiers.has('ControlRight')
   }
 
-  // -------------------------------------------------------------------------
-  // Modos
-  // -------------------------------------------------------------------------
-
-  private enterSplash(): void {
-    this.mode = 'splash'
-    this.modeTime = 0
-    this.idleTime = 0
-    this.fg = C.white
-    this.bg = C.darkBlue
-    this.dirty = true
-  }
-
-  private enterBasic(): void {
-    this.mode = 'basic'
-    this.modeTime = 0
-    this.idleTime = 0
-    this.fg = C.white
-    this.bg = C.darkBlue
-    this.clearCells()
-    this.cursorCol = 0
-    this.cursorRow = 0
-    this.inputLine = ''
-
-    // Tela de boot do MSX BASIC 1.0 num MSX1 de 64 KB.
-    this.printLine('MSX BASIC version 1.0')
-    this.printLine('Copyright 1983 by Microsoft')
-    this.printLine('')
-    if (this.cartTitle !== null) {
-      this.printLine(`Cartucho: ${this.cartTitle.toUpperCase()}`)
-      this.printLine('')
-    }
-    this.printLine('28815 Bytes free')
-    this.printLine('')
-    this.printLine('Ok')
-    this.dirty = true
-  }
-
-  private enterAttract(): void {
-    this.savedScreen = {
-      cells: this.cells.slice(),
-      fg: this.cellFg.slice(),
-      bg: this.cellBg.slice(),
-    }
-    this.mode = 'attract'
-    this.modeTime = 0
-    this.dirty = true
-  }
-
-  private leaveAttract(): void {
-    const saved = this.savedScreen
-    if (saved !== null) {
-      this.cells.set(saved.cells)
-      this.cellFg.set(saved.fg)
-      this.cellBg.set(saved.bg)
-      this.savedScreen = null
-    }
-    this.mode = 'basic'
+  private enter(mode: 'splash' | 'basic' | 'attract'): void {
+    this.mode = mode
     this.modeTime = 0
     this.idleTime = 0
     this.dirty = true
   }
 
-  // -------------------------------------------------------------------------
-  // Desenho
-  // -------------------------------------------------------------------------
+  // ── Drawing ────────────────────────────────────────────────────────────────
 
-  private draw(): void {
-    switch (this.mode) {
-      case 'off':
-        this.clearIndices(C.black)
-        break
-      case 'splash':
-        this.drawSplash()
-        break
-      case 'basic':
-        this.drawTextScreen()
-        break
-      case 'attract':
-        this.drawAttract()
-        break
+  private present(): void {
+    const { frame, frameAverage } = this
+    frame.fill(this.mode === 'basic' ? this.paper : BLACK)
+    if (this.mode === 'splash') this.drawSplash(this.modeTime)
+    else if (this.mode === 'basic') this.drawText()
+    else if (this.mode === 'attract') this.drawDemo(this.modeTime)
+    this.dirty = false
+
+    frame.forEach((colour, i) => { this.pixels[i] = PIXELS[colour]! })
+    this.ctx.putImageData(this.image, 0, 0)
+    this.texture.needsUpdate = true
+
+    frameAverage.setRGB(0, 0, 0)
+    for (let y = 0; y < 6; y++) {
+      const row = Math.floor(((y + 0.5) * CANVAS_HEIGHT) / 6) * CANVAS_WIDTH
+      for (let x = 0; x < 6; x++) {
+        frameAverage.add(LIGHTS[frame[row + Math.floor(((x + 0.5) * CANVAS_WIDTH) / 6)]!]!)
+      }
+    }
+    frameAverage.multiplyScalar(1 / 36)
+  }
+
+  /** A rectangle of the picture. Only the border's own colour reaches the border. */
+  private rect(x: number, y: number, width: number, height: number, colour: number): void {
+    const left = Math.max(0, Math.round(x))
+    const right = Math.min(WIDTH, Math.round(x + width))
+    const bottom = Math.min(HEIGHT, Math.round(y + height))
+    if (right <= left) return
+    for (let row = Math.max(0, Math.round(y)); row < bottom; row++) {
+      const start = (row + BORDER_Y) * CANVAS_WIDTH + BORDER_X
+      this.frame.fill(colour, start + left, start + right)
     }
   }
 
-  /** Abertura da máquina: marca Gradiente antes de o BASIC assumir. */
-  private drawSplash(): void {
-    const t = this.modeTime
-    this.clearIndices(C.black)
-
-    // O VDP não faz fade: os elementos entram em degraus, como carga de VRAM.
-    if (t > 0.15) {
-      this.text2x(32, 44, 'GRADIENTE', C.white)
+  private glyph(x: number, y: number, glyph: number, colour: number, scale = 1): void {
+    for (let row = 0; row < 8; row++) {
+      const bits = FONT[glyph * 8 + row]!
+      for (let col = 0; col < 8; col++) {
+        if (bits & (0x80 >> col)) this.rect(x + col * scale, y + row * scale, scale, scale, colour)
+      }
     }
+  }
+
+  private text(x: number, y: number, text: string, colour: number, scale = 1): void {
+    for (const [i, char] of [...text].entries()) this.glyph(x + i * 8 * scale, y, glyphOf(char), colour, scale)
+  }
+
+  /** The machine's name, before BASIC takes over. A VDP cannot fade: each part appears at once. */
+  private drawSplash(t: number): void {
+    if (t > 0.15) this.text(32, 44, 'GRADIENTE', WHITE, 2)
     if (t > 0.45) {
-      this.rect(32, 66, 152, 2, C.cyan)
-      this.rect(32, 69, 96, 1, C.darkBlue)
+      this.rect(32, 66, 152, 2, CYAN)
+      this.rect(32, 69, 96, 1, DARK_BLUE)
     }
-    if (t > 0.65) {
-      this.text(32, 78, 'EXPERT XP-800', C.cyan)
-    }
+    if (t > 0.65) this.text(32, 78, 'EXPERT XP-800', CYAN)
     if (t > 0.85) {
-      this.text(32, 96, 'PERSONAL COMPUTER', C.grey)
-      this.text(32, 108, 'INDÚSTRIA BRASILEIRA', C.grey)
+      this.text(32, 96, 'PERSONAL COMPUTER', GREY)
+      this.text(32, 108, 'INDÚSTRIA BRASILEIRA', GREY)
     }
     if (t > 1.05) {
-      // Selo MSX: caixa vermelha, tipo branco, canto superior direito.
-      this.rect(196, 40, 32, 14, C.red)
-      this.text(200, 43, 'MSX', C.white)
+      this.rect(196, 40, 32, 14, RED)
+      this.text(200, 43, 'MSX', WHITE)
     }
     if (t > 1.3) {
-      // Barra de cores: as 15 do TMS9918 em sequência, como um teste de VDP.
-      for (let i = 1; i < 16; i++) {
-        this.rect(32 + (i - 1) * 10, 140, 9, 8, i)
-      }
-      this.text(32, 156, '64K RAM  16K VRAM', C.grey)
+      for (let colour = 1; colour < 16; colour++) this.rect(22 + colour * 10, 140, 9, 8, colour)
+      this.text(32, 156, '64K RAM  16K VRAM', GREY)
     }
   }
 
-  /** Tela de texto do BASIC, com cursor piscando. */
-  private drawTextScreen(): void {
-    this.clearIndices(this.bg)
-    for (let row = 0; row < ROWS; row++) {
-      for (let col = 0; col < COLS; col++) {
-        const i = row * COLS + col
-        const glyph = this.cells[i] ?? GLYPH_SPACE
-        const fg = this.cellFg[i] ?? this.fg
-        const bg = this.cellBg[i] ?? this.bg
-        this.glyph(col * 8, row * 8, glyph, fg, bg)
-      }
-    }
+  private drawText(): void {
+    this.cells.forEach((glyph, i) => {
+      if (glyph) this.glyph((i % COLS) * 8, Math.floor(i / COLS) * 8, glyph, this.inks[i]!)
+    })
     if (this.cursorVisible) {
-      this.glyph(this.cursorCol * 8, this.cursorRow * 8, GLYPH_BLOCK, this.fg, this.bg)
+      this.glyph((this.cursor % COLS) * 8, Math.floor(this.cursor / COLS) * 8, CURSOR_GLYPH, this.ink)
     }
   }
 
-  /**
-   * Modo de demonstração. Três cenas em rodízio, todas dentro do que um MSX1
-   * conseguiria: barras de raster, campo de estrelas e a carta de cores do VDP.
-   */
-  private drawAttract(): void {
-    const t = this.modeTime
-    const scene = Math.floor(t / 9) % 3
-    this.clearIndices(C.black)
-
-    if (scene === 0) this.attractLogo(t)
-    else if (scene === 1) this.attractStars(t)
-    else this.attractPalette(t)
-
-    this.attractScroller(t)
+  /** Three scenes of 9 s, all within reach of an MSX1. */
+  private drawDemo(t: number): void {
+    const scenes = [this.drawRasterBars, this.drawStars, this.drawPalette]
+    scenes[Math.floor(t / 9) % 3]!.call(this, t)
+    this.drawScroller(t)
   }
 
-  private attractLogo(t: number): void {
-    // Barras de raster atrás do logo, ciclando as cores quentes da paleta.
-    const bars = [C.darkBlue, C.lightBlue, C.cyan, C.lightGreen, C.green, C.darkGreen]
+  private drawRasterBars(t: number): void {
+    const bars = [DARK_BLUE, LIGHT_BLUE, CYAN, LIGHT_GREEN, GREEN, DARK_GREEN]
     for (let y = 40; y < 104; y++) {
-      const phase = y * 0.12 + t * 2.4
-      const idx = Math.floor(Math.abs(Math.sin(phase)) * bars.length) % bars.length
-      const colour = bars[idx] ?? C.darkBlue
-      const w = 200 - Math.round(Math.abs(Math.sin(y * 0.05 + t)) * 24)
-      this.rect(128 - w / 2, y, w, 1, colour)
+      const bar = Math.floor(Math.abs(Math.sin(y * 0.12 + t * 2.4)) * bars.length) % bars.length
+      const width = 200 - Math.round(Math.abs(Math.sin(y * 0.05 + t)) * 24)
+      this.rect(128 - width / 2, y, width, 1, bars[bar]!)
     }
     const bob = Math.round(Math.sin(t * 2.1) * 3)
-    this.text2x(48, 56 + bob, 'GRADIENTE', C.white)
-    this.text(76, 82 + bob, 'EXPERT XP-800', C.black)
-    this.text(16, 124, 'MSX  ·  Z80A 3.58 MHz  ·  64K', C.grey)
-    this.text(16, 136, 'TMS9918  ·  AY-3-8910', C.grey)
+    this.text(48, 56 + bob, 'GRADIENTE', WHITE, 2)
+    this.text(76, 82 + bob, 'EXPERT XP-800', BLACK)
+    this.text(16, 124, 'MSX  ·  Z80A 3.58 MHz  ·  64K', GREY)
+    this.text(16, 136, 'TMS9918  ·  AY-3-8910', GREY)
   }
 
-  private attractStars(t: number): void {
-    // Campo de estrelas em três planos, do jeito que se fazia com sprites.
-    for (let layer = 0; layer < 3; layer++) {
-      const speed = 18 + layer * 26
-      const colour = layer === 0 ? C.grey : layer === 1 ? C.lightBlue : C.white
+  private drawStars(t: number): void {
+    for (const [layer, colour] of [GREY, LIGHT_BLUE, WHITE].entries()) {
       for (let i = 0; i < 28; i++) {
         const seed = layer * 97 + i * 31
-        const y = (seed * 7) % ACTIVE_H
-        const x = Math.floor(ACTIVE_W - (((seed * 13) % ACTIVE_W) + t * speed) % ACTIVE_W)
-        this.plot(x, y, colour)
+        const x = Math.floor(WIDTH - ((((seed * 13) % WIDTH) + t * (18 + layer * 26)) % WIDTH))
+        this.rect(x, (seed * 7) % HEIGHT, 1, 1, colour)
       }
     }
-    const cx = 128 + Math.round(Math.sin(t * 1.3) * 54)
-    const cy = 96 + Math.round(Math.cos(t * 0.9) * 34)
-    this.rect(cx - 30, cy - 10, 60, 20, C.red)
-    this.rect(cx - 28, cy - 8, 56, 16, C.black)
-    this.text(cx - 25, cy - 4, 'XP-800', C.white)
+    const x = 128 + Math.round(Math.sin(t * 1.3) * 54)
+    const y = 96 + Math.round(Math.cos(t * 0.9) * 34)
+    this.rect(x - 30, y - 10, 60, 20, RED)
+    this.rect(x - 28, y - 8, 56, 16, BLACK)
+    this.text(x - 25, y - 4, 'XP-800', WHITE)
   }
 
-  private attractPalette(t: number): void {
-    this.text(48, 16, 'TMS9918  ·  15 CORES', C.white)
-    for (let i = 1; i < 16; i++) {
-      const col = (i - 1) % 5
-      const row = Math.floor((i - 1) / 5)
-      const x = 24 + col * 44
-      const y = 40 + row * 40
-      const pulse = Math.floor(t * 6) % 15 === i - 1 ? 2 : 0
-      this.rect(x - pulse, y - pulse, 36 + pulse * 2, 24 + pulse * 2, i)
-      this.text(x + 4, y + 28, i.toString().padStart(2, '0'), C.grey)
+  private drawPalette(t: number): void {
+    this.text(48, 16, 'TMS9918  ·  15 CORES', WHITE)
+    for (let i = 0; i < 15; i++) {
+      const x = 24 + (i % 5) * 44
+      const y = 40 + Math.floor(i / 5) * 40
+      const pulse = Math.floor(t * 6) % 15 === i ? 2 : 0
+      this.rect(x - pulse, y - pulse, 36 + pulse * 2, 24 + pulse * 2, i + 1)
+      this.text(x + 4, y + 28, String(i + 1).padStart(2, '0'), GREY)
     }
   }
 
-  /** Scroller senoidal, o cartão de visita de qualquer demo de 8 bits. */
-  private attractScroller(t: number): void {
-    const message =
-      this.cartTitle !== null
-        ? `CARTUCHO ${this.cartTitle.toUpperCase()} INSERIDO  ·  APERTE QUALQUER TECLA  ·  `
-        : 'GRADIENTE EXPERT XP-800  ·  MSX  ·  INDÚSTRIA BRASILEIRA  ·  1985  ·  APERTE QUALQUER TECLA  ·  '
-    const speed = 42
-    const total = message.length * 8
-    const offset = Math.floor((t * speed) % total)
-    for (let i = 0; i < message.length; i++) {
+  private drawScroller(t: number): void {
+    const { cartridge } = this
+    const message = cartridge
+      ? `CARTUCHO ${cartridge} INSERIDO  ·  APERTE QUALQUER TECLA  ·  `
+      : 'GRADIENTE EXPERT XP-800  ·  MSX  ·  INDÚSTRIA BRASILEIRA  ·  1985  ·  APERTE QUALQUER TECLA  ·  '
+    const offset = Math.floor((t * 42) % (message.length * 8))
+    for (const [i, char] of [...message].entries()) {
       const x = i * 8 - offset
-      if (x < -8 || x > ACTIVE_W) continue
-      const y = 168 + Math.round(Math.sin((x + t * speed) * 0.045) * 8)
-      const ch = message[i]
-      if (ch === undefined) continue
-      const colour = Math.floor((i + t * 8) % 3) === 0 ? C.lightYellow : C.white
-      this.glyph(x, y, glyphOf(ch), colour, C.transparent)
+      const y = 168 + Math.round(Math.sin((x + t * 42) * 0.045) * 8)
+      this.glyph(x, y, glyphOf(char), Math.floor((i + t * 8) % 3) === 0 ? LIGHT_YELLOW : WHITE)
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Primitivas de framebuffer
-  // -------------------------------------------------------------------------
+  // ── Text screen ────────────────────────────────────────────────────────────
 
-  private clearIndices(colour: number): void {
-    this.indices.fill(colour)
+  private put(char: string): void {
+    this.cells[this.cursor] = glyphOf(char)
+    this.inks[this.cursor] = this.ink
+    this.moveCursor(this.cursor + 1)
   }
 
-  // As primitivas trabalham em coordenadas da área ativa (0..255, 0..191) e
-  // deslocam para dentro do quadro do sinal. Nada desenha na borda a não ser
-  // `clearIndices`, que é justamente o backdrop do VDP.
-  private plot(x: number, y: number, colour: number): void {
-    if (x < 0 || y < 0 || x >= ACTIVE_W || y >= ACTIVE_H) return
-    this.indices[(y + ORIGIN_Y) * SCREEN_W + (x + ORIGIN_X)] = colour
+  private newLine(): void {
+    this.moveCursor(this.cursor + COLS - (this.cursor % COLS))
   }
 
-  private rect(x: number, y: number, w: number, h: number, colour: number): void {
-    const x0 = Math.max(0, Math.round(x))
-    const y0 = Math.max(0, Math.round(y))
-    const x1 = Math.min(ACTIVE_W, Math.round(x + w))
-    const y1 = Math.min(ACTIVE_H, Math.round(y + h))
-    for (let py = y0; py < y1; py++) {
-      const base = (py + ORIGIN_Y) * SCREEN_W + ORIGIN_X
-      for (let px = x0; px < x1; px++) this.indices[base + px] = colour
-    }
-  }
-
-  /** Desenha um glifo. `bg = 0` (transparente) preserva o fundo. */
-  private glyph(x: number, y: number, index: number, fg: number, bg: number): void {
-    if (index < 0 || index >= GLYPH_COUNT) return
-    const base = index * 8
-    for (let row = 0; row < 8; row++) {
-      const bits = FONT[base + row] ?? 0
-      const py = y + row
-      if (py < 0 || py >= ACTIVE_H) continue
-      const lineBase = (py + ORIGIN_Y) * SCREEN_W + ORIGIN_X
-      for (let col = 0; col < 8; col++) {
-        const on = (bits & (0x80 >> col)) !== 0
-        if (!on && bg === C.transparent) continue
-        const px = x + col
-        if (px < 0 || px >= ACTIVE_W) continue
-        this.indices[lineBase + px] = on ? fg : bg
-      }
-    }
-  }
-
-  private text(x: number, y: number, str: string, fg: number, bg = C.transparent): void {
-    for (let i = 0; i < str.length; i++) {
-      const ch = str[i]
-      if (ch === undefined) continue
-      this.glyph(x + i * 8, y, glyphOf(ch), fg, bg)
-    }
-  }
-
-  /** Texto em dobro — o truque de sempre para um título num VDP de 8 bits. */
-  private text2x(x: number, y: number, str: string, fg: number): void {
-    for (let i = 0; i < str.length; i++) {
-      const ch = str[i]
-      if (ch === undefined) continue
-      const index = glyphOf(ch)
-      if (index < 0 || index >= GLYPH_COUNT) continue
-      const base = index * 8
-      for (let row = 0; row < 8; row++) {
-        const bits = FONT[base + row] ?? 0
-        for (let col = 0; col < 8; col++) {
-          if ((bits & (0x80 >> col)) === 0) continue
-          const px = x + i * 16 + col * 2
-          const py = y + row * 2
-          this.plot(px, py, fg)
-          this.plot(px + 1, py, fg)
-          this.plot(px, py + 1, fg)
-          this.plot(px + 1, py + 1, fg)
-        }
-      }
-    }
-  }
-
-  /** Expande o framebuffer de índices para RGBA e sobe para a textura. */
-  private blit(): void {
-    const rgba = this.rgba
-    const palette = this.paletteRGB
-    const indices = this.indices
-    for (let i = 0; i < indices.length; i++) {
-      const c = (indices[i] ?? 0) * 3
-      const o = i * 4
-      rgba[o] = palette[c] ?? 0
-      rgba[o + 1] = palette[c + 1] ?? 0
-      rgba[o + 2] = palette[c + 2] ?? 0
-      rgba[o + 3] = 255
-    }
-    // Sample the spill from the VDP itself. Reading the uploaded canvas back
-    // would wait for the entire 3D command queue on accelerated browsers.
-    this.frameAverage.setRGB(0, 0, 0)
-    for (let y = 0; y < 6; y++) {
-      const row = Math.floor((y + 0.5) * SCREEN_H / 6) * SCREEN_W
-      for (let x = 0; x < 6; x++) {
-        const offset = row + Math.floor((x + 0.5) * SCREEN_W / 6)
-        this.frameAverage.add(linearPalette[indices[offset]!]!)
-      }
-    }
-    this.frameAverage.multiplyScalar(1 / 36)
-    this.ctx.putImageData(this.image, 0, 0)
-    this.canvasTexture.needsUpdate = true
-    this.dirty = false
-  }
-
-  private flushFrame(): void {
-    if (!this.dirty) return
-    this.draw()
-    this.blit()
-  }
-
-  // -------------------------------------------------------------------------
-  // Terminal de texto
-  // -------------------------------------------------------------------------
-
-  private clearCells(): void {
-    this.cells.fill(GLYPH_SPACE)
-    this.cellFg.fill(this.fg)
-    this.cellBg.fill(this.bg)
+  private moveCursor(to: number): void {
+    this.cursor = to
     this.dirty = true
-  }
-
-  private cls(): void {
-    this.clearCells()
-    this.cursorCol = 0
-    this.cursorRow = 0
-    this.inputLine = ''
-    this.dirty = true
-  }
-
-  private putChar(ch: string): void {
-    if (ch === '\n') {
-      this.newline()
-      return
-    }
-    const i = this.cursorRow * COLS + this.cursorCol
-    this.cells[i] = glyphOf(ch)
-    this.cellFg[i] = this.fg
-    this.cellBg[i] = this.bg
-    this.cursorCol++
-    if (this.cursorCol >= COLS) {
-      this.cursorCol = 0
-      this.advanceRow()
-    }
-    this.dirty = true
-  }
-
-  private newline(): void {
-    this.cursorCol = 0
-    this.advanceRow()
-    this.dirty = true
-  }
-
-  private advanceRow(): void {
-    this.cursorRow++
-    this.dirty = true
-    if (this.cursorRow < ROWS) return
-    this.cursorRow = ROWS - 1
-    this.scroll()
-  }
-
-  private scroll(): void {
+    if (to < CELLS) return
     this.cells.copyWithin(0, COLS)
-    this.cellFg.copyWithin(0, COLS)
-    this.cellBg.copyWithin(0, COLS)
-    const last = (ROWS - 1) * COLS
-    this.cells.fill(GLYPH_SPACE, last)
-    this.cellFg.fill(this.fg, last)
-    this.cellBg.fill(this.bg, last)
-    this.dirty = true
+    this.cells.fill(0, CELLS - COLS)
+    this.inks.copyWithin(0, COLS)
+    this.cursor -= COLS
   }
 
-  private print(str: string): void {
-    for (const ch of str) this.putChar(ch)
+  private write(text: string): void {
+    for (const char of text) this.put(char)
   }
 
-  private printLine(str: string): void {
-    this.print(str)
-    this.newline()
+  private writeLine(text = ''): void {
+    this.write(text)
+    this.newLine()
   }
 
-  private typeText(str: string): void {
-    for (const ch of str) {
-      if (this.inputLine.length >= COLS * 2 - 1) break
-      this.inputLine += ch
-      this.putChar(ch)
+  private clearScreen(): void {
+    this.cells.fill(0)
+    this.moveCursor(0)
+    this.inputLine = ''
+  }
+
+  // ── BASIC ──────────────────────────────────────────────────────────────────
+
+  private get cartridge(): string | undefined {
+    return (this.cartridges.get('A') ?? this.cartridges.get('B'))?.toUpperCase()
+  }
+
+  private startBasic(): void {
+    this.enter('basic')
+    this.ink = WHITE
+    this.paper = DARK_BLUE
+    this.clearScreen()
+    this.writeLine('MSX BASIC version 1.0')
+    this.writeLine('Copyright 1983 by Microsoft')
+    this.writeLine()
+    if (this.cartridge) {
+      this.writeLine(`Cartucho: ${this.cartridge}`)
+      this.writeLine()
+    }
+    this.writeLine('28815 Bytes free')
+    this.writeLine()
+    this.writeLine('Ok')
+  }
+
+  private typeKey(code: string): void {
+    if (code === 'Enter' || code === 'NumpadEnter') this.submitLine()
+    else if (code === 'Backspace') this.erase(1)
+    else if (code === 'Escape') this.erase(this.inputLine.length)
+    else if (code === 'Home') this.clearScreen()
+    else {
+      const typed = FUNCTION_KEYS.get(code) ?? (this.control ? '' : characterFor(code, this.shift, this.caps) ?? '')
+      for (const char of typed.slice(0, MAX_INPUT - this.inputLine.length)) {
+        this.inputLine += char
+        this.put(char)
+      }
+      if (code === 'F5') this.submitLine()
     }
   }
 
-  private moveCursorBack(): void {
-    if (this.cursorCol > 0) {
-      this.cursorCol--
-    } else if (this.cursorRow > 0) {
-      this.cursorRow--
-      this.cursorCol = COLS - 1
-    }
-    const i = this.cursorRow * COLS + this.cursorCol
-    this.cells[i] = GLYPH_SPACE
-    this.dirty = true
-  }
-
-  private clearInputLine(): void {
-    while (this.inputLine.length > 0) {
+  /** Takes characters off the end of the line being typed. */
+  private erase(count: number): void {
+    for (let left = Math.min(count, this.inputLine.length); left > 0; left--) {
       this.inputLine = this.inputLine.slice(0, -1)
-      this.moveCursorBack()
+      this.moveCursor(Math.max(0, this.cursor - 1))
+      this.cells[this.cursor] = 0
     }
   }
-
-  // -------------------------------------------------------------------------
-  // Teclado
-  // -------------------------------------------------------------------------
-
-  private charFor(code: string): string | null {
-    if (code === 'Space') return ' '
-
-    const letter = /^Key([A-Z])$/.exec(code)
-    if (letter !== null) {
-      const base = letter[1]
-      if (base === undefined) return null
-      // O MSX liga com CAPS aceso — é por isso que toda listagem da época é
-      // em maiúsculas. SHIFT inverte, como no aparelho.
-      const upper = this.caps !== this.shift
-      return upper ? base : base.toLowerCase()
-    }
-
-    const digit = /^Digit([0-9])$/.exec(code)
-    if (digit !== null) {
-      const d = digit[1]
-      if (d === undefined) return null
-      if (!this.shift) return d
-      const shifted = ')!@#$%^&*('
-      return shifted[Number.parseInt(d, 10)] ?? d
-    }
-
-    const numpad = /^Numpad([0-9])$/.exec(code)
-    if (numpad !== null) return numpad[1] ?? null
-
-    const pair = proceduralCharactersForCode(code)
-    if (pair === null) return null
-    if (code === 'Cedilla') return this.caps !== this.shift ? pair[0] : pair[1]
-    return this.shift ? pair[1] : pair[0]
-  }
-
-  // -------------------------------------------------------------------------
-  // BASIC mínimo
-  // -------------------------------------------------------------------------
 
   private submitLine(): void {
-    const line = this.inputLine
+    const line = this.inputLine.trim()
     this.inputLine = ''
-    this.newline()
-    if (line.trim().length === 0) {
-      this.printLine('Ok')
-      return
-    }
-    this.execute(line.trim())
-    this.printLine('Ok')
+    this.newLine()
+    // A line with a number goes into the program. A number alone deletes its line.
+    const [, number, statement] = /^(\d+)\s*(.*)$/.exec(line) ?? []
+    if (number === undefined) this.run(line, false)
+    else if (statement) this.program.set(Number(number), statement)
+    else this.program.delete(Number(number))
+    // The prompt has a line of its own, also after a PRINT that stays on its line.
+    if (this.cursor % COLS > 0) this.newLine()
+    this.writeLine('Ok')
   }
 
-  private execute(line: string): void {
-    // Linha numerada entra no programa em vez de rodar (BASIC clássico).
-    const numbered = /^(\d+)\s*(.*)$/.exec(line)
-    if (numbered !== null) {
-      const num = Number.parseInt(numbered[1] ?? '0', 10)
-      const body = (numbered[2] ?? '').trim()
-      if (body.length === 0) this.program.delete(num)
-      else this.program.set(num, body)
-      return
-    }
-    this.runStatement(line)
+  private listing(): [number, string][] {
+    return [...this.program].sort(([a], [b]) => a - b)
   }
 
-  private runStatement(statement: string): void {
-    const trimmed = statement.trim()
-    if (trimmed.length === 0) return
-    const head = /^([A-Za-zÇ][A-Za-z0-9$Ç]*)\s*(.*)$/.exec(trimmed)
-    const keyword = (head?.[1] ?? '').toUpperCase()
-    const rest = head?.[2] ?? ''
-
-    switch (keyword) {
-      case 'CLS':
-        this.cls()
-        return
-      case 'NEW':
-        this.program.clear()
-        this.variables.clear()
-        return
-      case 'LIST': {
-        const numbers = [...this.program.keys()].sort((a, b) => a - b)
-        for (const n of numbers) this.printLine(`${n} ${this.program.get(n) ?? ''}`)
-        return
-      }
-      case 'RUN':
-        this.runProgram()
-        return
-      case 'REM':
-        return
-      case 'END':
-      case 'STOP':
-        return
-      case 'BEEP':
-        return
-      case 'PRINT':
-        this.doPrint(rest)
-        return
-      case 'COLOR':
-        this.doColor(rest)
-        return
-      default:
-        break
-    }
-
-    // Atribuição simples: `A=5`, `A$="OI"`, com ou sem LET.
-    const assign = /^(?:LET\s+)?([A-Za-z][A-Za-z0-9]*\$?)\s*=\s*(.+)$/.exec(trimmed)
-    if (assign !== null) {
-      const name = (assign[1] ?? '').toUpperCase()
-      const value = this.evaluate(assign[2] ?? '')
-      if (value === null) {
-        this.printLine('Syntax error')
-        return
-      }
-      this.variables.set(name, value)
-      return
-    }
-
-    this.printLine('Syntax error')
-  }
-
-  private runProgram(): void {
-    const numbers = [...this.program.keys()].sort((a, b) => a - b)
-    for (const n of numbers) {
-      const body = this.program.get(n)
-      if (body !== undefined) this.runStatement(body)
-    }
-  }
-
-  private doPrint(rest: string): void {
-    if (rest.trim().length === 0) {
-      this.newline()
-      return
-    }
-    // Separadores do BASIC: `;` cola, `,` tabula em colunas de 14.
-    const parts = this.splitArguments(rest)
-    let trailing = false
-    for (const part of parts) {
-      if (part.separator === null && part.text.trim().length === 0) continue
-      if (part.text.trim().length > 0) {
-        const value = this.evaluate(part.text)
-        if (value === null) {
-          this.printLine('Syntax error')
+  /** @param inProgram The statement is a line of the program, not what was just typed. */
+  private run(statement: string, inProgram: boolean): void {
+    const [, word = '', rest = ''] = /^([A-Za-zÇ][A-Za-z0-9$Ç]*)\s*(.*)$/.exec(statement) ?? []
+    try {
+      switch (word.toUpperCase()) {
+        case 'CLS':
+          return this.clearScreen()
+        case 'NEW':
+          this.program.clear()
+          this.variables.clear()
           return
-        }
-        this.print(formatValue(value))
+        case 'LIST':
+          for (const [number, line] of this.listing()) this.writeLine(`${number} ${line}`)
+          return
+        case 'RUN':
+          // On a real MSX such a program goes round until CTRL+STOP. Here it would hang the page.
+          if (inProgram) throw new SyntaxError(statement)
+          for (const [, line] of this.listing()) {
+            if (/^(END|STOP)\b/i.test(line)) return
+            this.run(line, true)
+          }
+          return
+        case 'PRINT':
+          return this.print(rest)
+        case 'COLOR':
+          return this.color(rest)
+        case 'REM':
+        case 'END':
+        case 'STOP':
+        case 'BEEP':
+          return
+        default:
+          if (statement) this.assign(statement)
       }
-      if (part.separator === ',') {
-        const pad = 14 - (this.cursorCol % 14)
-        this.print(' '.repeat(pad))
-        trailing = true
-      } else if (part.separator === ';') {
-        trailing = true
-      } else {
-        trailing = false
-      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      this.writeLine('Syntax error')
     }
-    if (!trailing) this.newline()
   }
 
-  private doColor(rest: string): void {
-    const args = rest.split(',').map((s) => s.trim())
-    const fg = args[0] !== undefined && args[0].length > 0 ? Number.parseInt(args[0], 10) : this.fg
-    const bg = args[1] !== undefined && args[1].length > 0 ? Number.parseInt(args[1], 10) : this.bg
-    if (!Number.isFinite(fg) || !Number.isFinite(bg) || fg < 0 || fg > 15 || bg < 0 || bg > 15) {
-      this.printLine('Illegal function call')
+  /** `A=5` or `LET A$="OI"` */
+  private assign(statement: string): void {
+    const [, name, value] = /^(?:LET\s+)?([A-Z][A-Z0-9]*\$?)\s*=\s*(.+)$/i.exec(statement) ?? []
+    if (name === undefined || value === undefined) throw new SyntaxError(statement)
+    this.variables.set(name.toUpperCase(), evaluate(value, this.variables))
+  }
+
+  /** `;` joins two values, `,` goes to the next column of 14, and either at the end stays on the line. */
+  private print(list: string): void {
+    let staysOnLine = false
+    for (const [, value = '', separator] of list.matchAll(/((?:"[^"]*"?|[^",;])*)([,;]?)/g)) {
+      if (!value.trim() && !separator) continue
+      if (value.trim()) this.write(format(evaluate(value, this.variables)))
+      if (separator === ',') this.write(' '.repeat(14 - ((this.cursor % COLS) % 14)))
+      staysOnLine = Boolean(separator)
+    }
+    if (!staysOnLine) this.newLine()
+  }
+
+  /** `COLOR ink,paper`, either of which may be left out. */
+  private color(list: string): void {
+    const [ink, paper] = list.split(',').map((value) => (value.trim() ? Number.parseInt(value, 10) : undefined))
+    const colours = [ink ?? this.ink, paper ?? this.paper] as const
+    if (!colours.every((colour) => colour >= 0 && colour <= 15)) {
+      this.writeLine('Illegal function call')
       return
     }
-    this.fg = fg === 0 ? C.black : fg
-    this.bg = bg === 0 ? C.black : bg
-    for (let i = 0; i < this.cells.length; i++) {
-      if ((this.cells[i] ?? GLYPH_SPACE) === GLYPH_SPACE) this.cellFg[i] = this.fg
-      this.cellBg[i] = this.bg
-    }
+    this.ink = colours[0]
+    this.paper = colours[1]
     this.dirty = true
   }
-
-  /** Quebra a lista de argumentos do PRINT respeitando literais entre aspas. */
-  private splitArguments(rest: string): ReadonlyArray<{ text: string; separator: ',' | ';' | null }> {
-    const out: Array<{ text: string; separator: ',' | ';' | null }> = []
-    let current = ''
-    let inString = false
-    for (const ch of rest) {
-      if (ch === '"') inString = !inString
-      if (!inString && (ch === ',' || ch === ';')) {
-        out.push({ text: current, separator: ch })
-        current = ''
-        continue
-      }
-      current += ch
-    }
-    if (current.trim().length > 0) out.push({ text: current, separator: null })
-    return out
-  }
-
-  /** Avaliador mínimo: literais, variáveis, `+ - * /` e parênteses. */
-  private evaluate(expression: string): BasicValue | null {
-    const tokens = tokenize(expression)
-    if (tokens === null) return null
-    const parser = new ExpressionParser(tokens, this.variables)
-    const value = parser.parseExpression()
-    if (value === null || !parser.atEnd()) return null
-    return value
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Avaliador de expressões
-// ---------------------------------------------------------------------------
-
-type Token =
-  | { readonly kind: 'number'; readonly value: number }
-  | { readonly kind: 'string'; readonly value: string }
-  | { readonly kind: 'name'; readonly value: string }
-  | { readonly kind: 'op'; readonly value: string }
-
-function tokenize(input: string): Token[] | null {
-  const tokens: Token[] = []
-  let i = 0
-  while (i < input.length) {
-    const ch = input[i]
-    if (ch === undefined) break
-    if (ch === ' ' || ch === '\t') {
-      i++
-      continue
-    }
-    if (ch === '"') {
-      let value = ''
-      i++
-      while (i < input.length && input[i] !== '"') {
-        value += input[i] ?? ''
-        i++
-      }
-      if (i >= input.length) return null
-      i++
-      tokens.push({ kind: 'string', value })
-      continue
-    }
-    if (ch >= '0' && ch <= '9') {
-      let value = ''
-      while (i < input.length) {
-        const c = input[i] ?? ''
-        if ((c >= '0' && c <= '9') || c === '.') {
-          value += c
-          i++
-        } else break
-      }
-      const num = Number.parseFloat(value)
-      if (!Number.isFinite(num)) return null
-      tokens.push({ kind: 'number', value: num })
-      continue
-    }
-    if (/[A-Za-z]/.test(ch)) {
-      let value = ''
-      while (i < input.length && /[A-Za-z0-9$]/.test(input[i] ?? '')) {
-        value += input[i] ?? ''
-        i++
-      }
-      tokens.push({ kind: 'name', value: value.toUpperCase() })
-      continue
-    }
-    if ('+-*/()'.includes(ch)) {
-      tokens.push({ kind: 'op', value: ch })
-      i++
-      continue
-    }
-    return null
-  }
-  return tokens
-}
-
-class ExpressionParser {
-  private index = 0
-
-  public constructor(
-    private readonly tokens: readonly Token[],
-    private readonly variables: ReadonlyMap<string, BasicValue>,
-  ) {}
-
-  public atEnd(): boolean {
-    return this.index >= this.tokens.length
-  }
-
-  public parseExpression(): BasicValue | null {
-    let left = this.parseTerm()
-    if (left === null) return null
-    for (;;) {
-      const token = this.peek()
-      if (token === null || token.kind !== 'op') break
-      if (token.value !== '+' && token.value !== '-') break
-      this.index++
-      const right = this.parseTerm()
-      if (right === null) return null
-      if (left.text !== null || right.text !== null) {
-        if (token.value !== '+' || left.text === null || right.text === null) return null
-        left = { text: left.text + right.text, num: 0 }
-      } else {
-        left = { text: null, num: token.value === '+' ? left.num + right.num : left.num - right.num }
-      }
-    }
-    return left
-  }
-
-  private parseTerm(): BasicValue | null {
-    let left = this.parseFactor()
-    if (left === null) return null
-    for (;;) {
-      const token = this.peek()
-      if (token === null || token.kind !== 'op') break
-      if (token.value !== '*' && token.value !== '/') break
-      this.index++
-      const right = this.parseFactor()
-      if (right === null || right.text !== null || left.text !== null) return null
-      if (token.value === '/' && right.num === 0) return null
-      left = { text: null, num: token.value === '*' ? left.num * right.num : left.num / right.num }
-    }
-    return left
-  }
-
-  private parseFactor(): BasicValue | null {
-    const token = this.peek()
-    if (token === null) return null
-    if (token.kind === 'op' && token.value === '-') {
-      this.index++
-      const inner = this.parseFactor()
-      if (inner === null || inner.text !== null) return null
-      return { text: null, num: -inner.num }
-    }
-    if (token.kind === 'op' && token.value === '(') {
-      this.index++
-      const inner = this.parseExpression()
-      if (inner === null) return null
-      const close = this.peek()
-      if (close === null || close.kind !== 'op' || close.value !== ')') return null
-      this.index++
-      return inner
-    }
-    if (token.kind === 'number') {
-      this.index++
-      return { text: null, num: token.value }
-    }
-    if (token.kind === 'string') {
-      this.index++
-      return { text: token.value, num: 0 }
-    }
-    if (token.kind === 'name') {
-      this.index++
-      // Variável nunca atribuída vale 0 (ou string vazia), como no MSX BASIC.
-      return this.variables.get(token.value) ?? { text: token.value.endsWith('$') ? '' : null, num: 0 }
-    }
-    return null
-  }
-
-  private peek(): Token | null {
-    return this.tokens[this.index] ?? null
-  }
-}
-
-/** Formatação numérica do MSX BASIC: sinal à esquerda, espaço à direita. */
-function formatValue(value: BasicValue): string {
-  if (value.text !== null) return value.text
-  const n = value.num
-  const body = Number.isInteger(n) ? n.toFixed(0) : String(Number(n.toPrecision(9)))
-  return `${n < 0 ? '' : ' '}${body} `
 }

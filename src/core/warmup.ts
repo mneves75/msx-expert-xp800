@@ -1,10 +1,9 @@
 import { Texture, type Object3D, type WebGLRenderer } from 'three'
-import { yieldToMain } from './cooperative'
+import { breathe } from './cooperative'
 import type { Engine } from './Engine'
 import type { PostFX } from './PostFX'
 import { readPrograms } from './programs'
 
-const SLICE_MS = 8
 const POLL_MS = 4
 /** A driver that never reports completion must delay the first frame, not prevent it. */
 const DRIVER_WAIT_MS = 20_000
@@ -57,8 +56,12 @@ export class Warmup {
   public constructor(
     private readonly engine: Engine,
     private readonly postFX: PostFX,
-    private readonly isCancelled: () => boolean,
   ) {}
+
+  /** A boot that failed has already released everything this draws with. */
+  private get cancelled(): boolean {
+    return this.engine.lifecycle === 'disposed'
+  }
 
   /** Resolves when everything added so far is ready. Never rejects: Three creates what is missing. */
   public get done(): Promise<void> {
@@ -77,20 +80,16 @@ export class Warmup {
     this.queue = Promise.all([this.queue, Promise.race([linked, delay(DRIVER_WAIT_MS)])])
       .then(async () => {
         await driverIdle(this.engine.renderer)
-        if (!this.isCancelled()) await draw()
+        if (!this.cancelled) await draw()
       })
       .catch((error: unknown) => console.warn('[warmup] aquecimento falhou:', error))
   }
 
   private async drawOnce(meshes: Object3D[], textures: Set<Texture>): Promise<void> {
     const { renderer, scene } = this.engine
-    let sliceStart = performance.now()
     for (const texture of textures) {
-      if (performance.now() - sliceStart >= SLICE_MS) {
-        await yieldToMain()
-        sliceStart = performance.now()
-      }
-      if (this.isCancelled()) return
+      await breathe()
+      if (this.cancelled) return
       renderer.initTexture(texture)
     }
 

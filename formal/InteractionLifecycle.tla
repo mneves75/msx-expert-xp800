@@ -1,120 +1,91 @@
 ------------------------ MODULE InteractionLifecycle ------------------------
-\* Screen session + physical slot + generation-checked local ROM insertion.
-\* Models stale async insert/reject promises remaining in-flight across
-\* PowerOff/PowerOn so the generation guard is genuinely exercised.
-
+\* src/interaction/Interactions.ts: the switch, the slots and the visitor's file
+\* on the desk, and what the screen of ScreenRoute.tla has been told of them.
+\* The screen's code arrives late, after the first power-on, and may not arrive.
 EXTENDS Naturals
 
-VARIABLES power, session, slotPhase, slotRom, appliedRom, gen, inflightGen, inflightRom
-vars == <<power, session, slotPhase, slotRom, appliedRom, gen, inflightGen, inflightRom>>
+VARIABLES power, module, phase, cartridge, file, told
+vars == <<power, module, phase, cartridge, file, told>>
 
-Sessions == {"off", "booting", "ready", "degraded"}
-SlotPhases == {"empty", "inserting", "seated", "ejecting"}
-Roms == {"none", "authorial", "user"}
+Slots == {"A", "B"}
+Cartridges == {"game", "black"}
+Files == 0..2
+
+\* What the screen should know: only a cartridge all the way in counts.
+Actual(on, phases, inSlots, chosen) ==
+    [power |-> on, file |-> chosen,
+     slots |-> [s \in Slots |-> IF phases[s] = "inserido" THEN inSlots[s] ELSE "none"]]
 
 Init ==
     /\ power = FALSE
-    /\ session = "off"
-    /\ slotPhase = "empty"
-    /\ slotRom = "none"
-    /\ appliedRom = "none"
-    /\ gen = 0
-    /\ inflightGen = 0
-    /\ inflightRom = "none"
+    /\ module = "absent"
+    /\ phase = [s \in Slots |-> "vazio"]
+    /\ cartridge = [s \in Slots |-> "none"]
+    /\ file = 0
+    /\ told = Actual(FALSE, phase, cartridge, 0)
 
-PowerOn ==
-    /\ ~power /\ gen < 4
-    /\ power' = TRUE
-    /\ session' = "booting"
-    /\ gen' = gen + 1
-    /\ UNCHANGED <<slotPhase, slotRom, appliedRom, inflightGen, inflightRom>>
+\* Each change is passed on alone, and only to a screen that is there.
+Tell(field, value) ==
+    told' = IF module = "ready" THEN [told EXCEPT ![field] = value] ELSE told
+TellSlot(s, value) == Tell("slots", [told.slots EXCEPT ![s] = value])
 
-BootReady ==
-    /\ power /\ session = "booting"
-    /\ session' = "ready"
-    /\ UNCHANGED <<power, slotPhase, slotRom, appliedRom, gen, inflightGen, inflightRom>>
+Switch ==
+    /\ power' = ~power
+    /\ module' = IF power' /\ module = "absent" THEN "loading" ELSE module
+    /\ Tell("power", power')
+    /\ UNCHANGED <<phase, cartridge, file>>
 
-BootDegrade ==
-    /\ power /\ session = "booting"
-    /\ session' = "degraded"
-    /\ UNCHANGED <<power, slotPhase, slotRom, appliedRom, gen, inflightGen, inflightRom>>
+Arrives ==
+    /\ module = "loading"
+    /\ module' = "ready"
+    /\ told' = Actual(power, phase, cartridge, file)
+    /\ UNCHANGED <<power, phase, cartridge, file>>
 
-PowerOff ==
-    /\ power /\ gen < 4
-    /\ power' = FALSE
-    /\ session' = "off"
-    /\ appliedRom' = "none"
-    /\ gen' = gen + 1
-    \* Leave any in-flight async promise alive so CommitInsert/RejectInsert must reject stale gen!
-    /\ UNCHANGED <<slotPhase, slotRom, inflightGen, inflightRom>>
+\* The next power-on asks for it again.
+DoesNotArrive ==
+    /\ module = "loading"
+    /\ module' = "absent"
+    /\ UNCHANGED <<power, phase, cartridge, file, told>>
 
-StartInsert(r) ==
-    /\ slotPhase = "empty" /\ r \in {"authorial", "user"}
-    /\ slotPhase' = "inserting"
-    /\ slotRom' = r
-    /\ UNCHANGED <<power, session, appliedRom, gen, inflightGen, inflightRom>>
+Insert(s, c) ==
+    /\ phase[s] = "vazio"
+    /\ \A other \in Slots : cartridge[other] # c
+    /\ phase' = [phase EXCEPT ![s] = "entrando"]
+    /\ cartridge' = [cartridge EXCEPT ![s] = c]
+    /\ UNCHANGED <<power, module, file, told>>
 
-Seat ==
-    /\ slotPhase = "inserting"
-    /\ slotPhase' = "seated"
-    /\ IF power /\ session \in {"ready", "degraded"}
-       THEN /\ inflightGen' = gen
-            /\ inflightRom' = slotRom
-       ELSE UNCHANGED <<inflightGen, inflightRom>>
-    /\ UNCHANGED <<power, session, slotRom, appliedRom, gen>>
+Seats(s) ==
+    /\ phase[s] = "entrando"
+    /\ phase' = [phase EXCEPT ![s] = "inserido"]
+    /\ TellSlot(s, cartridge[s])
+    /\ UNCHANGED <<power, module, cartridge, file>>
 
-ReloadLocalRom ==
-    /\ slotPhase = "seated" /\ slotRom = "user"
-    /\ IF power /\ session \in {"ready", "degraded"}
-       THEN /\ inflightGen' = gen
-            /\ inflightRom' = "user"
-            /\ UNCHANGED appliedRom
-       ELSE /\ appliedRom' = "none"
-            /\ UNCHANGED <<inflightGen, inflightRom>>
-    /\ UNCHANGED <<power, session, slotPhase, slotRom, gen>>
+\* Also one still on its way in.
+Eject(s) ==
+    /\ phase[s] \in {"entrando", "inserido"}
+    /\ phase' = [phase EXCEPT ![s] = "saindo"]
+    /\ TellSlot(s, "none")
+    /\ UNCHANGED <<power, module, cartridge, file>>
 
-CommitInsert ==
-    /\ inflightRom # "none"
-    /\ IF power /\ inflightGen = gen /\ slotPhase = "seated" /\ slotRom = inflightRom
-       THEN appliedRom' = inflightRom
-       ELSE UNCHANGED appliedRom
-    /\ inflightGen' = 0
-    /\ inflightRom' = "none"
-    /\ UNCHANGED <<power, session, slotPhase, slotRom, gen>>
+Lands(s) ==
+    /\ phase[s] = "saindo"
+    /\ phase' = [phase EXCEPT ![s] = "vazio"]
+    /\ cartridge' = [cartridge EXCEPT ![s] = "none"]
+    /\ UNCHANGED <<power, module, file, told>>
 
-RejectInsert ==
-    /\ inflightRom # "none"
-    /\ IF power /\ inflightGen = gen /\ slotPhase = "seated" /\ slotRom = inflightRom
-       THEN /\ slotPhase' = "ejecting"
-            /\ appliedRom' = "none"
-       ELSE UNCHANGED <<slotPhase, appliedRom>>
-    /\ inflightGen' = 0
-    /\ inflightRom' = "none"
-    /\ UNCHANGED <<power, session, slotRom, gen>>
-
-BeginEject ==
-    /\ slotPhase = "seated"
-    /\ slotPhase' = "ejecting"
-    /\ IF power /\ session \in {"ready", "degraded"}
-       THEN appliedRom' = "none"
-       ELSE UNCHANGED appliedRom
-    /\ UNCHANGED <<power, session, slotRom, gen, inflightGen, inflightRom>>
-
-FinishEject ==
-    /\ slotPhase = "ejecting"
-    /\ slotPhase' = "empty"
-    /\ slotRom' = "none"
-    /\ appliedRom' = "none"
-    /\ UNCHANGED <<power, session, gen, inflightGen, inflightRom>>
+Choose(f) ==
+    /\ f > file
+    /\ file' = f
+    /\ Tell("file", f)
+    /\ UNCHANGED <<power, module, phase, cartridge>>
 
 Next ==
-    PowerOn \/ BootReady \/ BootDegrade \/ PowerOff
-    \/ StartInsert("authorial") \/ StartInsert("user")
-    \/ Seat \/ ReloadLocalRom \/ CommitInsert \/ RejectInsert
-    \/ BeginEject \/ FinishEject
+    \/ Switch \/ Arrives \/ DoesNotArrive
+    \/ \E s \in Slots :
+        Seats(s) \/ Eject(s) \/ Lands(s) \/ \E c \in Cartridges : Insert(s, c)
+    \/ \E f \in Files : Choose(f)
 
-AppliedRequiresSeated == appliedRom # "none" => (power /\ slotPhase = "seated" /\ appliedRom = slotRom)
-AppliedRequiresReady == appliedRom # "none" => session \in {"ready", "degraded"}
-EmptyClearsRom == slotPhase = "empty" => (slotRom = "none" /\ appliedRom = "none")
-OffClearsApplied == ~power => appliedRom = "none"
-==============================================================================
+ScreenKnows == module = "ready" => told = Actual(power, phase, cartridge, file)
+OneSlotEach == cartridge["A"] = cartridge["B"] => cartridge["A"] = "none"
+EmptyHoldsNothing == \A s \in Slots : (phase[s] = "vazio") = (cartridge[s] = "none")
+=============================================================================

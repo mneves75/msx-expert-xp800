@@ -7,7 +7,8 @@
  * Convenções obrigatórias:
  *  - Mapas de cor / decalque (`map`)    → `SRGBColorSpace`
  *  - Normal / rugosidade / AO           → `NoColorSpace` (lineares)
- *  - Todo PRNG é semeado: a saída é determinística entre execuções.
+ *  - Todo PRNG é semeado: a saída é determinística entre execuções, e
+ *    `tools/verify-textures.mjs` compara os bytes com uma linha de base.
  *
  * Os mapas de ruído são *tileáveis* (a treliça do ruído dá a volta), portanto
  * podem ser repetidos sem costura visível.
@@ -15,11 +16,8 @@
 
 import * as THREE from 'three'
 
-import { drain, driveCooperatively } from '../core/cooperative'
-
-// ---------------------------------------------------------------------------
-// PRNG determinístico
-// ---------------------------------------------------------------------------
+import { breathe, eachRow } from '../core/cooperative'
+import { clamp01, smooth01 } from '../core/util'
 
 /** mulberry32 — rápido, determinístico, uniforme em [0, 1). */
 export function createRng(seed: number): () => number {
@@ -43,13 +41,6 @@ export function hashString(text: string): number {
   return h >>> 0
 }
 
-// Sementes fixas: alterar um valor muda o visual de forma reproduzível.
-const SEED_PEBBLE = 0x91f2a7
-const SEED_ROUGH = 0x2c5be1
-const SEED_SCRATCH = 0x7d31c9
-const SEED_DUST = 0x4ab6f3
-const SEED_WEAR = 0x1e9d44
-
 // ---------------------------------------------------------------------------
 // Campos escalares (height fields em ponto flutuante)
 // ---------------------------------------------------------------------------
@@ -60,83 +51,50 @@ interface Field {
   readonly data: Float32Array
 }
 
-function makeField(w: number, h: number): Field {
-  return { w, h, data: new Float32Array(w * h) }
-}
+export const makeField = (w: number, h = w): Field => ({ w, h, data: new Float32Array(w * h) })
 
-function smoothT(t: number): number {
-  return t * t * (3 - 2 * t)
-}
-
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v
-}
-
-/**
- * Ruído de valor tileável, acumulado no campo com amplitude `amp`.
- *
- * Este e os demais construtores pesados são geradores: `yield` a cada linha
- * permite ao driver cooperativo (`driveCooperatively`) fatiar o trabalho em
- * tarefas curtas, enquanto `drain` reproduz o comportamento síncrono original.
- */
-function* addValueNoise(f: Field, freq: number, amp: number, rng: () => number): Generator<void, void> {
-  const lattice = new Float32Array(freq * freq)
-  for (let i = 0; i < lattice.length; i++) lattice[i] = rng()
-
-  const { w, h, data } = f
+/** Ruído de valor tileável, somado ao campo com amplitude `amp`. */
+export async function addValueNoise({ w, h, data }: Field, freq: number, amp: number, rng: () => number): Promise<void> {
+  const lattice = Float32Array.from({ length: freq * freq }, rng)
   const column = new Uint32Array(w)
   const weight = new Float64Array(w)
   for (let x = 0; x < w; x++) {
     const fx = (x / w) * freq
     column[x] = Math.floor(fx)
-    weight[x] = smoothT(fx - column[x]!)
+    weight[x] = smooth01(fx - column[x]!)
   }
-  for (let y = 0; y < h; y++) {
-    if ((y & 31) === 0) yield
+  await eachRow(h, (y) => {
     const fy = (y / h) * freq
     const y0 = Math.floor(fy)
-    const y1 = (y0 + 1) % freq
-    const ty = smoothT(fy - y0)
+    const ty = smooth01(fy - y0)
     const lat0 = y0 * freq
-    const lat1 = y1 * freq
+    const lat1 = ((y0 + 1) % freq) * freq
     const row = y * w
     for (let x = 0; x < w; x++) {
       const x0 = column[x]!
       const x1 = x0 + 1 === freq ? 0 : x0 + 1
       const tx = weight[x]!
       const a = lattice[lat0 + x0]!
-      const b = lattice[lat0 + x1]!
       const c = lattice[lat1 + x0]!
-      const d = lattice[lat1 + x1]!
-      const top = a + (b - a) * tx
-      const bottom = c + (d - c) * tx
-      const i = row + x
-      data[i] = data[i]! + (top + (bottom - top) * ty) * amp
+      const top = a + (lattice[lat0 + x1]! - a) * tx
+      const bottom = c + (lattice[lat1 + x1]! - c) * tx
+      data[row + x]! += (top + (bottom - top) * ty) * amp
     }
-  }
+  })
 }
 
 /** fBm tileável, normalizado para ~[0, 1]. */
-function* fbmField(
-  w: number,
-  h: number,
-  baseFreq: number,
-  octaves: number,
-  gain: number,
-  rng: () => number,
-): Generator<void, Field> {
+async function fbmField(w: number, h: number, baseFreq: number, octaves: number, gain: number, rng: () => number): Promise<Field> {
   const f = makeField(w, h)
-  let freq = Math.max(2, Math.round(baseFreq))
   let amp = 1
   let total = 0
-  for (let o = 0; o < octaves; o++) {
-    if (freq > w) break
-    yield* addValueNoise(f, freq, amp, rng)
+  for (let octave = 0; octave < octaves; octave++) {
+    await addValueNoise(f, baseFreq << octave, amp, rng)
     total += amp
     amp *= gain
-    freq *= 2
   }
-  if (total > 0) scaleField(f, 1 / total)
+  const k = 1 / total
+  for (let i = 0; i < f.data.length; i++) f.data[i]! *= k
   return f
 }
 
@@ -144,7 +102,7 @@ function* fbmField(
  * Worley/celular tileável (distância F1 normalizada). Base do orange-peel:
  * células irregulares, não um padrão regular.
  */
-function* worleyField(size: number, cells: number, rng: () => number, jitter = 1): Generator<void, Field> {
+async function worleyField(size: number, cells: number, rng: () => number): Promise<Field> {
   // Tile the one-cell border once. Each pixel can now read three contiguous
   // triples without wrapping nine indices and distances in the inner loop.
   const stride = cells + 2
@@ -153,8 +111,8 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
   for (let y = 1; y <= cells; y++) {
     for (let x = 1; x <= cells; x++) {
       const i = y * stride + x
-      px[i] = Math.fround((x - 0.5 + (rng() - 0.5) * jitter) / cells)
-      py[i] = Math.fround((y - 0.5 + (rng() - 0.5) * jitter) / cells)
+      px[i] = Math.fround((x - 0.5 + (rng() - 0.5)) / cells)
+      py[i] = Math.fround((y - 0.5 + (rng() - 0.5)) / cells)
     }
   }
   for (let y = 0; y < stride; y++) {
@@ -169,17 +127,15 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
     }
   }
 
-  const f = makeField(size, size)
+  const f = makeField(size)
   const norm = cells / 1.15 // aproxima a distância máxima esperada
-  for (let y = 0; y < size; y++) {
-    if ((y & 31) === 0) yield
+  await eachRow(size, (y) => {
     const v = (y + 0.5) / size
-    const cy = Math.min(cells - 1, Math.floor(v * cells))
-    const outRow = y * size
+    const cy = Math.floor(v * cells)
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size
-      const cx = Math.min(cells - 1, Math.floor(u * cells))
-      let best = Number.POSITIVE_INFINITY
+      const cx = Math.floor(u * cells)
+      let best = Infinity
       for (let row = cy; row <= cy + 2; row++) {
         const start = row * stride + cx
         for (let i = start; i < start + 3; i++) {
@@ -189,281 +145,166 @@ function* worleyField(size: number, cells: number, rng: () => number, jitter = 1
           if (d2 < best) best = d2
         }
       }
-      f.data[outRow + x] = clamp01(Math.sqrt(best) * norm)
+      f.data[y * size + x] = clamp01(Math.sqrt(best) * norm)
     }
-  }
+  })
   return f
 }
 
-function scaleField(f: Field, k: number): void {
-  const { data } = f
-  for (let i = 0; i < data.length; i++) data[i] = (data[i] ?? 0) * k
-}
-
-function normalize01(f: Field): void {
-  const { data } = f
-  let lo = Number.POSITIVE_INFINITY
-  let hi = Number.NEGATIVE_INFINITY
+function normalize01({ data }: Field): void {
+  let lo = Infinity
+  let hi = -Infinity
   for (let i = 0; i < data.length; i++) {
-    const v = data[i] ?? 0
+    const v = data[i]!
     if (v < lo) lo = v
     if (v > hi) hi = v
   }
   const span = hi - lo
-  if (span <= 1e-8) return
-  for (let i = 0; i < data.length; i++) data[i] = ((data[i] ?? 0) - lo) / span
+  for (let i = 0; i < data.length; i++) data[i] = (data[i]! - lo) / span
 }
 
 /** Desfoque box separável com wrap — suaviza o campo antes do Sobel. */
-function* blurField(f: Field): Generator<void, void> {
-  const { w, h, data } = f
+async function blurField({ w, h, data }: Field): Promise<void> {
   const tmp = new Float32Array(data.length)
-  for (let y = 0; y < h; y++) {
-    if ((y & 31) === 0) yield
+  await eachRow(h, (y) => {
     const row = y * w
     for (let x = 0; x < w; x++) {
       const left = x === 0 ? w - 1 : x - 1
       const right = x + 1 === w ? 0 : x + 1
       tmp[row + x] = (data[row + left]! + data[row + x]! + data[row + right]!) / 3
     }
-  }
-  for (let y = 0; y < h; y++) {
-    if ((y & 31) === 0) yield
+  })
+  await eachRow(h, (y) => {
     const above = ((y + h - 1) % h) * w
     const below = ((y + 1) % h) * w
     const row = y * w
     for (let x = 0; x < w; x++) {
       data[row + x] = (tmp[above + x]! + tmp[row + x]! + tmp[below + x]!) / 3
     }
-  }
+  })
 }
 
 // ---------------------------------------------------------------------------
 // Emissores de textura
 // ---------------------------------------------------------------------------
 
-let defaultAnisotropy = 8
+let anisotropy = 1
 
-/**
- * Define a anisotropia aplicada a toda textura criada a partir daqui.
- * `Materials.ts` chama isto com o limite real do renderer.
- */
-export function setDefaultAnisotropy(value: number): void {
-  defaultAnisotropy = Math.max(1, Math.floor(value))
+export function setAnisotropy(value: number): void {
+  anisotropy = value
 }
 
-function finishTexture(
-  tex: THREE.Texture,
-  colorSpace: THREE.ColorSpace,
-  wrap: THREE.Wrapping,
-): void {
-  tex.colorSpace = colorSpace
-  tex.wrapS = wrap
-  tex.wrapT = wrap
-  tex.magFilter = THREE.LinearFilter
-  tex.minFilter = THREE.LinearMipmapLinearFilter
-  tex.generateMipmaps = true
-  tex.anisotropy = defaultAnisotropy
-  tex.needsUpdate = true
+/** Cópia com outra densidade de ladrilho. Divide a imagem com a original, também na GPU. */
+export function retile<T extends THREE.Texture>(texture: T, u: number, v = u): T {
+  const copy = texture.clone()
+  copy.repeat.set(u, v)
+  return copy
 }
 
-function makeDataTexture(
-  rgba: Uint8Array,
-  w: number,
-  h: number,
-  wrap: THREE.Wrapping,
-): THREE.DataTexture {
-  const tex = new THREE.DataTexture(rgba, w, h, THREE.RGBAFormat, THREE.UnsignedByteType)
-  // DataTexture nasce com flipY=false; as linhas já são escritas na ordem certa.
-  finishTexture(tex, THREE.NoColorSpace, wrap)
-  return tex
+function finish<T extends THREE.Texture>(texture: T, wrap: THREE.Wrapping): T {
+  texture.wrapS = texture.wrapT = wrap
+  texture.magFilter = THREE.LinearFilter
+  texture.minFilter = THREE.LinearMipmapLinearFilter
+  texture.generateMipmaps = true
+  texture.anisotropy = anisotropy
+  texture.needsUpdate = true
+  return texture
 }
 
 /**
- * Converte um height field em normal map tangente (convenção OpenGL, +Y para
- * cima). `flipRows` alinha o resultado a um CanvasTexture (que usa flipY=true).
+ * Decalques não repetem e saem de cabeça para baixo: `DataTexture` usa flipY=false, e o
+ * `CanvasTexture` que leva a arte usa flipY=true.
  */
-function* heightToNormalTexture(
-  f: Field,
-  strength: number,
-  wrap: THREE.Wrapping,
-  flipRows: boolean,
-): Generator<void, THREE.DataTexture> {
+export function dataTexture(rgba: Uint8Array, { w, h }: Field, decal = false): THREE.DataTexture {
+  return finish(new THREE.DataTexture(rgba, w, h), decal ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping)
+}
+
+/** Height field → normal map tangente (convenção OpenGL, +Y para cima). */
+async function normalTexture(f: Field, strength: number, decal = false): Promise<THREE.DataTexture> {
   const { w, h, data } = f
   const rgba = new Uint8Array(w * h * 4)
-  for (let y = 0; y < h; y++) {
-    if ((y & 31) === 0) yield
+  await eachRow(h, (y) => {
     const up = ((y - 1 + h) % h) * w
     const down = ((y + 1) % h) * w
     const row = y * w
-    const outRow = (flipRows ? h - 1 - y : y) * w
+    const outRow = (decal ? h - 1 - y : y) * w
     for (let x = 0; x < w; x++) {
-      const xl = x === 0 ? w - 1 : x - 1
-      const xr = x + 1 === w ? 0 : x + 1
-      const dx = (data[row + xr]! - data[row + xl]!) * 0.5 * strength
+      const left = x === 0 ? w - 1 : x - 1
+      const right = x + 1 === w ? 0 : x + 1
+      const dx = (data[row + right]! - data[row + left]!) * 0.5 * strength
       const dy = (data[down + x]! - data[up + x]!) * 0.5 * strength
       // N = normalize(-dh/du, -dh/dv, 1); v cresce para cima, linha cresce para baixo.
-      let nx = -dx
-      let ny = dy
-      const nz = 1
-      const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1)
-      nx *= inv
-      ny *= inv
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1)
       const o = (outRow + x) * 4
-      rgba[o] = Math.round((nx * 0.5 + 0.5) * 255)
-      rgba[o + 1] = Math.round((ny * 0.5 + 0.5) * 255)
-      rgba[o + 2] = Math.round((nz * inv * 0.5 + 0.5) * 255)
+      rgba[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255)
+      rgba[o + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255)
+      rgba[o + 2] = Math.round((inv * 0.5 + 0.5) * 255)
       rgba[o + 3] = 255
     }
-  }
-  return makeDataTexture(rgba, w, h, wrap)
+  })
+  return dataTexture(rgba, f, decal)
 }
 
-/** Campo escalar → textura cinza (R=G=B=valor). Serve para roughness/AO/metal. */
-function* grayTexture(f: Field, wrap: THREE.Wrapping, flipRows: boolean): Generator<void, THREE.DataTexture> {
+/** Campo escalar → textura cinza (R=G=B=valor). Serve para rugosidade e AO. */
+async function grayTexture(f: Field, decal = false): Promise<THREE.DataTexture> {
   const { w, h, data } = f
   const rgba = new Uint8Array(w * h * 4)
-  for (let y = 0; y < h; y++) {
-    if ((y & 31) === 0) yield
+  await eachRow(h, (y) => {
     const row = y * w
-    const outRow = (flipRows ? h - 1 - y : y) * w
+    const outRow = (decal ? h - 1 - y : y) * w
     for (let x = 0; x < w; x++) {
-      const v = Math.round(clamp01(data[row + x]!) * 255)
       const o = (outRow + x) * 4
-      rgba[o] = v
-      rgba[o + 1] = v
-      rgba[o + 2] = v
+      rgba[o] = rgba[o + 1] = rgba[o + 2] = Math.round(clamp01(data[row + x]!) * 255)
       rgba[o + 3] = 255
     }
-  }
-  return makeDataTexture(rgba, w, h, wrap)
+  })
+  return dataTexture(rgba, f, decal)
 }
-
-// ---------------------------------------------------------------------------
-// Cache — as texturas são caras de gerar e devem ser compartilhadas
-// ---------------------------------------------------------------------------
-
-const cache = new Map<string, unknown>()
-
-function disposeValue(value: unknown): void {
-  if (value instanceof THREE.Texture) {
-    value.dispose()
-    return
-  }
-  if (typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)) {
-    for (const v of Object.values(value as Record<string, unknown>)) disposeValue(v)
-  }
-}
-
-/**
- * Cache dos height fields intermediários. Vários geradores partem do mesmo
- * campo (o grão pebble custa ~200 ms a 1024²), então nunca recalculamos.
- */
-const fieldCache = new Map<string, Field>()
-
-function* memoField(key: string, build: () => Generator<void, Field>): Generator<void, Field> {
-  const hit = fieldCache.get(key)
-  if (hit !== undefined) return hit
-  const made = yield* build()
-  fieldCache.set(key, made)
-  return made
-}
-
-/**
- * Variante em gerador do `memo`: o mesmo cache, a mesma chave, mas o corpo pode
- * ser percorrido tanto por `drain` (síncrono) quanto por `driveCooperatively`
- * (pré-aquecimento fatiado). Quem chegar depois encontra o resultado pronto.
- */
-function* memoSteps<T>(key: string, build: () => Generator<void, T>): Generator<void, T> {
-  const hit = cache.get(key)
-  if (hit !== undefined) return hit as T
-  const made = yield* build()
-  cache.set(key, made)
-  return made
-}
-
-/**
- * Descarta os height fields intermediários. As superfícies prontas continuam no cache
- * de texturas; só uma superfície com spec inédita pagaria o recálculo dos campos.
- */
-export function releaseSurfaceFields(): void {
-  fieldCache.clear()
-}
-
-/** Bytes dos height fields intermediários ainda retidos (diagnóstico do harness). */
-export function retainedFieldBytes(): number {
-  let bytes = 0
-  for (const field of fieldCache.values()) bytes += field.data.byteLength
-  return bytes
-}
-
-/** Libera todas as texturas procedurais em cache. */
-export function disposeTextureCache(): void {
-  for (const value of cache.values()) disposeValue(value)
-  cache.clear()
-  fieldCache.clear()
-}
-
-// ---------------------------------------------------------------------------
-// Grão de pele-de-laranja (ABS injetado, anos 80)
-// ---------------------------------------------------------------------------
-
-/**
- * Height field do grão. Duas camadas Worley em escalas diferentes (células
- * irregulares) + fBm fino, para que o padrão nunca leia como regular.
- */
-function* pebbleHeightField(size: number, seed: number): Generator<void, Field> {
-  const rng = createRng(seed)
-  const coarse = yield* worleyField(size, Math.max(8, Math.round(size / 18)), rng, 1)
-  const fine = yield* worleyField(size, Math.max(12, Math.round(size / 11)), rng, 1)
-  const micro = yield* fbmField(size, size, 24, 4, 0.5, rng)
-
-  const f = makeField(size, size)
-  for (let i = 0; i < f.data.length; i++) {
-    const c = coarse.data[i] ?? 0
-    const d = fine.data[i] ?? 0
-    const m = micro.data[i] ?? 0
-    // smoothstep nas células achata os topos e arredonda os vales → casca de laranja
-    f.data[i] = 0.52 * smoothT(c) + 0.30 * smoothT(d) + 0.18 * m
-  }
-  yield* blurField(f)
-  normalize01(f)
-  return f
-}
-
-// ---------------------------------------------------------------------------
-// Microarranhões
-// ---------------------------------------------------------------------------
 
 function createCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (ctx === null) throw new Error('Não foi possível obter o contexto 2D do canvas.')
-  return { canvas, ctx }
+  return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true })! }
+}
+
+// ---------------------------------------------------------------------------
+// Superfícies dos plásticos
+// ---------------------------------------------------------------------------
+
+/** Lado dos mapas de plástico e metal, em texels. */
+const SIZE = 1024
+
+/**
+ * Grão de pele-de-laranja (ABS injetado, anos 80): duas camadas Worley em escalas diferentes
+ * (células irregulares) + fBm fino, para que o padrão nunca leia como regular.
+ */
+async function pebbleField(): Promise<Field> {
+  const rng = createRng(0x91f2a7)
+  const coarse = await worleyField(SIZE, 57, rng)
+  const fine = await worleyField(SIZE, 93, rng)
+  const micro = await fbmField(SIZE, SIZE, 24, 4, 0.5, rng)
+  const f = makeField(SIZE)
+  await eachRow(SIZE, (y) => {
+    for (let i = y * SIZE; i < (y + 1) * SIZE; i++) {
+      // smoothstep nas células achata os topos e arredonda os vales → casca de laranja
+      f.data[i] = 0.52 * smooth01(coarse.data[i]!) + 0.3 * smooth01(fine.data[i]!) + 0.18 * micro.data[i]!
+    }
+  })
+  await blurField(f)
+  normalize01(f)
+  return f
 }
 
 /** Campo de arranhões (0 = intacto, 1 = sulco). Desenhado com wrap nos 8 vizinhos. */
-function* scratchHeightField(size: number, density: number): Generator<void, Field> {
-  const { canvas, ctx } = createCanvas(size, size)
-  ctx.fillStyle = '#000000'
-  ctx.fillRect(0, 0, size, size)
+async function scratchField(density: number): Promise<Field> {
+  const { canvas, ctx } = createCanvas(SIZE, SIZE)
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, SIZE, SIZE)
   ctx.lineCap = 'round'
+  const rng = createRng(0x7d31c9)
 
-  const rng = createRng(SEED_SCRATCH)
-  const scale = size / 1024
-  const count = Math.max(0, Math.round(520 * density * scale))
-  const offsets = [-size, 0, size]
-
-  const stroke = (
-    x: number,
-    y: number,
-    angle: number,
-    length: number,
-    width: number,
-    alpha: number,
-  ): void => {
+  const stroke = (x: number, y: number, angle: number, length: number, width: number, alpha: number): void => {
     ctx.lineWidth = width
     ctx.strokeStyle = `rgba(255,255,255,${alpha.toFixed(3)})`
     const dx = Math.cos(angle) * length
@@ -475,14 +316,10 @@ function* scratchHeightField(size: number, density: number): Generator<void, Fie
     const ex = x + dx
     const ey = y + dy
     const margin = width + 4
-    const minX = Math.min(x, cpx, ex) - margin
-    const maxX = Math.max(x, cpx, ex) + margin
-    const minY = Math.min(y, cpy, ey) - margin
-    const maxY = Math.max(y, cpy, ey) + margin
-    for (const ox of offsets) {
-      if (maxX + ox < 0 || minX + ox > size) continue
-      for (const oy of offsets) {
-        if (maxY + oy < 0 || minY + oy > size) continue
+    for (const ox of [-SIZE, 0, SIZE]) {
+      if (Math.max(x, cpx, ex) + margin + ox < 0 || Math.min(x, cpx, ex) - margin + ox > SIZE) continue
+      for (const oy of [-SIZE, 0, SIZE]) {
+        if (Math.max(y, cpy, ey) + margin + oy < 0 || Math.min(y, cpy, ey) - margin + oy > SIZE) continue
         ctx.beginPath()
         ctx.moveTo(x + ox, y + oy)
         ctx.quadraticCurveTo(cpx + ox, cpy + oy, ex + ox, ey + oy)
@@ -492,124 +329,148 @@ function* scratchHeightField(size: number, density: number): Generator<void, Fie
   }
 
   // Banda direcional dominante (sentido do pano de limpeza) + rebeldes.
-  for (let i = 0; i < count; i++) {
-    if (i % 32 === 0) yield
-    const rogue = rng() < 0.14
-    const angle = rogue ? rng() * Math.PI : (rng() - 0.5) * 0.34
+  for (let i = Math.round(520 * density); i > 0; i--) {
+    if (i % 32 === 0) await breathe()
+    const angle = rng() < 0.14 ? rng() * Math.PI : (rng() - 0.5) * 0.34
     const t = rng()
-    stroke(
-      rng() * size,
-      rng() * size,
-      angle,
-      size * (0.015 + t * t * t * 0.42),
-      (0.5 + rng() * 1.1) * scale,
-      0.05 + rng() * 0.26,
-    )
+    stroke(rng() * SIZE, rng() * SIZE, angle, SIZE * (0.015 + t * t * t * 0.42), 0.5 + rng() * 1.1, 0.05 + rng() * 0.26)
   }
   // Poucos riscos profundos, bem visíveis em ângulo rasante.
-  const deep = Math.max(1, Math.round(9 * density * scale))
-  for (let i = 0; i < deep; i++) {
-    stroke(
-      rng() * size,
-      rng() * size,
-      (rng() - 0.5) * 0.5,
-      size * (0.18 + rng() * 0.5),
-      (0.9 + rng() * 1.4) * scale,
-      0.45 + rng() * 0.4,
-    )
+  for (let i = Math.round(9 * density); i > 0; i--) {
+    stroke(rng() * SIZE, rng() * SIZE, (rng() - 0.5) * 0.5, SIZE * (0.18 + rng() * 0.5), 0.9 + rng() * 1.4, 0.45 + rng() * 0.4)
   }
 
-  const img = ctx.getImageData(0, 0, size, size).data
-  const f = makeField(size, size)
-  for (let i = 0; i < f.data.length; i++) f.data[i] = (img[i * 4] ?? 0) / 255
-  canvas.width = 0
-  canvas.height = 0
+  const { data } = ctx.getImageData(0, 0, SIZE, SIZE)
+  const f = makeField(SIZE)
+  for (let i = 0; i < f.data.length; i++) f.data[i] = data[i * 4]! / 255
+  // Devolve a memória já: o Safari limita a soma dos canvas vivos.
+  canvas.width = canvas.height = 0
   return f
 }
 
-/** Normal + rugosidade dos microarranhões. */
-export interface ScratchMaps {
-  /** Sulcos rasos — visíveis apenas em ângulo rasante. */
-  readonly normalMap: THREE.DataTexture
-  /** Multiplicador: o sulco é polido, então a rugosidade cai dentro dele. */
-  readonly roughnessMap: THREE.DataTexture
-}
-
-/**
- * Arranhões finos e direcionais para as superfícies superiores.
- * @param density 0 = nenhum, 1 = uso pesado de 40 anos
- */
-export function microScratches(size = 1024, density = 0.5): ScratchMaps {
-  return drain(microScratchesSteps(size, density))
-}
-
-/** Variante cooperativa de {@link microScratches} — mesmo cache, mesmas chaves. */
-export function microScratchesAsync(size = 1024, density = 0.5): Promise<ScratchMaps> {
-  return driveCooperatively(microScratchesSteps(size, density))
-}
-
-function* microScratchesSteps(size: number, density: number): Generator<void, ScratchMaps> {
-  return yield* memoSteps(`scratch:${size}:${density}`, function* () {
-    const f = yield* scratchHeightField(size, density)
-    // Sulco = altura negativa.
-    const height = makeField(size, size)
-    for (let i = 0; i < height.data.length; i++) height.data[i] = -(f.data[i] ?? 0)
-    const rough = makeField(size, size)
-    for (let i = 0; i < rough.data.length; i++) rough.data[i] = 1 - (f.data[i] ?? 0) * 0.45
-    return {
-      normalMap: yield* heightToNormalTexture(height, 1.6, THREE.RepeatWrapping, false),
-      roughnessMap: yield* grayTexture(rough, THREE.RepeatWrapping, false),
+/** Poeira assentada: manchas macias em escala grande + salpico fino. */
+async function dustField(size: number, seed: number, exponent: number): Promise<Field> {
+  const rng = createRng(seed)
+  const clouds = await fbmField(size, size, 4, 5, 0.55, rng)
+  const speck = await worleyField(size, size / 8, rng)
+  const f = makeField(size)
+  await eachRow(size, (y) => {
+    for (let i = y * size; i < (y + 1) * size; i++) {
+      const c = clouds.data[i]!
+      // grãozinhos: só o núcleo das células vira partícula
+      const g = 1 - smooth01(speck.data[i]! * 1.6)
+      f.data[i] = clamp01(Math.pow(c, exponent) * 0.82 + g * 0.28 * c)
     }
   })
+  normalize01(f)
+  return f
 }
 
-// ---------------------------------------------------------------------------
-// Poeira
-// ---------------------------------------------------------------------------
+/** Variação larga da rugosidade. */
+async function blotchField(): Promise<Field> {
+  const rng = createRng(0x2c5be1)
+  const blotch = await fbmField(SIZE, SIZE, 3, 4, 0.5, rng)
+  const mid = await fbmField(SIZE, SIZE, 11, 3, 0.5, rng)
+  const f = makeField(SIZE)
+  await eachRow(SIZE, (y) => {
+    for (let i = y * SIZE; i < (y + 1) * SIZE; i++) f.data[i] = Math.pow(0.72 * blotch.data[i]! + 0.28 * mid.data[i]!, 1.35)
+  })
+  normalize01(f)
+  return f
+}
+
+/** Os mapas de um plástico, prontos para um `MeshPhysicalMaterial`. */
+export interface SurfaceMaps {
+  readonly normalMap: THREE.DataTexture
+  /** O three lê a rugosidade no canal G e a oclusão no R: uma imagem só serve às duas. */
+  readonly roughnessMap: THREE.DataTexture
+  readonly aoMap: THREE.DataTexture
+}
+
+export interface SurfaceSpec {
+  /** Multiplicador do relevo do grão. */
+  readonly grain: number
+  /** 0..1 — quantidade de microarranhões. */
+  readonly scratches: number
+  /** 0..1 — quanta poeira/sujeira entra na rugosidade e na oclusão. */
+  readonly dust: number
+  /** Menor multiplicador da rugosidade. O maior é 1. */
+  readonly smoothest: number
+}
+
+/** Quantiza um valor de 0 a 1 como os campos `Float32Array` das outras texturas. */
+const toByte = (value: number): number => Math.round(clamp01(Math.fround(value)) * 255)
+
+/**
+ * Compõe grão + arranhões + poeira nos mapas de cada plástico. Compor os campos
+ * *antes* do Sobel evita empilhar samplers e mantém o custo de GPU baixo,
+ * além de dar um normal fisicamente coerente (um único height field).
+ */
+export async function surfaceMaps<K extends string>(specs: Record<K, SurfaceSpec>): Promise<Record<K, SurfaceMaps>> {
+  const pebble = await pebbleField()
+  const dirt = await dustField(SIZE, DUST_SEED, 1.7)
+  const blotch = await blotchField()
+  // Segunda oitava, ~5× mais fina que o grão pebble e **exclusiva da rugosidade**. Na escala de
+  // tiling usada pelo gabinete (um tile a cada 10 mm) ela fica em torno de 0.03 mm: sub-pixel em
+  // qualquer enquadramento realista, portanto entra como quebra de brilho e nunca como normal — é
+  // isso que dá o lustro macio e desigual do ABS real, sem aliasing especular. 9 px por célula é
+  // o piso: abaixo disso a grade de amostragem quantiza a distância Worley e o padrão deixa de
+  // ser celular para virar uma treliça de losangos visível.
+  const micro = await worleyField(SIZE, 114, createRng(0x2c5be1 ^ 0x5a5a5a))
+
+  const maps: Partial<Record<K, SurfaceMaps>> = {}
+  for (const name in specs) {
+    const { grain, scratches, dust, smoothest } = specs[name]
+    const scratch = await scratchField(scratches)
+    const height = makeField(SIZE)
+    const response = new Uint8Array(SIZE * SIZE * 4)
+    await eachRow(SIZE, (y) => {
+      for (let i = y * SIZE; i < (y + 1) * SIZE; i++) {
+        const s = scratch.data[i]!
+        const d = dirt.data[i]! * dust
+        height.data[i] = pebble.data[i]! * grain - s * 0.14
+        // Base manchada, sulco polido (cai), poeira fosca (sobe) — depois recortada
+        // na faixa multiplicativa para que o pico continue igual ao do material.
+        const base = smoothest + (1 - smoothest) * blotch.data[i]!
+        const fine = 0.94 + 0.06 * micro.data[i]!
+        response[i * 4] = toByte(1 - d * 0.22)
+        response[i * 4 + 1] = toByte(base * fine * (1 - s * 0.42) * (1 + d * 0.14))
+      }
+    })
+    const responseMap = dataTexture(response, height)
+    maps[name] = { normalMap: await normalTexture(height, 6.5), roughnessMap: responseMap, aoMap: responseMap }
+  }
+  return maps as Record<K, SurfaceMaps>
+}
+
+/** Arranhões finos e direcionais para o metal. O sulco é raso e polido: a rugosidade cai nele. */
+export async function scratchMaps(): Promise<Pick<SurfaceMaps, 'normalMap' | 'roughnessMap'>> {
+  const { data } = await scratchField(0.7)
+  const height = makeField(SIZE)
+  const rough = makeField(SIZE)
+  for (let i = 0; i < data.length; i++) {
+    height.data[i] = -data[i]!
+    rough.data[i] = 1 - data[i]! * 0.45
+  }
+  return { normalMap: await normalTexture(height, 1.6), roughnessMap: await grayTexture(rough) }
+}
+
+const DUST_SEED = 0x4ab6f3
 
 export interface DustOptions {
-  /** Concentração das manchas. 0.5 = padrão. */
-  readonly coverage?: number
-  /**
-   * Faixa de saída `[valorSemPoeira, valorComPoeira]`. O padrão `[0, 1]` devolve
-   * densidade de poeira. Passar `[1, 0.88]` devolve um mapa de oclusão pronto
-   * para `aoMap` (invertido, sujeira escurece a luz indireta).
-   */
-  readonly range?: readonly [number, number]
+  readonly size?: number
+  /** Concentração das manchas, 0..1. */
+  readonly coverage: number
+  /** Valor onde não há poeira. Onde ela é mais densa o valor é 1. */
+  readonly clean: number
   readonly seed?: number
 }
 
-/** Poeira assentada: manchas macias em escala grande + salpico fino. */
-export function dustAccumulation(size = 1024, opts: DustOptions = {}): THREE.DataTexture {
-  return drain(dustAccumulationSteps(size, opts))
-}
-
-/** Variante cooperativa de {@link dustAccumulation} — mesmo cache, mesmas chaves. */
-export function dustAccumulationAsync(size = 1024, opts: DustOptions = {}): Promise<THREE.DataTexture> {
-  return driveCooperatively(dustAccumulationSteps(size, opts))
-}
-
-function* dustAccumulationSteps(size: number, opts: DustOptions): Generator<void, THREE.DataTexture> {
-  const coverage = opts.coverage ?? 0.5
-  const lo = opts.range?.[0] ?? 0
-  const hi = opts.range?.[1] ?? 1
-  const seed = opts.seed ?? SEED_DUST
-  return yield* memoSteps(`dust:${size}:${coverage}:${lo}:${hi}:${seed}`, function* () {
-    const rng = createRng(seed)
-    const clouds = yield* fbmField(size, size, 4, 5, 0.55, rng)
-    const speck = yield* worleyField(size, Math.max(16, Math.round(size / 8)), rng, 1)
-    const f = makeField(size, size)
-    for (let i = 0; i < f.data.length; i++) {
-      const c = clouds.data[i] ?? 0
-      // grãozinhos: só o núcleo das células vira partícula
-      const g = 1 - smoothT(clamp01((speck.data[i] ?? 0) * 1.6))
-      f.data[i] = clamp01(Math.pow(c, 2.1 - coverage) * 0.82 + g * 0.28 * c)
-    }
-    normalize01(f)
-    yield* blurField(f)
-    for (let i = 0; i < f.data.length; i++) f.data[i] = lo + (hi - lo) * clamp01(f.data[i] ?? 0)
-    return yield* grayTexture(f, THREE.RepeatWrapping, false)
-  })
+export async function dustMap({ size = 512, coverage, clean, seed = DUST_SEED }: DustOptions): Promise<THREE.DataTexture> {
+  const f = await dustField(size, seed, 2.1 - coverage)
+  await blurField(f)
+  for (let i = 0; i < f.data.length; i++) f.data[i] = clean + (1 - clean) * f.data[i]!
+  return grayTexture(f)
 }
 
 // ---------------------------------------------------------------------------
@@ -627,235 +488,56 @@ export interface DecalMaps {
   readonly roughnessMap: THREE.DataTexture
 }
 
-/** Callback de desenho. Coordenadas em px do canvas, origem no canto superior esquerdo. */
+/** Coordenadas em px do canvas, origem no canto superior esquerdo. */
 export type DecalDraw = (ctx: CanvasRenderingContext2D, width: number, height: number) => void
 
-export interface SilkscreenOptions {
-  readonly width?: number
-  readonly height?: number
+export interface DecalOptions {
+  readonly width: number
+  readonly height: number
   /** Cor da tinta. Serigrafia branca real nunca é branco puro. */
-  readonly ink?: string
+  readonly ink: string
   /** Força do relevo da tinta no normal map. */
-  readonly relief?: number
+  readonly relief: number
   /** 0 = impressão perfeita, 1 = muito gasta/falhada. */
-  readonly wear?: number
+  readonly wear: number
   /** Quanto a tinta reduz a rugosidade do substrato (0..1). */
-  readonly gloss?: number
+  readonly gloss: number
   readonly seed?: number
-  /** Se informado, o resultado é memoizado sob esta chave. */
-  readonly cacheKey?: string
 }
 
-const DEFAULT_INK = '#EAE7DF'
+/** Renderiza a arte de serigrafia. `draw` recebe um contexto já com a cor da tinta. */
+export async function silkscreenDecal(
+  draw: DecalDraw,
+  { width: w, height: h, ink, relief, wear, gloss, seed = 0x1e9d44 }: DecalOptions,
+): Promise<DecalMaps> {
+  const { canvas, ctx } = createCanvas(w, h)
+  ctx.fillStyle = ctx.strokeStyle = ink
+  ctx.lineJoin = ctx.lineCap = 'round'
+  ctx.textAlign = 'left'
+  draw(ctx, w, h)
+  await breathe()
 
-function* decalMapsFromCanvas(
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-  wear: number,
-  relief: number,
-  gloss: number,
-  seed: number,
-): Generator<void, DecalMaps> {
-  const w = canvas.width
-  const h = canvas.height
   const image = ctx.getImageData(0, 0, w, h)
-  const px = image.data
-
-  if (wear > 0) {
-    const rng = createRng(seed)
-    const grain = yield* fbmField(w, h, Math.max(8, Math.round(w / 12)), 3, 0.55, rng)
-    normalize01(grain)
-    for (let i = 0; i < w * h; i++) {
-      const a = px[i * 4 + 3] ?? 0
-      if (a === 0) continue
-      const n = grain.data[i] ?? 0
-      // Falhas do tampo de impressão: bordas comem primeiro, com micro-furos.
-      const eaten = 1 - wear * (1 - n) * (1 - n) * 1.6
-      px[i * 4 + 3] = Math.max(0, Math.round(a * clamp01(eaten)))
-    }
-  }
-  ctx.putImageData(image, 0, 0)
-
+  const grain = await fbmField(w, h, Math.max(8, Math.round(w / 12)), 3, 0.55, createRng(seed))
+  normalize01(grain)
   const height = makeField(w, h)
   const rough = makeField(w, h)
   for (let i = 0; i < w * h; i++) {
-    const a = (px[i * 4 + 3] ?? 0) / 255
-    height.data[i] = a
-    rough.data[i] = 1 - a * gloss
+    // Falhas do tampo de impressão: bordas comem primeiro, com micro-furos.
+    const n = 1 - grain.data[i]!
+    const alpha = Math.round(image.data[i * 4 + 3]! * clamp01(1 - wear * n * n * 1.6))
+    image.data[i * 4 + 3] = alpha
+    height.data[i] = alpha / 255
+    rough.data[i] = 1 - (alpha / 255) * gloss
   }
-  if (Math.min(w, h) >= 512) yield* blurField(height)
+  ctx.putImageData(image, 0, 0)
+  if (Math.min(w, h) >= 512) await blurField(height)
 
-  const map = new THREE.CanvasTexture(canvas)
-  finishTexture(map, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping)
-
+  const map = finish(new THREE.CanvasTexture(canvas), THREE.ClampToEdgeWrapping)
+  map.colorSpace = THREE.SRGBColorSpace
   return {
     map,
-    // flipRows=true: DataTexture usa flipY=false, CanvasTexture usa flipY=true.
-    normalMap: yield* heightToNormalTexture(height, relief, THREE.ClampToEdgeWrapping, true),
-    roughnessMap: yield* grayTexture(rough, THREE.ClampToEdgeWrapping, true),
+    normalMap: await normalTexture(height, relief, true),
+    roughnessMap: await grayTexture(rough, true),
   }
-}
-
-/**
- * Renderiza arte de serigrafia branca e devolve `{map, normalMap, roughnessMap}`.
- * O callback recebe um contexto já configurado com a cor da tinta.
- */
-export function silkscreenDecal(draw: DecalDraw, opts: SilkscreenOptions = {}): DecalMaps {
-  return drain(silkscreenDecalSteps(draw, opts))
-}
-
-/** Variante cooperativa de {@link silkscreenDecal} — mesmo cache, mesmas chaves. */
-export function silkscreenDecalAsync(draw: DecalDraw, opts: SilkscreenOptions = {}): Promise<DecalMaps> {
-  return driveCooperatively(silkscreenDecalSteps(draw, opts))
-}
-
-function* silkscreenDecalSteps(draw: DecalDraw, opts: SilkscreenOptions): Generator<void, DecalMaps> {
-  const w = opts.width ?? 1024
-  const h = opts.height ?? opts.width ?? 1024
-  const ink = opts.ink ?? DEFAULT_INK
-  const wear = opts.wear ?? 0.18
-  const relief = opts.relief ?? 3.2
-  const gloss = opts.gloss ?? 0.45
-  const seed = opts.seed ?? SEED_WEAR
-
-  function* build(): Generator<void, DecalMaps> {
-    const { canvas, ctx } = createCanvas(w, h)
-    ctx.clearRect(0, 0, w, h)
-    ctx.fillStyle = ink
-    ctx.strokeStyle = ink
-    ctx.lineJoin = 'round'
-    ctx.lineCap = 'round'
-    ctx.textBaseline = 'alphabetic'
-    ctx.textAlign = 'left'
-    ctx.font = `${Math.round(h * 0.06)}px "Helvetica Neue", Helvetica, Arial, sans-serif`
-    draw(ctx, w, h)
-    yield
-    return yield* decalMapsFromCanvas(canvas, ctx, wear, relief, gloss, seed)
-  }
-
-  const key = opts.cacheKey
-  if (key === undefined) return yield* build()
-  return yield* memoSteps(`silk:${key}:${w}x${h}:${ink}:${wear}:${relief}:${gloss}:${seed}`, build)
-}
-
-// ---------------------------------------------------------------------------
-// Conjunto composto de superfície (o que os materiais realmente usam)
-// ---------------------------------------------------------------------------
-
-/** Trio pronto para plugar num `MeshPhysicalMaterial`. */
-export interface SurfaceMaps {
-  readonly normalMap: THREE.DataTexture
-  readonly roughnessMap: THREE.DataTexture
-  readonly aoMap: THREE.DataTexture
-}
-
-export interface SurfaceOptions {
-  readonly size?: number
-  /** Multiplicador do relevo do grão pebble. */
-  readonly grain?: number
-  /** 0..1 — quantidade de microarranhões. */
-  readonly scratchDensity?: number
-  /** 0..1 — quanta poeira/sujeira entra na rugosidade e na oclusão. */
-  readonly dust?: number
-  /** Faixa multiplicativa da rugosidade (padrão `[0.78, 1]`). */
-  readonly roughnessRange?: readonly [number, number]
-}
-
-/**
- * Compõe grão + arranhões + poeira num único trio de mapas. Compor os campos
- * *antes* do Sobel evita empilhar samplers e mantém o custo de GPU baixo,
- * além de dar um normal fisicamente coerente (um único height field).
- */
-export function caseSurfaceMaps(opts: SurfaceOptions = {}): SurfaceMaps {
-  return drain(caseSurfaceMapsSteps(opts))
-}
-
-/**
- * Variante cooperativa de {@link caseSurfaceMaps}: gera os mesmos mapas, nas
- * mesmas chaves de cache, mas fatiada em tarefas curtas. É o coração do
- * pré-aquecimento do boot — quem chamar a versão síncrona depois acha tudo
- * pronto e não paga nada.
- */
-export function caseSurfaceMapsAsync(opts: SurfaceOptions = {}): Promise<SurfaceMaps> {
-  return driveCooperatively(caseSurfaceMapsSteps(opts))
-}
-
-function* caseSurfaceMapsSteps(opts: SurfaceOptions): Generator<void, SurfaceMaps> {
-  const size = opts.size ?? 1024
-  const grain = opts.grain ?? 1
-  const scratchDensity = opts.scratchDensity ?? 0.55
-  const dust = opts.dust ?? 0.5
-  const rLo = opts.roughnessRange?.[0] ?? 0.78
-  const rHi = opts.roughnessRange?.[1] ?? 1
-
-  return yield* memoSteps(`surface:${size}:${grain}:${scratchDensity}:${dust}:${rLo}:${rHi}`, function* () {
-    const pebble = yield* memoField(`pebbleH:${size}`, () => pebbleHeightField(size, SEED_PEBBLE))
-    const scratch = yield* memoField(`scratchH:${size}:${scratchDensity}`, () =>
-      scratchHeightField(size, scratchDensity),
-    )
-    const dirt = yield* memoField(`dustH:${size}`, function* () {
-      const rng = createRng(SEED_DUST)
-      const clouds = yield* fbmField(size, size, 4, 5, 0.55, rng)
-      const speck = yield* worleyField(size, Math.max(16, Math.round(size / 8)), rng, 1)
-      const f = makeField(size, size)
-      for (let i = 0; i < f.data.length; i++) {
-        const c = clouds.data[i] ?? 0
-        const g = 1 - smoothT(clamp01((speck.data[i] ?? 0) * 1.6))
-        f.data[i] = clamp01(Math.pow(c, 1.7) * 0.82 + g * 0.28 * c)
-      }
-      normalize01(f)
-      return f
-    })
-    const variation = yield* memoField(`roughV:${size}`, function* () {
-      const rng = createRng(SEED_ROUGH)
-      const blotch = yield* fbmField(size, size, 3, 4, 0.5, rng)
-      const mid = yield* fbmField(size, size, 11, 3, 0.5, rng)
-      const f = makeField(size, size)
-      for (let i = 0; i < f.data.length; i++) {
-        const b = blotch.data[i] ?? 0
-        const m = mid.data[i] ?? 0
-        f.data[i] = Math.pow(clamp01(0.72 * b + 0.28 * m), 1.35)
-      }
-      normalize01(f)
-      return f
-    })
-
-    /**
-     * Segunda oitava, ~5× mais fina que o grão pebble e **exclusiva da
-     * rugosidade**. Na escala de tiling usada pelo gabinete (um tile a cada
-     * 10 mm) esta oitava fica em torno de 0.03 mm: sub-pixel em qualquer
-     * enquadramento realista, portanto entra como quebra de brilho e nunca
-     * como normal — é isso que dá o lustro macio e desigual do ABS real, sem
-     * aliasing especular.
-     */
-    const micro = yield* memoField(`microRoughH:${size}`, function* () {
-      const rng = createRng(SEED_ROUGH ^ 0x5a5a5a)
-      // 9 px per cell is the floor: below that the Worley distance field is so
-      // heavily quantised by the sampling grid that it stops being cellular and
-      // starts being a visible diamond lattice.
-      return yield* worleyField(size, Math.max(48, Math.round(size / 9)), rng, 1)
-    })
-
-    const n = size * size
-    const height = makeField(size, size)
-    const rough = makeField(size, size)
-    const ao = makeField(size, size)
-    for (let i = 0; i < n; i++) {
-      const s = scratch.data[i] ?? 0
-      const d = (dirt.data[i] ?? 0) * dust
-      height.data[i] = (pebble.data[i] ?? 0) * grain - s * 0.14
-      // Base manchada, sulco polido (cai), poeira fosca (sobe) — depois recortada
-      // na faixa multiplicativa para que o pico continue igual ao do material.
-      const base = rLo + (rHi - rLo) * (variation.data[i] ?? 0)
-      const fine = 0.94 + 0.06 * (micro.data[i] ?? 0)
-      rough.data[i] = clamp01(base * fine * (1 - s * 0.42) * (1 + d * 0.14))
-      ao.data[i] = clamp01(1 - d * 0.22)
-    }
-
-    return {
-      normalMap: yield* heightToNormalTexture(height, 6.5, THREE.RepeatWrapping, false),
-      roughnessMap: yield* grayTexture(rough, THREE.RepeatWrapping, false),
-      aoMap: yield* grayTexture(ao, THREE.RepeatWrapping, false),
-    }
-  })
 }

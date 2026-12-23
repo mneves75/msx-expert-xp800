@@ -1,25 +1,6 @@
-import {
-  Color,
-  DataTexture,
-  HalfFloatType,
-  LinearFilter,
-  NearestFilter,
-  NoColorSpace,
-  RGBAFormat,
-  Vector2,
-  WebGLRenderTarget,
-  type ShaderMaterial,
-  type WebGLRenderer,
-} from 'three'
-import { makePassMaterial, type FullscreenBlit, type PipelinePass } from './fullscreen'
+import { DataTexture, LinearFilter, type IUniform } from 'three'
+import type { Compositor, Pass } from './Compositor'
 import { buildSmaaAreaData, buildSmaaSearchData } from './smaaTables'
-
-export enum SMAAPreset {
-  LOW = 0,
-  MEDIUM = 1,
-  HIGH = 2,
-  ULTRA = 3,
-}
 
 const EDGE_VERT = /* glsl */ `
 uniform vec2 texelSize;
@@ -61,7 +42,10 @@ void main() {
   t = abs(c - texture2D(inputBuffer, vUv1).rgb);
   delta.y = max(max(t.r, t.g), t.b);
   vec2 edges = step(threshold, delta.xy);
-  if (dot(edges, vec2(1.0)) == 0.0) { discard; }
+  if (dot(edges, vec2(1.0)) == 0.0) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
   t = abs(c - texture2D(inputBuffer, vUv2).rgb);
   delta.z = max(max(t.r, t.g), t.b);
   t = abs(c - texture2D(inputBuffer, vUv3).rgb);
@@ -367,9 +351,7 @@ void main() {
     color += blendingWeight.y * texture2D(inputBuffer, blendingCoord.zw);
   }
   gl_FragColor = color;
-#ifdef ENCODE_OUTPUT
   #include <colorspace_fragment>
-#endif
 }
 `
 
@@ -428,9 +410,7 @@ void main() {
   float lumaRange = lumaMax - lumaMin;
   if (lumaRange < max(EDGE_THRESHOLD_MIN, lumaMax * EDGE_THRESHOLD_MAX)) {
     gl_FragColor = inputColor;
-#ifdef ENCODE_OUTPUT
     #include <colorspace_fragment>
-#endif
     return;
   }
   float lumaDownLeft = luminance(texture2D(inputBuffer, vUvDownLeft).rgb);
@@ -499,247 +479,74 @@ void main() {
   if (isHorizontal) finalUv.y += finalOffset * stepLength;
   else finalUv.x += finalOffset * stepLength;
   gl_FragColor = texture2D(inputBuffer, finalUv);
-#ifdef ENCODE_OUTPUT
   #include <colorspace_fragment>
-#endif
 }
 `
 
-export interface SMAAHandle {
-  readonly edgeDetectionMaterial: { edgeDetectionThreshold: number }
-  applyPreset(preset: SMAAPreset): void
-}
-
-export interface FXAAHandle {
-  readonly kind: 'fxaa'
-}
-
-interface PresetConfig {
-  readonly threshold: number
+export interface SmaaSettings {
+  readonly edgeThreshold: number
   readonly searchSteps: number
-  readonly diagSteps: number
+  /** 0 leaves diagonals out. */
+  readonly diagonalSteps: number
+  /** 0 leaves corners out. */
   readonly cornerRounding: number
-  readonly diag: boolean
-  readonly corner: boolean
 }
 
-const PRESETS: Record<SMAAPreset, PresetConfig> = {
-  [SMAAPreset.LOW]: { threshold: 0.15, searchSteps: 4, diagSteps: 0, cornerRounding: 0, diag: false, corner: false },
-  [SMAAPreset.MEDIUM]: { threshold: 0.1, searchSteps: 8, diagSteps: 0, cornerRounding: 0, diag: false, corner: false },
-  [SMAAPreset.HIGH]: { threshold: 0.1, searchSteps: 16, diagSteps: 8, cornerRounding: 25, diag: true, corner: true },
-  [SMAAPreset.ULTRA]: { threshold: 0.05, searchSteps: 32, diagSteps: 16, cornerRounding: 25, diag: true, corner: true },
+/** The lookup tables, as uniforms. They take a while to generate, so make them once. */
+export function createSmaaTables(): Record<string, IUniform> {
+  const area = new DataTexture(buildSmaaAreaData(), 160, 560)
+  area.minFilter = area.magFilter = LinearFilter
+  area.needsUpdate = true
+  const search = new DataTexture(buildSmaaSearchData(), 64, 16)
+  search.flipY = true
+  search.needsUpdate = true
+  return { areaTexture: { value: area }, searchTexture: { value: search } }
 }
 
-function makeLookupTexture(data: Uint8Array, width: number, height: number, linear: boolean, flipY: boolean): DataTexture {
-  const tex = new DataTexture(data, width, height, RGBAFormat)
-  tex.colorSpace = NoColorSpace
-  tex.magFilter = linear ? LinearFilter : NearestFilter
-  tex.minFilter = linear ? LinearFilter : NearestFilter
-  tex.generateMipmaps = false
-  tex.flipY = flipY
-  tex.needsUpdate = true
-  return tex
-}
-
-function buildWeightsDefines(cfg: PresetConfig): Record<string, string> {
-  const defines: Record<string, string> = {
-    MAX_SEARCH_STEPS_INT: String(cfg.searchSteps),
-    MAX_SEARCH_STEPS_FLOAT: `${cfg.searchSteps}.0`,
-    MAX_SEARCH_STEPS_DIAG_INT: String(cfg.diagSteps),
-    MAX_SEARCH_STEPS_DIAG_FLOAT: `${cfg.diagSteps}.0`,
-    CORNER_ROUNDING: String(cfg.cornerRounding),
-    CORNER_ROUNDING_NORM: String(cfg.cornerRounding / 100),
+/** SMAA 1x. Unlike the other passes it draws to the canvas, and `output` holds its edges. */
+export function createSmaaPass(
+  compositor: Compositor,
+  tables: Record<string, IUniform>,
+  { edgeThreshold, searchSteps, diagonalSteps, cornerRounding }: SmaaSettings,
+): Pass {
+  const weightMap = compositor.target()
+  const edges = compositor.material(EDGE_VERT, EDGE_FRAG, { edgeThreshold: { value: edgeThreshold } })
+  const weights = compositor.material(WEIGHTS_VERT, WEIGHTS_FRAG, tables)
+  weights.defines = {
+    MAX_SEARCH_STEPS_INT: `${searchSteps}`,
+    MAX_SEARCH_STEPS_FLOAT: `${searchSteps}.0`,
+    MAX_SEARCH_STEPS_DIAG_INT: `${diagonalSteps}`,
+    MAX_SEARCH_STEPS_DIAG_FLOAT: `${diagonalSteps}.0`,
+    CORNER_ROUNDING: `${cornerRounding}`,
+    CORNER_ROUNDING_NORM: `${cornerRounding / 100}`,
     AREATEX_MAX_DISTANCE: '16.0',
     AREATEX_MAX_DISTANCE_DIAG: '20.0',
     AREATEX_PIXEL_SIZE: '(1.0 / vec2(160.0, 560.0))',
     AREATEX_SUBTEX_SIZE: '(1.0 / 7.0)',
     SEARCHTEX_SIZE: 'vec2(66.0, 33.0)',
     SEARCHTEX_PACKED_SIZE: 'vec2(64.0, 16.0)',
+    ...(diagonalSteps === 0 && { DISABLE_DIAG_DETECTION: '1' }),
+    ...(cornerRounding === 0 && { DISABLE_CORNER_DETECTION: '1' }),
   }
-  if (!cfg.diag) defines['DISABLE_DIAG_DETECTION'] = '1'
-  if (!cfg.corner) defines['DISABLE_CORNER_DETECTION'] = '1'
-  return defines
+  const blend = compositor.material(BLEND_VERT, BLEND_FRAG, { weightMap: { value: weightMap.texture } })
+
+  return {
+    enabled: true,
+    render(input, output) {
+      compositor.draw(edges, input, output)
+      compositor.draw(weights, output, weightMap)
+      compositor.draw(blend, input, null)
+    },
+  }
 }
 
-function makeAARenderTarget(): WebGLRenderTarget {
-  return new WebGLRenderTarget(1, 1, {
-    type: HalfFloatType,
-    format: RGBAFormat,
-    minFilter: LinearFilter,
-    magFilter: LinearFilter,
-    depthBuffer: false,
-    stencilBuffer: false,
-  })
-}
-
-/** Lean SMAA 1x pass using procedurally generated lookup tables, or FXAA after a failed {@link probe}. */
-export class AntialiasPass implements PipelinePass {
-  public enabled = true
-  public smaaHandle: SMAAHandle | null
-  public handle: SMAAHandle | FXAAHandle
-
-  private readonly resolution = new Vector2(1, 1)
-  private readonly texelSize = new Vector2(1, 1)
-  private readonly savedClear = new Color()
-  private readonly edgeTarget = makeAARenderTarget()
-  private readonly weightsTarget = makeAARenderTarget()
-  private readonly areaTexture = makeLookupTexture(buildSmaaAreaData(), 160, 560, true, false)
-  private readonly searchTexture = makeLookupTexture(buildSmaaSearchData(), 64, 16, false, true)
-  private readonly edgeMat: ShaderMaterial
-  private readonly weightsMat: ShaderMaterial
-  private readonly blendMat: ShaderMaterial
-  private fxaaMat: ShaderMaterial | null = null
-
-  public constructor(
-    private readonly blit: FullscreenBlit,
-    private currentPreset: SMAAPreset,
-    edgeThreshold: number,
-  ) {
-    const texelSize = { value: this.texelSize }
-    const threshold = { value: edgeThreshold }
-    this.edgeMat = makePassMaterial(EDGE_VERT, EDGE_FRAG, {
-      inputBuffer: { value: null },
-      texelSize,
-      edgeThreshold: threshold,
-    })
-    this.weightsMat = makePassMaterial(WEIGHTS_VERT, WEIGHTS_FRAG, {
-      inputBuffer: { value: null },
-      searchTexture: { value: this.searchTexture },
-      areaTexture: { value: this.areaTexture },
-      texelSize,
-      resolution: { value: this.resolution },
-    })
-    this.weightsMat.defines = buildWeightsDefines(PRESETS[currentPreset])
-    this.blendMat = makePassMaterial(BLEND_VERT, BLEND_FRAG, {
-      inputBuffer: { value: null },
-      weightMap: { value: null },
-      texelSize,
-    })
-    this.smaaHandle = this.handle = {
-      edgeDetectionMaterial: {
-        get edgeDetectionThreshold(): number {
-          return threshold.value
-        },
-        set edgeDetectionThreshold(value: number) {
-          threshold.value = value
-        },
-      },
-      applyPreset: (next) => this.applyPreset(next),
-    }
-  }
-
-  public get isSmaa(): boolean {
-    return this.fxaaMat === null
-  }
-
-  /**
-   * Draws once, before any real frame, and switches to FXAA if this renderer rejects a SMAA
-   * program. That keeps the scene alive on incompatible Safari/Metal paths.
-   */
-  public probe(renderer: WebGLRenderer): void {
-    const { checkShaderErrors, onShaderError } = renderer.debug
-    const input = makeAARenderTarget()
-    let failed = false
-    renderer.debug.checkShaderErrors = true
-    renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
-      failed = true
-      onShaderError?.(gl, program, vertex, fragment)
-    }
-    try {
-      this.render(renderer, input, null)
-    } catch {
-      failed = true
-    } finally {
-      renderer.debug.checkShaderErrors = checkShaderErrors
-      renderer.debug.onShaderError = onShaderError
-      input.dispose()
-    }
-    if (!failed) return
-
-    console.warn('[PostFX] SMAA incompatível com este renderer; usando FXAA.')
-    this.dispose()
-    this.fxaaMat = makePassMaterial(FXAA_VERT, FXAA_FRAG, {
-      inputBuffer: { value: null },
-      texelSize: { value: this.texelSize },
-    })
-    this.smaaHandle = null
-    this.handle = { kind: 'fxaa' }
-  }
-
-  public applyPreset(preset: SMAAPreset): void {
-    if (!this.isSmaa) return
-    const cfg = PRESETS[preset]
-    this.edgeMat.uniforms['edgeThreshold']!.value = cfg.threshold
-    if (preset === this.currentPreset) return
-    this.currentPreset = preset
-    this.weightsMat.defines = buildWeightsDefines(cfg)
-    this.weightsMat.needsUpdate = true
-  }
-
-  public setSize(width: number, height: number): void {
-    const w = Math.max(1, Math.floor(width))
-    const h = Math.max(1, Math.floor(height))
-    this.resolution.set(w, h)
-    this.texelSize.set(1 / w, 1 / h)
-    this.edgeTarget.setSize(w, h)
-    this.weightsTarget.setSize(w, h)
-  }
-
-  public render(
-    renderer: WebGLRenderer,
-    inputBuffer: WebGLRenderTarget,
-    outputBuffer: WebGLRenderTarget | null,
-  ): void {
-    const encodeOutput = outputBuffer === null
-    const setEncode = (mat: ShaderMaterial): void => {
-      const has = mat.defines['ENCODE_OUTPUT'] !== undefined
-      if (encodeOutput !== has) {
-        if (encodeOutput) mat.defines['ENCODE_OUTPUT'] = '1'
-        else delete mat.defines['ENCODE_OUTPUT']
-        mat.needsUpdate = true
-      }
-    }
-    const { fxaaMat, edgeTarget, weightsTarget, edgeMat, weightsMat, blendMat } = this
-    if (fxaaMat !== null) {
-      setEncode(fxaaMat)
-      fxaaMat.uniforms['inputBuffer']!.value = inputBuffer.texture
-      this.blit.render(renderer, fxaaMat, outputBuffer)
-      return
-    }
-    setEncode(blendMat)
-
-    const prevTarget = renderer.getRenderTarget()
-    renderer.getClearColor(this.savedClear)
-    const savedAlpha = renderer.getClearAlpha()
-    renderer.setClearColor(0x000000, 0)
-    try {
-      renderer.setRenderTarget(edgeTarget)
-      renderer.clearColor()
-      edgeMat.uniforms['inputBuffer']!.value = inputBuffer.texture
-      this.blit.render(renderer, edgeMat, edgeTarget)
-
-      renderer.setRenderTarget(weightsTarget)
-      renderer.clearColor()
-      weightsMat.uniforms['inputBuffer']!.value = edgeTarget.texture
-      this.blit.render(renderer, weightsMat, weightsTarget)
-    } finally {
-      renderer.setClearColor(this.savedClear, savedAlpha)
-      renderer.setRenderTarget(prevTarget)
-    }
-
-    blendMat.uniforms['inputBuffer']!.value = inputBuffer.texture
-    blendMat.uniforms['weightMap']!.value = weightsTarget.texture
-    this.blit.render(renderer, blendMat, outputBuffer)
-  }
-
-  public dispose(): void {
-    this.edgeTarget.dispose()
-    this.weightsTarget.dispose()
-    this.areaTexture.dispose()
-    this.searchTexture.dispose()
-    this.edgeMat.dispose()
-    this.weightsMat.dispose()
-    this.blendMat.dispose()
-    this.fxaaMat?.dispose()
+/** Stands in for SMAA where the driver rejects one of its programs. Also draws to the canvas. */
+export function createFxaaPass(compositor: Compositor): Pass {
+  const material = compositor.material(FXAA_VERT, FXAA_FRAG, {})
+  return {
+    enabled: true,
+    render(input) {
+      compositor.draw(material, input, null)
+    },
   }
 }

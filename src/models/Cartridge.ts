@@ -2,12 +2,10 @@
  * Cartuchos MSX — Gradiente Expert XP-800.
  *
  * Um cartucho MSX de 1985 é uma casca de ABS em duas metades (tampa + fundo) com
- * uma língua de placa impressa saindo pela ponta de inserção. Este módulo constrói
- * dois cartuchos distintos, todos procedurais: geometria de extrusão para a
- * casca (com o filete real das arestas e a linha de junção das metades), nervuras
- * de pega em geometria de verdade nas laterais, etiqueta de PAPEL com espessura
- * visível e canto levantado, e o conector de borda com 50 contatos dourados
- * instanciados, gastos na ponta que entra no compartimento.
+ * uma língua de placa impressa saindo pela ponta de inserção. São dois cartuchos,
+ * cada um com filete nas arestas, linha de junção das metades, nervuras de pega,
+ * etiqueta de PAPEL com espessura visível e canto levantado, e conector de borda
+ * com 50 contatos dourados, gastos na ponta que entra no compartimento.
  *
  * Sistema de coordenadas local de cada cartucho (SPEC §1, metros, Y para cima):
  *
@@ -19,74 +17,48 @@
  *   plástico:  z ∈ [-0.035, +0.035]
  *   placa:     z ∈ [-0.047, -0.029]   (0.012 de língua exposta)
  *
- * Tudo aqui é gerado em código — nenhum arquivo de textura ou modelo é baixado
- * (SPEC §10). As artes das etiquetas são desenhadas em canvas 2D simulando
- * impressão offset dos anos 80: chapa de fundo, chapa de tinta e um pequeno
- * erro de registro entre elas.
- *
- * Nada de iluminação assada no albedo: a rugosidade do papel é independente da
- * cor, e o único "escurecimento" pintado é sujeira/envelhecimento de verdade.
+ * As artes das etiquetas são desenhadas em canvas 2D simulando impressão offset
+ * dos anos 80: chapa de fundo, chapa de tinta e um pequeno erro de registro entre
+ * elas. Nada de iluminação assada no albedo: a rugosidade do papel é independente
+ * da cor, e o único "escurecimento" pintado é sujeira/envelhecimento de verdade.
  */
 
 import * as THREE from 'three'
-import {
-  type Canvas2D,
-  clamp,
-  createRng,
-  fitFont,
-  hashString,
-  makeCanvas as createCanvas,
-  msxBadge,
-  roundRectPath,
-  smooth01 as smoothstep,
-  texFromCanvas as createCanvasTex,
-} from './geom'
-
-import { yieldToMain } from '../core/cooperative'
-import type { InteractiveUserData, MaterialLibrary, ModuleContext, SceneModule } from '../core/types'
+import { clamp, smooth01 } from '../core/util'
+import { eachRow, yieldToMain } from '../core/cooperative'
+import { derive, type MaterialLibrary } from '../core/Materials'
+import type { InteractiveUserData, SceneModule } from '../core/types'
+import { createRng, hashString } from '../textures/procedural'
+import { fitFont, makeCanvas, msxBadge, roundRectPath, texFromCanvas } from './geom'
 
 // ---------------------------------------------------------------------------
 // Dimensões (metros)
 // ---------------------------------------------------------------------------
 
-/**
- * Medidas externas do cartucho. Publicadas para que o compartimento do console e
- * a animação de inserção possam se alinhar sem adivinhar nada.
- */
-export const CARTRIDGE_DIMENSIONS = {
-  /** Largura da casca. */
-  width: 0.09,
-  /** Espessura do corpo (a região do nariz é mais fina). */
-  thickness: 0.0155,
-  /** Espessura da região do nariz, a que entra na fenda. */
-  noseThickness: 0.0105,
-  /** Profundidade só do plástico. */
-  shellDepth: 0.07,
-  /** z da face frontal do plástico (ponta do nariz). */
-  noseFrontZ: -0.035,
-  /** z da ponta da placa de circuito impresso. */
-  connectorTipZ: -0.047,
-  /** z da traseira (extremidade da pega). */
-  rearZ: 0.035,
-  /** Avanço do cartucho entre encostar na fenda e o fim de curso. */
-  insertionDepth: 0.03,
-} as const
-
-const W = CARTRIDGE_DIMENSIONS.width
-const T = CARTRIDGE_DIMENSIONS.thickness
-const NOSE_T = CARTRIDGE_DIMENSIONS.noseThickness
+/** Largura e espessura da casca. O nariz, a parte que entra na fenda, é mais fino. */
+const W = 0.09
+const T = 0.0155
+const NOSE_T = 0.0105
 
 /** Plano da junção das duas metades — ligeiramente abaixo do meio, como no original. */
 const SEAM_Y = -0.0012
 /** Folga total da junção. Sem ela a linha de sombra da casca desaparece. */
 const SEAM_GAP = 0.00022
 
-const Z_TIP = CARTRIDGE_DIMENSIONS.noseFrontZ
+const Z_TIP = -0.035
 const Z_CHAMFER = Z_TIP + 0.0013
 const Z_NOSE_END = -0.0165
 const Z_STEP_END = -0.0148
-const Z_REAR = CARTRIDGE_DIMENSIONS.rearZ
+const Z_REAR = 0.035
 const REAR_RADIUS = 0.005
+
+/** O que a animação de inserção precisa saber para alinhar o cartucho ao compartimento. */
+export const CARTRIDGE_DIMENSIONS = {
+  /** z da face frontal do plástico (ponta do nariz). */
+  noseFrontZ: Z_TIP,
+  /** Avanço do cartucho entre encostar na fenda e o fim de curso. */
+  insertionDepth: 0.03,
+} as const
 
 /**
  * Densidade do grão do ABS, em repetições por metro. As UVs da extrusão são
@@ -104,123 +76,6 @@ const SHELL_TILING = 60
 const BEVEL_SIZE = 0.0005
 const BEVEL_THICKNESS = 0.0006
 
-// PRNG determinístico, clamp e smoothstep vivem em geom.ts.
-
-// ---------------------------------------------------------------------------
-// Ruído de valor (fibra do papel)
-// ---------------------------------------------------------------------------
-
-function latticeNoise(w: number, h: number, cells: number, rng: () => number): Float32Array {
-  const n = Math.max(2, cells)
-  const lat = new Float32Array(n * n)
-  for (let i = 0; i < lat.length; i++) lat[i] = rng()
-  const out = new Float32Array(w * h)
-  const sx = n / w
-  const sy = n / h
-  for (let y = 0; y < h; y++) {
-    const fy = y * sy
-    const iy = Math.floor(fy)
-    const ty = smoothstep(fy - iy)
-    const y0 = ((iy % n) + n) % n
-    const y1 = (y0 + 1) % n
-    for (let x = 0; x < w; x++) {
-      const fx = x * sx
-      const ix = Math.floor(fx)
-      const tx = smoothstep(fx - ix)
-      const x0 = ((ix % n) + n) % n
-      const x1 = (x0 + 1) % n
-      const a = lat[y0 * n + x0] ?? 0
-      const b = lat[y0 * n + x1] ?? 0
-      const c = lat[y1 * n + x0] ?? 0
-      const d = lat[y1 * n + x1] ?? 0
-      out[y * w + x] = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty
-    }
-  }
-  return out
-}
-
-/** fBm somando oitavas do ruído de valor. Saída normalizada em [0, 1]. */
-function fbm(
-  w: number,
-  h: number,
-  cells: number,
-  octaves: number,
-  gain: number,
-  rng: () => number,
-): Float32Array {
-  const out = new Float32Array(w * h)
-  let amp = 1
-  let total = 0
-  let c = cells
-  for (let o = 0; o < octaves; o++) {
-    const layer = latticeNoise(w, h, Math.round(c), rng)
-    for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) + (layer[i] ?? 0) * amp
-    total += amp
-    amp *= gain
-    c *= 2
-  }
-  if (total > 0) for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? 0) / total
-  return out
-}
-
-// ---------------------------------------------------------------------------
-// Canvas / texturas
-// ---------------------------------------------------------------------------
-
-function makeCanvas(width: number, height: number): Canvas2D {
-  return createCanvas(width, height, 'Cartridge')
-}
-
-/** Recursos criados por este módulo — liberados em `dispose()`. */
-const owned = {
-  instances: [] as THREE.InstancedMesh[],
-  geometries: [] as THREE.BufferGeometry[],
-  materials: [] as THREE.Material[],
-  textures: [] as THREE.Texture[],
-}
-
-function texFromCanvas(canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture {
-  const t = createCanvasTex(canvas, srgb, 8)
-  owned.textures.push(t)
-  return t
-}
-
-/**
- * Clona um material da biblioteca compartilhada e re-tila os mapas para a escala
- * desta peça. As texturas clonadas dividem a mesma `Source`, portanto não custam
- * memória de GPU adicional — só um sampler com outro `repeat`.
- */
-function retileClone(
-  source: THREE.MeshPhysicalMaterial,
-  repeatU: number,
-  repeatV: number,
-  name: string,
-): THREE.MeshPhysicalMaterial {
-  const m = source.clone()
-  m.name = name
-  const slots = ['map', 'normalMap', 'roughnessMap', 'aoMap', 'metalnessMap'] as const
-  for (const slot of slots) {
-    const tex = m[slot]
-    if (tex === null) continue
-    const t = tex.clone()
-    t.wrapS = THREE.RepeatWrapping
-    t.wrapT = THREE.RepeatWrapping
-    t.repeat.set(repeatU, repeatV)
-    t.needsUpdate = true
-    owned.textures.push(t)
-    m[slot] = t
-  }
-  m.needsUpdate = true
-  owned.materials.push(m)
-  return m
-}
-
-// ---------------------------------------------------------------------------
-// Desenho: primitivas de apoio
-// ---------------------------------------------------------------------------
-
-// roundRectPath, fitFont e msxBadge vivem em geom.ts.
-
 // ---------------------------------------------------------------------------
 // Artes de etiqueta
 // ---------------------------------------------------------------------------
@@ -228,59 +83,52 @@ function retileClone(
 type LabelDraw = (ctx: CanvasRenderingContext2D, w: number, h: number) => void
 
 /** Uma arte de etiqueta em duas chapas de impressão, como offset de verdade. */
-export interface LabelArt {
-  readonly id: string
-  /** Título impresso. */
-  readonly titulo: string
-  /** Linha secundária impressa. */
-  readonly subtitulo: string
-  /** Cor do papel antes de qualquer tinta. */
-  readonly papel: string
+interface LabelArt {
   /** Resolução horizontal da arte, em px. */
   readonly resolucao: number
-  /** Chapa de fundo: campos de cor chapados. */
-  readonly fundo: LabelDraw
-  /** Chapa de tinta: linha, tipografia e selos. Desenhada com desregistro. */
-  readonly tinta: LabelDraw
   /** 0 = impressão nova, 1 = etiqueta encardida. */
   readonly envelhecimento: number
   /** Deslocamento do desregistro de impressão, em fração da largura. */
   readonly desregistro: number
+  /** Chapa de fundo: o papel e os campos de cor chapados. */
+  readonly fundo: LabelDraw
+  /** Chapa de tinta: linha, tipografia e selos. Desenhada com desregistro. */
+  readonly tinta: LabelDraw
 }
 
-// ---- 1. Cartucho de arcade ------------------------------------------------
+function disc(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, paint: string | CanvasGradient): void {
+  ctx.fillStyle = paint
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+/** Cobre o canvas inteiro com um degradê. */
+function wash(ctx: CanvasRenderingContext2D, gradient: CanvasGradient, stops: readonly [number, string][]): void {
+  for (const [offset, colour] of stops) gradient.addColorStop(offset, colour)
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+}
 
 const ARTE_ARCADE: LabelArt = {
-  id: 'arcade-vermelho',
-  titulo: 'SUPER CÓSMICO',
-  subtitulo: 'AVENTURA ESPACIAL',
-  papel: '#0B0B12',
   resolucao: 1024,
   envelhecimento: 0.3,
   desregistro: 0.0018,
   fundo: (ctx, w, h) => {
-    const rng = createRng(hashString('arcade-fundo'))
     ctx.fillStyle = '#0B0B12'
     ctx.fillRect(0, 0, w, h)
 
     // Nebulosa: brilho azul profundo subindo do rodapé.
-    const glow = ctx.createRadialGradient(w * 0.5, h * 1.05, h * 0.05, w * 0.5, h * 1.05, h * 1.25)
-    glow.addColorStop(0, '#25348F')
-    glow.addColorStop(0.55, '#141B4A')
-    glow.addColorStop(1, 'rgba(11,11,18,0)')
-    ctx.fillStyle = glow
-    ctx.fillRect(0, 0, w, h)
+    wash(ctx, ctx.createRadialGradient(w * 0.5, h * 1.05, h * 0.05, w * 0.5, h * 1.05, h * 1.25), [
+      [0, '#25348F'],
+      [0.55, '#141B4A'],
+      [1, 'rgba(11,11,18,0)'],
+    ])
 
     // Campo de estrelas.
+    const rng = createRng(hashString('arcade-fundo'))
     for (let i = 0; i < 190; i++) {
-      const x = rng() * w
-      const y = rng() * h
-      const r = 0.6 + rng() * 1.9
-      const b = 0.5 + rng() * 0.5
-      ctx.fillStyle = `rgba(255,255,255,${b.toFixed(3)})`
-      ctx.beginPath()
-      ctx.arc(x, y, r, 0, Math.PI * 2)
-      ctx.fill()
+      disc(ctx, rng() * w, rng() * h, 0.6 + rng() * 1.9, `rgba(255,255,255,${(0.5 + rng() * 0.5).toFixed(3)})`)
     }
 
     // Planeta cortado pela borda direita.
@@ -291,10 +139,7 @@ const ARTE_ARCADE: LabelArt = {
     planet.addColorStop(0, '#F6A72B')
     planet.addColorStop(0.6, '#D2541A')
     planet.addColorStop(1, '#5E1608')
-    ctx.fillStyle = planet
-    ctx.beginPath()
-    ctx.arc(px, py, pr, 0, Math.PI * 2)
-    ctx.fill()
+    disc(ctx, px, py, pr, planet)
 
     // Faixa diagonal quente atrás do título.
     ctx.save()
@@ -317,7 +162,7 @@ const ARTE_ARCADE: LabelArt = {
   tinta: (ctx, w, h) => {
     // Moldura de segurança.
     ctx.strokeStyle = 'rgba(255,255,255,0.82)'
-    ctx.lineWidth = Math.max(1, w * 0.0035)
+    ctx.lineWidth = w * 0.0035
     roundRectPath(ctx, w * 0.012, h * 0.016, w * 0.976, h * 0.968, w * 0.016)
     ctx.stroke()
 
@@ -328,8 +173,7 @@ const ARTE_ARCADE: LabelArt = {
     ctx.save()
     ctx.translate(w * 0.5, h * 0.5)
     ctx.rotate(-0.055)
-    const px = fitFont(ctx, title, w * 0.84, h * 0.3, font)
-    ctx.font = font(px)
+    ctx.font = font(fitFont(ctx, title, w * 0.84, h * 0.3, font))
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillStyle = '#1A0B06'
@@ -361,29 +205,17 @@ const ARTE_ARCADE: LabelArt = {
   },
 }
 
-// ---- 2. Cartucho genérico preto -------------------------------------------
-
 const ARTE_GENERICO: LabelArt = {
-  id: 'preto-generico',
-  titulo: 'PROGRAMA 32 KB',
-  subtitulo: 'N.º 014',
-  papel: '#E7DEC6',
   resolucao: 640,
   envelhecimento: 0.85,
   desregistro: 0.0026,
   fundo: (ctx, w, h) => {
-    const rng = createRng(hashString('generico-fundo'))
     ctx.fillStyle = '#E7DEC6'
     ctx.fillRect(0, 0, w, h)
     // Fibra grossa de papel barato: pontinhos escuros na massa.
+    const rng = createRng(hashString('generico-fundo'))
     for (let i = 0; i < 420; i++) {
-      const x = rng() * w
-      const y = rng() * h
-      const r = 0.4 + rng() * 1.1
-      ctx.fillStyle = `rgba(120,100,70,${(0.05 + rng() * 0.16).toFixed(3)})`
-      ctx.beginPath()
-      ctx.arc(x, y, r, 0, Math.PI * 2)
-      ctx.fill()
+      disc(ctx, rng() * w, rng() * h, 0.4 + rng() * 1.1, `rgba(120,100,70,${(0.05 + rng() * 0.16).toFixed(3)})`)
     }
     // Mancha de café no canto.
     ctx.save()
@@ -397,7 +229,7 @@ const ARTE_GENERICO: LabelArt = {
   },
   tinta: (ctx, w, h) => {
     ctx.strokeStyle = '#1E1B16'
-    ctx.lineWidth = Math.max(1, w * 0.006)
+    ctx.lineWidth = w * 0.006
     ctx.strokeRect(w * 0.045, h * 0.09, w * 0.91, h * 0.82)
 
     ctx.fillStyle = '#1E1B16'
@@ -405,8 +237,7 @@ const ARTE_GENERICO: LabelArt = {
     ctx.textBaseline = 'middle'
     // Datilografado: cada linha é reduzida até caber dentro do quadro impresso.
     const mono = (px: number): string => `${Math.round(px)}px "Courier New", Courier, monospace`
-    const bold = (px: number): string =>
-      `bold ${Math.round(px)}px "Courier New", Courier, monospace`
+    const bold = (px: number): string => `bold ${mono(px)}`
     const box = w * 0.83
 
     ctx.font = bold(fitFont(ctx, 'PROGRAMA 32 KB', box, h * 0.17, bold))
@@ -423,11 +254,11 @@ const ARTE_GENERICO: LabelArt = {
     ctx.globalAlpha = 0.72
     ctx.strokeStyle = '#7A2A22'
     ctx.fillStyle = '#7A2A22'
-    ctx.lineWidth = Math.max(1, w * 0.007)
+    ctx.lineWidth = w * 0.007
     roundRectPath(ctx, -w * 0.13, -h * 0.11, w * 0.26, h * 0.22, w * 0.02)
     ctx.stroke()
     ctx.textAlign = 'center'
-    ctx.font = `bold ${Math.round(h * 0.13)}px "Courier New", Courier, monospace`
+    ctx.font = bold(h * 0.13)
     ctx.fillText('REV. B', 0, h * 0.01)
     ctx.restore()
   },
@@ -437,40 +268,34 @@ const ARTE_GENERICO: LabelArt = {
 // Manifesto
 // ---------------------------------------------------------------------------
 
-export type CartridgeId = 'arcade-vermelho' | 'preto-generico'
-
-/** Geometria e acabamento da etiqueta de papel colada na casca. */
-export interface LabelSpec {
-  /** Largura da etiqueta, em metros. */
+/** Etiqueta de papel colada na casca, em metros. */
+interface LabelSpec {
   readonly largura: number
-  /** Profundidade da etiqueta, em metros. */
   readonly profundidade: number
-  /** Deslocamento em X do centro da etiqueta. */
+  /** Deslocamento do centro da etiqueta em relação ao da casca. */
   readonly deslocamentoX: number
-  /** Deslocamento em Z do centro da etiqueta. */
   readonly deslocamentoZ: number
-  /** Canto que descola, em sinais (x, z). Ausente = etiqueta bem colada. */
-  readonly cantoLevantado?: readonly [number, number]
-  /** Altura do descolamento, em metros. */
-  readonly alturaLevantada?: number
+  /** Quanto o canto de trás, à esquerda, descolou. */
+  readonly alturaLevantada: number
 }
 
-export interface CartridgeInfo {
-  readonly id: CartridgeId
+interface CartridgeInfo {
+  readonly id: string
   /** Nome de exibição, pt-BR. */
   readonly nome: string
-  /** Descrição curta para o HUD, pt-BR. */
-  readonly descricao: string
-  /** Arte da etiqueta (chapas de impressão + metadados). */
+  /** Compartimento a que o cartucho pertence. */
+  readonly slot: 'A' | 'B'
+  /**
+   * Onde fica largado na mesa: à esquerda do console, fora da pegada do teclado
+   * (0.435 de largura, centrado) e do próprio console (0.400).
+   */
+  readonly repouso: { readonly x: number; readonly z: number; readonly yaw: number }
   readonly arte: LabelArt
-  /** Cor da metade superior da casca. */
-  readonly corSuperior: number
-  /** Cor da metade inferior da casca. */
-  readonly corInferior: number
-  /** Rugosidade base do ABS da casca. */
-  readonly rugosidade: number
-  /** Etiqueta. */
   readonly etiqueta: LabelSpec
+  /** Cores das metades da casca e rugosidade base do ABS. */
+  readonly corSuperior: number
+  readonly corInferior: number
+  readonly rugosidade: number
   /** 0 = conector novo, 1 = inserido mil vezes (ouro gasto na ponta). */
   readonly desgasteContatos: number
 }
@@ -484,100 +309,77 @@ export const CARTRIDGE_MANIFEST: readonly CartridgeInfo[] = [
   {
     id: 'arcade-vermelho',
     nome: 'Super Cósmico',
-    descricao: 'Cartucho de jogo, 32 KB — arte de arcade, 1986',
+    slot: 'A',
+    repouso: { x: -0.303, z: 0.058, yaw: -0.16 },
     arte: ARTE_ARCADE,
-    corSuperior: 0x37373a,
-    corInferior: 0x2b2b2e,
-    rugosidade: 0.56,
     etiqueta: {
       largura: 0.078,
       profundidade: 0.042,
       deslocamentoX: 0,
       deslocamentoZ: 0.009,
-      cantoLevantado: [-1, 1],
       alturaLevantada: 0.0005,
     },
+    corSuperior: 0x37373a,
+    corInferior: 0x2b2b2e,
+    rugosidade: 0.56,
     desgasteContatos: 0.75,
   },
   {
     id: 'preto-generico',
     nome: 'Cartucho genérico',
-    descricao: 'Casca preta sem marca, etiqueta datilografada e encardida',
+    slot: 'B',
+    repouso: { x: -0.296, z: 0.152, yaw: 0.11 },
     arte: ARTE_GENERICO,
-    corSuperior: 0x1f1f21,
-    corInferior: 0x1a1a1c,
-    rugosidade: 0.62,
     etiqueta: {
       largura: 0.05,
       profundidade: 0.03,
       deslocamentoX: -0.009,
       deslocamentoZ: 0.011,
-      // A etiqueta velha descolou no canto de trás, à esquerda.
-      cantoLevantado: [-1, 1],
       alturaLevantada: 0.0019,
     },
+    corSuperior: 0x1f1f21,
+    corInferior: 0x1a1a1c,
+    rugosidade: 0.62,
     desgasteContatos: 1,
   },
 ]
-
-const MANIFEST_BY_ID = new Map<string, CartridgeInfo>(CARTRIDGE_MANIFEST.map((c) => [c.id, c]))
-
-/** Busca um cartucho pelo id (o mesmo id usado como `romId`). */
-export function getCartridgeInfo(romId: string): CartridgeInfo | null {
-  return MANIFEST_BY_ID.get(romId) ?? null
-}
 
 // ---------------------------------------------------------------------------
 // Etiqueta: arte, envelhecimento e mapas de papel
 // ---------------------------------------------------------------------------
 
-function tintedCopy(src: HTMLCanvasElement, tint: string): HTMLCanvasElement {
-  const c = makeCanvas(src.width, src.height)
-  c.ctx.drawImage(src, 0, 0)
-  // `source-in` pinta só onde há tinta — é isso que dá a franja de desregistro.
-  c.ctx.globalCompositeOperation = 'source-in'
-  c.ctx.fillStyle = tint
-  c.ctx.fillRect(0, 0, src.width, src.height)
-  return c.canvas
+/** A chapa de tinta numa cor só: `source-in` pinta apenas onde há tinta. */
+function tintedCopy(ink: HTMLCanvasElement, tint: string): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(ink.width, ink.height, 'Cartridge')
+  ctx.drawImage(ink, 0, 0)
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillStyle = tint
+  ctx.fillRect(0, 0, ink.width, ink.height)
+  return canvas
 }
 
-/** Envelhecimento de papel: amarelado, sujeira de borda, riscos e vincos. */
-function agePaper(target: Canvas2D, amount: number, seed: number): void {
-  if (amount <= 0) return
-  const { canvas, ctx } = target
-  const w = canvas.width
-  const h = canvas.height
-  const rng = createRng(seed)
+/** Envelhecimento do papel: amarelado, sujeira de borda e riscos. */
+function agePaper(ctx: CanvasRenderingContext2D, amount: number, seed: number): void {
+  const { width: w, height: h } = ctx.canvas
 
-  ctx.save()
   // Amarelado desigual (multiplicativo — é pigmento, não luz).
   ctx.globalCompositeOperation = 'multiply'
-  const yellow = ctx.createLinearGradient(0, 0, w * 0.8, h)
-  yellow.addColorStop(0, `rgba(226,206,160,${(0.1 + amount * 0.22).toFixed(3)})`)
-  yellow.addColorStop(1, `rgba(206,182,132,${(0.06 + amount * 0.3).toFixed(3)})`)
-  ctx.fillStyle = yellow
-  ctx.fillRect(0, 0, w, h)
-
+  wash(ctx, ctx.createLinearGradient(0, 0, w * 0.8, h), [
+    [0, `rgba(226,206,160,${(0.1 + amount * 0.22).toFixed(3)})`],
+    [1, `rgba(206,182,132,${(0.06 + amount * 0.3).toFixed(3)})`],
+  ])
   // Sujeira acumulada nas bordas (onde os dedos pegam).
-  const edge = ctx.createLinearGradient(0, 0, 0, h)
-  edge.addColorStop(0, `rgba(120,104,78,${(amount * 0.3).toFixed(3)})`)
-  edge.addColorStop(0.18, 'rgba(120,104,78,0)')
-  edge.addColorStop(0.82, 'rgba(120,104,78,0)')
-  edge.addColorStop(1, `rgba(120,104,78,${(amount * 0.34).toFixed(3)})`)
-  ctx.fillStyle = edge
-  ctx.fillRect(0, 0, w, h)
-  const edgeX = ctx.createLinearGradient(0, 0, w, 0)
-  edgeX.addColorStop(0, `rgba(120,104,78,${(amount * 0.26).toFixed(3)})`)
-  edgeX.addColorStop(0.14, 'rgba(120,104,78,0)')
-  edgeX.addColorStop(0.86, 'rgba(120,104,78,0)')
-  edgeX.addColorStop(1, `rgba(120,104,78,${(amount * 0.3).toFixed(3)})`)
-  ctx.fillStyle = edgeX
-  ctx.fillRect(0, 0, w, h)
-  ctx.restore()
+  const grime = (alpha: number): string => `rgba(120,104,78,${(amount * alpha).toFixed(3)})`
+  wash(ctx, ctx.createLinearGradient(0, 0, 0, h), [
+    [0, grime(0.3)], [0.18, grime(0)], [0.82, grime(0)], [1, grime(0.34)],
+  ])
+  wash(ctx, ctx.createLinearGradient(0, 0, w, 0), [
+    [0, grime(0.26)], [0.14, grime(0)], [0.86, grime(0)], [1, grime(0.3)],
+  ])
 
   // Micro-riscos claros: papel esfolado deixa a fibra branca à mostra.
-  ctx.save()
   ctx.globalCompositeOperation = 'source-over'
+  const rng = createRng(seed)
   const scratches = Math.round(6 + amount * 22)
   for (let i = 0; i < scratches; i++) {
     const x = rng() * w
@@ -591,50 +393,68 @@ function agePaper(target: Canvas2D, amount: number, seed: number): void {
     ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len)
     ctx.stroke()
   }
+}
+
+function renderLabelArtwork({ id, arte, etiqueta }: CartridgeInfo): HTMLCanvasElement {
+  const w = arte.resolucao
+  const h = Math.round((w * etiqueta.profundidade) / etiqueta.largura)
+  const { canvas, ctx } = makeCanvas(w, h, 'Cartridge')
+  arte.fundo(ctx, w, h)
+  const ink = makeCanvas(w, h, 'Cartridge')
+  arte.tinta(ink.ctx, w, h)
+
+  // Erro de registro entre as chapas: a máquina de 1986 nunca acertava. A franja sai
+  // ciano de um lado e magenta do outro.
+  const d = arte.desregistro * w
+  ctx.save()
+  ctx.globalAlpha = 0.32
+  ctx.drawImage(tintedCopy(ink.canvas, '#00A6C8'), -d * 1.1, d * 0.45)
+  ctx.globalAlpha = 0.24
+  ctx.drawImage(tintedCopy(ink.canvas, '#D6006E'), d * 0.9, -d * 0.4)
+  ctx.globalAlpha = 0.97
+  ctx.drawImage(ink.canvas, 0, 0)
   ctx.restore()
+
+  agePaper(ctx, arte.envelhecimento, hashString(`age:${id}`))
+  return canvas
 }
 
-/**
- * Compõe a arte final da etiqueta: chapa de fundo, chapa de tinta com
- * desregistro ciano/magenta e envelhecimento.
- *
- * Exportado para que a interface possa mostrar a arte em 2D (miniatura do
- * seletor de cartuchos) sem precisar renderizar a cena.
- */
-export function renderLabelArtwork(romId: string, widthPx?: number): HTMLCanvasElement {
-  const info = getCartridgeInfo(romId) ?? CARTRIDGE_MANIFEST[0]
-  if (info === undefined) throw new Error('Cartridge: manifesto de cartuchos vazio.')
-  const art = info.arte
-  const w = Math.max(64, Math.round(widthPx ?? art.resolucao))
-  const h = Math.max(48, Math.round((w * info.etiqueta.profundidade) / info.etiqueta.largura))
-
-  const base = makeCanvas(w, h)
-  base.ctx.fillStyle = art.papel
-  base.ctx.fillRect(0, 0, w, h)
-  art.fundo(base.ctx, w, h)
-
-  const ink = makeCanvas(w, h)
-  ink.ctx.textBaseline = 'alphabetic'
-  art.tinta(ink.ctx, w, h)
-
-  // Erro de registro entre as chapas: a máquina de 1986 nunca acertava.
-  const d = art.desregistro * w
-  base.ctx.save()
-  base.ctx.globalAlpha = 0.32
-  base.ctx.drawImage(tintedCopy(ink.canvas, '#00A6C8'), -d * 1.1, d * 0.45)
-  base.ctx.globalAlpha = 0.24
-  base.ctx.drawImage(tintedCopy(ink.canvas, '#D6006E'), d * 0.9, -d * 0.4)
-  base.ctx.globalAlpha = 0.97
-  base.ctx.drawImage(ink.canvas, 0, 0)
-  base.ctx.restore()
-
-  agePaper(base, art.envelhecimento, hashString(`age:${info.id}`))
-  return base.canvas
-}
-
-interface PaperMaps {
-  readonly roughnessMap: THREE.CanvasTexture
-  readonly normalMap: THREE.CanvasTexture
+/** Oitavas de ruído de valor que fecha nas bordas, somadas e normalizadas em [0, 1]. */
+async function fbm(
+  w: number,
+  h: number,
+  cells: number,
+  octaves: number,
+  gain: number,
+  rng: () => number,
+): Promise<Float32Array> {
+  const out = new Float32Array(w * h)
+  let amp = 1
+  let total = 0
+  for (let octave = 0; octave < octaves; octave++) {
+    const n = cells << octave
+    const lattice = Float32Array.from({ length: n * n }, rng)
+    const sx = n / w
+    const sy = n / h
+    await eachRow(h, (y) => {
+      const y0 = Math.floor(y * sy)
+      const ty = smooth01(y * sy - y0)
+      const row0 = y0 * n
+      const row1 = ((y0 + 1) % n) * n
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.floor(x * sx)
+        const x1 = (x0 + 1) % n
+        const tx = smooth01(x * sx - x0)
+        const near = lattice[row0 + x0]! * (1 - tx) + lattice[row0 + x1]! * tx
+        const far = lattice[row1 + x0]! * (1 - tx) + lattice[row1 + x1]! * tx
+        // Cada oitava entra em float32; em precisão dupla alguns texels mudam.
+        out[y * w + x]! += Math.fround(near * (1 - ty) + far * ty) * amp
+      }
+    })
+    total += amp
+    amp *= gain
+  }
+  return out.map((v) => v / total)
 }
 
 /**
@@ -643,191 +463,113 @@ interface PaperMaps {
  * mínimo (tinta offset tem alguns micrômetros), mas é ele que impede a etiqueta
  * de parecer um decalque plano.
  */
-function paperMaps(art: HTMLCanvasElement, seed: number): PaperMaps {
+async function paperMaps(
+  art: HTMLCanvasElement,
+  seed: number,
+): Promise<Record<'roughnessMap' | 'normalMap', THREE.Texture>> {
   const w = 512
-  const h = Math.max(64, Math.round((512 * art.height) / art.width))
-
-  const small = makeCanvas(w, h)
+  const h = Math.round((512 * art.height) / art.width)
+  const small = makeCanvas(w, h, 'Cartridge')
   small.ctx.drawImage(art, 0, 0, w, h)
-  const src = small.ctx.getImageData(0, 0, w, h).data
+  const pixels = small.ctx.getImageData(0, 0, w, h).data
 
   const rng = createRng(seed)
-  const fibre = fbm(w, h, 110, 3, 0.55, rng)
-  const waves = fbm(w, h, 6, 2, 0.5, rng)
+  const fibre = await fbm(w, h, 110, 3, 0.55, rng)
+  const waves = await fbm(w, h, 6, 2, 0.5, rng)
 
   const height = new Float32Array(w * h)
-  const rough = makeCanvas(w, h)
-  const roughImg = rough.ctx.createImageData(w, h)
-
-  for (let i = 0; i < w * h; i++) {
-    const r = src[i * 4] ?? 255
-    const g = src[i * 4 + 1] ?? 255
-    const b = src[i * 4 + 2] ?? 255
-    // Cobertura de tinta: qualquer canal escuro ou saturado significa pigmento.
-    const ink = clamp(1 - Math.min(r, Math.min(g, b)) / 255, 0, 1)
-    const f = fibre[i] ?? 0.5
-    const wv = waves[i] ?? 0.5
-
-    height[i] = (f - 0.5) * 0.5 + (wv - 0.5) * 0.85 + ink * 0.22
-
-    // Multiplicador da rugosidade: papel cru ≈ 1, tinta fecha o poro.
-    const rr = clamp(1 - ink * 0.17 + (f - 0.5) * 0.1, 0.68, 1)
-    const v = Math.round(rr * 255)
-    roughImg.data[i * 4] = v
-    roughImg.data[i * 4 + 1] = v
-    roughImg.data[i * 4 + 2] = v
-    roughImg.data[i * 4 + 3] = 255
-  }
-  rough.ctx.putImageData(roughImg, 0, 0)
-
-  // Sobel → normal. CanvasTexture usa flipY, então +V sobe na imagem: ny = +dy.
-  const normal = makeCanvas(w, h)
-  const normalImg = normal.ctx.createImageData(w, h)
-  const strength = 1.35
-  for (let y = 0; y < h; y++) {
-    const ym = ((y - 1) + h) % h
-    const yp = (y + 1) % h
-    for (let x = 0; x < w; x++) {
-      const xm = ((x - 1) + w) % w
-      const xp = (x + 1) % w
-      const gx = (height[y * w + xp] ?? 0) - (height[y * w + xm] ?? 0)
-      const gy = (height[yp * w + x] ?? 0) - (height[ym * w + x] ?? 0)
-      let nx = -gx * strength
-      let ny = gy * strength
-      const nz = 1
-      const inv = 1 / Math.hypot(nx, ny, nz)
-      nx *= inv
-      ny *= inv
-      const i = y * w + x
-      normalImg.data[i * 4] = Math.round((nx * 0.5 + 0.5) * 255)
-      normalImg.data[i * 4 + 1] = Math.round((ny * 0.5 + 0.5) * 255)
-      normalImg.data[i * 4 + 2] = Math.round((nz * inv * 0.5 + 0.5) * 255)
-      normalImg.data[i * 4 + 3] = 255
+  const rough = makeCanvas(w, h, 'Cartridge')
+  const roughImage = rough.ctx.createImageData(w, h)
+  await eachRow(h, (y) => {
+    for (let i = y * w; i < (y + 1) * w; i++) {
+      const o = i * 4
+      // Cobertura de tinta: qualquer canal escuro ou saturado significa pigmento.
+      const ink = 1 - Math.min(pixels[o]!, pixels[o + 1]!, pixels[o + 2]!) / 255
+      const f = fibre[i]! - 0.5
+      height[i] = f * 0.5 + (waves[i]! - 0.5) * 0.85 + ink * 0.22
+      // Multiplicador da rugosidade: papel cru ≈ 1, tinta fecha o poro.
+      const v = Math.round(clamp(1 - ink * 0.17 + f * 0.1, 0.68, 1) * 255)
+      roughImage.data[o] = roughImage.data[o + 1] = roughImage.data[o + 2] = v
+      roughImage.data[o + 3] = 255
     }
-  }
-  normal.ctx.putImageData(normalImg, 0, 0)
+  })
+  rough.ctx.putImageData(roughImage, 0, 0)
 
-  return {
-    roughnessMap: texFromCanvas(rough.canvas, false),
-    normalMap: texFromCanvas(normal.canvas, false),
-  }
+  // Relevo → normal. CanvasTexture usa flipY, então +V sobe na imagem: ny = +dy.
+  const normal = makeCanvas(w, h, 'Cartridge')
+  const normalImage = normal.ctx.createImageData(w, h)
+  const strength = 1.35
+  await eachRow(h, (y) => {
+    const row = y * w
+    const above = ((y - 1 + h) % h) * w
+    const below = ((y + 1) % h) * w
+    for (let x = 0; x < w; x++) {
+      const nx = -(height[row + ((x + 1) % w)]! - height[row + ((x - 1 + w) % w)]!) * strength
+      const ny = (height[below + x]! - height[above + x]!) * strength
+      const inv = 1 / Math.hypot(nx, ny, 1)
+      const o = (row + x) * 4
+      normalImage.data[o] = Math.round((nx * inv * 0.5 + 0.5) * 255)
+      normalImage.data[o + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255)
+      normalImage.data[o + 2] = Math.round((inv * 0.5 + 0.5) * 255)
+      normalImage.data[o + 3] = 255
+    }
+  })
+  normal.ctx.putImageData(normalImage, 0, 0)
+
+  return { roughnessMap: texFromCanvas(rough.canvas, false), normalMap: texFromCanvas(normal.canvas, false) }
 }
 
 // ---------------------------------------------------------------------------
-// Geometria: casca
+// Casca, nervuras e conector de borda
 // ---------------------------------------------------------------------------
-
-interface HalfSpec {
-  /** Y do plano de junção (lado desta metade). */
-  readonly seamY: number
-  /** Y da face externa (topo ou fundo). */
-  readonly outerY: number
-  /** Y da face externa na região do nariz. */
-  readonly noseY: number
-  /** Y da face externa na ponta chanfrada. */
-  readonly tipY: number
-}
-
-/** Área com sinal — usada para forçar o contorno em sentido anti-horário. */
-function signedArea(points: readonly THREE.Vector2[]): number {
-  let a = 0
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]
-    const q = points[(i + 1) % points.length]
-    if (p === undefined || q === undefined) continue
-    a += p.x * q.y - q.x * p.y
-  }
-  return a * 0.5
-}
 
 /**
- * Perfil lateral de uma das metades da casca, no plano (z, y). O contorno segue
- * a ponta chanfrada, o degrau do nariz, a face externa, o canto traseiro
- * arredondado e volta pelo plano de junção.
- *
- * Todas as coordenadas já vêm recuadas de `BEVEL_SIZE`: é o chanfro que devolve
- * a peça à cota nominal.
+ * Uma das metades da casca: `side` 1 é a tampa, −1 é o fundo. O perfil lateral, no
+ * plano (z, y), segue a ponta chanfrada, o degrau do nariz, a face externa, o canto
+ * traseiro arredondado e volta pelo plano de junção. Todas as coordenadas já vêm
+ * recuadas de `BEVEL_SIZE`: é o chanfro que devolve a peça à cota nominal.
  */
-function halfShellShape(spec: HalfSpec): THREE.Shape {
-  const { seamY, outerY, noseY, tipY } = spec
-  const sign = Math.sign(outerY - seamY)
-  const zTip = Z_TIP + BEVEL_SIZE
-  const zRear = Z_REAR - BEVEL_SIZE
+function halfShellGeometry(side: 1 | -1): THREE.BufferGeometry {
+  const seamY = SEAM_Y + (side * SEAM_GAP) / 2 + side * BEVEL_SIZE
+  const outerY = side * (T / 2 - BEVEL_SIZE)
+  const noseY = side * (NOSE_T / 2 - BEVEL_SIZE)
+  const tipY = side * (NOSE_T / 2 - BEVEL_SIZE - 0.0016)
+  const tipZ = Z_TIP + BEVEL_SIZE
+  const rearZ = Z_REAR - BEVEL_SIZE
   const radius = REAR_RADIUS - BEVEL_SIZE
-  const pts: THREE.Vector2[] = []
 
-  pts.push(new THREE.Vector2(zTip, seamY))
-  pts.push(new THREE.Vector2(zTip, tipY))
-  pts.push(new THREE.Vector2(Z_CHAMFER, noseY))
-  pts.push(new THREE.Vector2(Z_NOSE_END, noseY))
-  pts.push(new THREE.Vector2(Z_STEP_END, outerY))
-  pts.push(new THREE.Vector2(zRear - radius, outerY))
-
+  const profile = new THREE.Shape()
+  profile.moveTo(tipZ, seamY)
+  profile.lineTo(tipZ, tipY)
+  profile.lineTo(Z_CHAMFER, noseY)
+  profile.lineTo(Z_NOSE_END, noseY)
+  profile.lineTo(Z_STEP_END, outerY)
+  profile.lineTo(rearZ - radius, outerY)
   // Canto traseiro arredondado — é ele que devolve o realce alongado da pega.
-  const cz = zRear - radius
-  const cy = outerY - sign * radius
-  const segments = 7
-  for (let i = 1; i <= segments; i++) {
-    const a = (i / segments) * (Math.PI / 2)
-    pts.push(new THREE.Vector2(cz + Math.sin(a) * radius, cy + sign * Math.cos(a) * radius))
+  for (let i = 1; i <= 7; i++) {
+    const a = (i / 7) * (Math.PI / 2)
+    profile.lineTo(
+      rearZ - radius + Math.sin(a) * radius,
+      outerY - side * radius + side * Math.cos(a) * radius,
+    )
   }
-  pts.push(new THREE.Vector2(zRear, seamY))
+  profile.lineTo(rearZ, seamY)
 
-  if (signedArea(pts) < 0) pts.reverse()
-  return new THREE.Shape(pts)
-}
-
-/** Extruda a metade ao longo da largura e reorienta para o eixo local X. */
-function buildHalfGeometry(spec: HalfSpec): THREE.BufferGeometry {
   const depth = W - BEVEL_THICKNESS * 2
-
-  const geo = new THREE.ExtrudeGeometry(halfShellShape(spec), {
+  const geometry = new THREE.ExtrudeGeometry(profile, {
     depth,
-    bevelEnabled: true,
     bevelThickness: BEVEL_THICKNESS,
     bevelSize: BEVEL_SIZE,
-    bevelOffset: 0,
     bevelSegments: 3,
-    curveSegments: 3,
-    steps: 1,
   })
-  geo.translate(0, 0, -depth / 2)
+  geometry.translate(0, 0, -depth / 2)
   // A forma vive em (z, y); girar -90° em Y põe a extrusão no eixo X e mantém
   // a profundidade no eixo Z com o mesmo sinal.
-  geo.rotateY(-Math.PI / 2)
-  geo.computeBoundingBox()
-  geo.computeBoundingSphere()
-  return geo
+  geometry.rotateY(-Math.PI / 2)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
 }
-
-let shellTopGeo: THREE.BufferGeometry | null = null
-let shellBottomGeo: THREE.BufferGeometry | null = null
-
-function shellGeometries(): { top: THREE.BufferGeometry; bottom: THREE.BufferGeometry } {
-  if (shellTopGeo === null) {
-    shellTopGeo = buildHalfGeometry({
-      seamY: SEAM_Y + SEAM_GAP / 2 + BEVEL_SIZE,
-      outerY: T / 2 - BEVEL_SIZE,
-      noseY: NOSE_T / 2 - BEVEL_SIZE,
-      tipY: NOSE_T / 2 - BEVEL_SIZE - 0.0016,
-    })
-    owned.geometries.push(shellTopGeo)
-  }
-  if (shellBottomGeo === null) {
-    shellBottomGeo = buildHalfGeometry({
-      seamY: SEAM_Y - SEAM_GAP / 2 - BEVEL_SIZE,
-      outerY: -(T / 2 - BEVEL_SIZE),
-      noseY: -(NOSE_T / 2 - BEVEL_SIZE),
-      tipY: -(NOSE_T / 2 - BEVEL_SIZE - 0.0016),
-    })
-    owned.geometries.push(shellBottomGeo)
-  }
-  return { top: shellTopGeo, bottom: shellBottomGeo }
-}
-
-// ---------------------------------------------------------------------------
-// Geometria: nervuras de pega
-// ---------------------------------------------------------------------------
 
 const RIB_COUNT = 7
 const RIB_RADIUS = 0.0008
@@ -837,44 +579,23 @@ const RIB_Z0 = 0.0115
  *  nervura (que atravessa toda a espessura) escaparia da silhueta. */
 const RIB_PITCH = 0.0026
 
-let ribGeo: THREE.BufferGeometry | null = null
-
-function ribGeometry(): THREE.BufferGeometry {
-  if (ribGeo === null) {
-    ribGeo = new THREE.CylinderGeometry(RIB_RADIUS, RIB_RADIUS, T - 0.0004, 10, 1, false)
-    owned.geometries.push(ribGeo)
-  }
-  return ribGeo
-}
-
-function buildRibs(material: THREE.Material): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(ribGeometry(), material, RIB_COUNT * 2)
-  owned.instances.push(mesh)
+function buildRibs(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, RIB_COUNT * 2)
   mesh.name = 'cartucho-nervuras'
-  const dummy = new THREE.Object3D()
-  let i = 0
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < RIB_COUNT; k++) {
-      dummy.position.set(side * (W / 2 - RIB_RADIUS + RIB_PROUD), 0, RIB_Z0 + k * RIB_PITCH)
-      dummy.rotation.set(0, 0, 0)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-      i++
-    }
-  }
-  mesh.instanceMatrix.needsUpdate = true
   mesh.castShadow = true
   mesh.receiveShadow = true
+  const matrix = new THREE.Matrix4()
+  for (let i = 0; i < mesh.count; i++) {
+    const side = i < RIB_COUNT ? -1 : 1
+    const z = RIB_Z0 + (i % RIB_COUNT) * RIB_PITCH
+    mesh.setMatrixAt(i, matrix.makeTranslation(side * (W / 2 - RIB_RADIUS + RIB_PROUD), 0, z))
+  }
   return mesh
 }
 
-// ---------------------------------------------------------------------------
-// Geometria: conector de borda
-// ---------------------------------------------------------------------------
-
 const PCB_WIDTH = 0.066
 const PCB_THICKNESS = 0.0016
-const PCB_Z_TIP = CARTRIDGE_DIMENSIONS.connectorTipZ
+const PCB_Z_TIP = -0.047
 const PCB_Z_BACK = -0.029
 const CONTACT_COUNT = 25
 const CONTACT_PITCH = 0.00254
@@ -882,27 +603,16 @@ const CONTACT_WIDTH = 0.0018
 const CONTACT_LENGTH = 0.008
 const CONTACT_HEIGHT = 0.00006
 
-let pcbGeo: THREE.BufferGeometry | null = null
-let contactGeo: THREE.BufferGeometry | null = null
-
+/** A placa de circuito. A borda de contato afina na ponta, como toda placa de cartucho. */
 function pcbGeometry(): THREE.BufferGeometry {
-  if (pcbGeo === null) {
-    const d = PCB_Z_BACK - PCB_Z_TIP
-    const geo = new THREE.BoxGeometry(PCB_WIDTH, PCB_THICKNESS, d, 1, 1, 1)
-    // Chanfro da borda de contato: a ponta afina, como toda placa de cartucho.
-    const pos = geo.attributes['position']
-    if (pos instanceof THREE.BufferAttribute) {
-      for (let i = 0; i < pos.count; i++) {
-        if (pos.getZ(i) < -d * 0.49) pos.setY(i, pos.getY(i) * 0.55)
-      }
-      pos.needsUpdate = true
-      geo.computeVertexNormals()
-    }
-    geo.translate(0, 0, PCB_Z_TIP + d / 2)
-    pcbGeo = geo
-    owned.geometries.push(geo)
+  const depth = PCB_Z_BACK - PCB_Z_TIP
+  const geometry = new THREE.BoxGeometry(PCB_WIDTH, PCB_THICKNESS, depth)
+  const position = geometry.getAttribute('position')
+  for (let i = 0; i < position.count; i++) {
+    if (position.getZ(i) < 0) position.setY(i, position.getY(i) * 0.55)
   }
-  return pcbGeo
+  geometry.computeVertexNormals()
+  return geometry.translate(0, 0, PCB_Z_TIP + depth / 2)
 }
 
 /**
@@ -911,64 +621,39 @@ function pcbGeometry(): THREE.BufferGeometry {
  * banho de ouro e vira níquel acinzentado.
  */
 function contactGeometry(): THREE.BufferGeometry {
-  if (contactGeo === null) {
-    const geo = new THREE.BoxGeometry(CONTACT_WIDTH, CONTACT_HEIGHT, CONTACT_LENGTH, 1, 1, 4)
-    const pos = geo.attributes['position']
-    if (pos instanceof THREE.BufferAttribute) {
-      const colors = new Float32Array(pos.count * 3)
-      for (let i = 0; i < pos.count; i++) {
-        // z = -L/2 é a ponta de entrada.
-        const t = clamp((pos.getZ(i) + CONTACT_LENGTH / 2) / CONTACT_LENGTH, 0, 1)
-        const wear = 1 - smoothstep(t * 1.35)
-        colors[i * 3] = 1 - wear * 0.1
-        colors[i * 3 + 1] = 1 + wear * 0.04
-        colors[i * 3 + 2] = 1 + wear * 0.42
-      }
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    }
-    contactGeo = geo
-    owned.geometries.push(geo)
+  const geometry = new THREE.BoxGeometry(CONTACT_WIDTH, CONTACT_HEIGHT, CONTACT_LENGTH, 1, 1, 4)
+  const position = geometry.getAttribute('position')
+  const colors = new Float32Array(position.count * 3)
+  for (let i = 0; i < position.count; i++) {
+    // z = -L/2 é a ponta de entrada.
+    const wear = 1 - smooth01(((position.getZ(i) + CONTACT_LENGTH / 2) / CONTACT_LENGTH) * 1.35)
+    colors.set([1 - wear * 0.1, 1 + wear * 0.04, 1 + wear * 0.42], i * 3)
   }
-  return contactGeo
+  return geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
 }
 
-function buildContacts(material: THREE.Material, wear: number): THREE.InstancedMesh {
-  const count = CONTACT_COUNT * 2
-  const mesh = new THREE.InstancedMesh(contactGeometry(), material, count)
-  owned.instances.push(mesh)
+function buildContacts(geometry: THREE.BufferGeometry, material: THREE.Material, wear: number): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, CONTACT_COUNT * 2)
   mesh.name = 'cartucho-contatos'
-  const dummy = new THREE.Object3D()
+  mesh.receiveShadow = true
+  const matrix = new THREE.Matrix4()
   const color = new THREE.Color()
   const rng = createRng(0x51b3d1)
   const x0 = -((CONTACT_COUNT - 1) * CONTACT_PITCH) / 2
+  const y = PCB_THICKNESS / 2 + CONTACT_HEIGHT / 2
   const z = PCB_Z_TIP + 0.0015 + CONTACT_LENGTH / 2
-  let i = 0
-  for (const side of [1, -1]) {
-    for (let k = 0; k < CONTACT_COUNT; k++) {
-      dummy.position.set(
-        x0 + k * CONTACT_PITCH,
-        side * (PCB_THICKNESS / 2 + CONTACT_HEIGHT / 2),
-        z,
-      )
-      dummy.rotation.set(0, 0, 0)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-      // Cada dedo de contato pegou uma dose diferente de uso.
-      const v = 1 - wear * (0.03 + rng() * 0.1)
-      color.setRGB(v, v * 0.995, v * 0.98)
-      mesh.setColorAt(i, color)
-      i++
-    }
+  for (let i = 0; i < mesh.count; i++) {
+    const side = i < CONTACT_COUNT ? 1 : -1
+    mesh.setMatrixAt(i, matrix.makeTranslation(x0 + (i % CONTACT_COUNT) * CONTACT_PITCH, side * y, z))
+    // Cada dedo de contato pegou uma dose diferente de uso.
+    const v = 1 - wear * (0.03 + rng() * 0.1)
+    mesh.setColorAt(i, color.setRGB(v, v * 0.995, v * 0.98))
   }
-  mesh.instanceMatrix.needsUpdate = true
-  if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true
-  mesh.castShadow = false
-  mesh.receiveShadow = true
   return mesh
 }
 
 // ---------------------------------------------------------------------------
-// Geometria: etiqueta de papel
+// Etiqueta de papel
 // ---------------------------------------------------------------------------
 
 const LABEL_THICKNESS = 0.00016
@@ -976,326 +661,185 @@ const LABEL_THICKNESS = 0.00016
 /**
  * Placa de papel com espessura real. A malha do topo e do fundo é deslocada
  * junto — a etiqueta se comporta como uma folha que empena, não como uma caixa:
- * ondulação suave da cola em toda a área e, quando pedido, um canto descolado.
+ * ondulação suave da cola em toda a área e um canto descolado.
  */
-function buildLabelGeometry(spec: LabelSpec, seed: number): THREE.BufferGeometry {
-  const geo = new THREE.BoxGeometry(spec.largura, LABEL_THICKNESS, spec.profundidade, 22, 1, 16)
-  const pos = geo.attributes['position']
-  if (!(pos instanceof THREE.BufferAttribute)) return geo
-
-  const rng = createRng(seed)
-  const phase = rng() * Math.PI * 2
-  const corner = spec.cantoLevantado
-  const lift = spec.alturaLevantada ?? 0
-  const hw = spec.largura / 2
-  const hd = spec.profundidade / 2
-  const radius = Math.min(spec.largura, spec.profundidade) * 0.55
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i)
-    const z = pos.getZ(i)
-    const y = pos.getY(i)
-
+function labelGeometry(spec: LabelSpec, seed: number): THREE.BufferGeometry {
+  const { largura, profundidade, alturaLevantada } = spec
+  const geometry = new THREE.BoxGeometry(largura, LABEL_THICKNESS, profundidade, 22, 1, 16)
+  const position = geometry.getAttribute('position')
+  const phase = createRng(seed)() * Math.PI * 2
+  const radius = Math.min(largura, profundidade) * 0.55
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i)
+    const z = position.getZ(i)
     // Ondulação da cola: amplitude de 25 µm, invisível de frente e evidente
     // em ângulo rasante — que é exatamente como papel colado se comporta.
-    let dy = Math.sin(x * 190 + phase) * 0.000012 + Math.sin(z * 240 + phase * 1.7) * 0.000014
-
-    if (corner !== undefined && lift > 0) {
-      const cx = (corner[0] ?? 0) * hw
-      const cz = (corner[1] ?? 0) * hd
-      const d = Math.hypot(x - cx, z - cz)
-      const t = 1 - smoothstep(d / radius)
-      dy += lift * t * t
-    }
-    pos.setY(i, y + dy)
+    const wave = Math.sin(x * 190 + phase) * 0.000012 + Math.sin(z * 240 + phase * 1.7) * 0.000014
+    const peel = 1 - smooth01(Math.hypot(x + largura / 2, z - profundidade / 2) / radius)
+    position.setY(i, position.getY(i) + (wave + alturaLevantada * peel * peel))
   }
-  pos.needsUpdate = true
-  geo.computeVertexNormals()
-  geo.computeBoundingBox()
-  geo.computeBoundingSphere()
+  geometry.computeVertexNormals()
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
 
   // A BoxGeometry vem com 6 grupos (+X, −X, +Y, −Y, +Z, −Z) e o three emite uma
-  // chamada de desenho por grupo. Só a face +Y leva a arte; as outras cinco são
-  // o mesmo corte de papel, e como o buffer é contíguo dá para fundi-las em
-  // dois grupos — 3 chamadas em vez de 6.
-  const g = geo.groups
-  const before = g[0]
-  const after = g[1]
-  const face = g[2]
-  const rest = [g[3], g[4], g[5]]
-  if (before !== undefined && after !== undefined && face !== undefined && rest[0] !== undefined) {
-    const tail = rest.reduce((sum, grp) => sum + (grp?.count ?? 0), 0)
-    geo.clearGroups()
-    geo.addGroup(before.start, before.count + after.count, LABEL_EDGE_INDEX)
-    geo.addGroup(face.start, face.count, LABEL_FACE_INDEX)
-    geo.addGroup(rest[0].start, tail, LABEL_EDGE_INDEX)
-  }
-
-  owned.geometries.push(geo)
-  return geo
+  // chamada de desenho por grupo. Só a face +Y leva a arte (material 1); as outras
+  // cinco são o mesmo corte de papel (material 0), e como o buffer é contíguo dá
+  // para fundi-las em dois grupos — 3 chamadas em vez de 6.
+  const face = geometry.groups[2]!
+  const rest = face.start + face.count
+  geometry.clearGroups()
+  geometry.addGroup(0, face.start, 0)
+  geometry.addGroup(face.start, face.count, 1)
+  geometry.addGroup(rest, geometry.index!.count - rest, 0)
+  return geometry
 }
-
-/** Índices no array de materiais da etiqueta. */
-const LABEL_EDGE_INDEX = 0
-const LABEL_FACE_INDEX = 1
 
 // ---------------------------------------------------------------------------
 // Materiais
 // ---------------------------------------------------------------------------
 
-interface CartridgeMaterials {
-  readonly shellTop: THREE.MeshPhysicalMaterial
-  readonly shellBottom: THREE.MeshPhysicalMaterial
-  readonly labelFace: THREE.MeshPhysicalMaterial
-  readonly labelEdge: THREE.MeshPhysicalMaterial
-  readonly pcb: THREE.MeshPhysicalMaterial
-  readonly contacts: THREE.MeshPhysicalMaterial
-}
+type CartridgeMaterials = Record<
+  'shellTop' | 'shellBottom' | 'labelFace' | 'labelEdge' | 'pcb' | 'contacts',
+  THREE.MeshPhysicalMaterial
+>
 
-const materialCache = new Map<string, CartridgeMaterials>()
-
-function buildMaterials(info: CartridgeInfo, lib: MaterialLibrary): CartridgeMaterials {
-  const cached = materialCache.get(info.id)
-  if (cached !== undefined) return cached
+async function buildMaterials(info: CartridgeInfo, lib: MaterialLibrary): Promise<CartridgeMaterials> {
+  const prefix = `cartucho-${info.id}`
 
   // A casca sai do mesmo ABS da biblioteca (grão pebble, microarranhões, poeira),
   // só com outra cor e outra escala de tiling — assim o cartucho responde à luz
   // igual ao resto da máquina em vez de parecer vindo de outra cena.
-  const base = lib.caseGraphite()
-  const shellTop = retileClone(base, SHELL_TILING, SHELL_TILING, `cartucho-${info.id}-topo`)
-  shellTop.color = new THREE.Color(info.corSuperior)
-  shellTop.roughness = info.rugosidade
-  shellTop.normalScale = new THREE.Vector2(0.22, 0.22)
+  const abs = lib.caseGraphite()
+  const shellTop = derive(abs, {
+    name: `${prefix}-topo`,
+    color: info.corSuperior,
+    roughness: info.rugosidade,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+  }, SHELL_TILING)
+  const shellBottom = derive(abs, {
+    name: `${prefix}-fundo`,
+    color: info.corInferior,
+    roughness: info.rugosidade + 0.06,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+  }, SHELL_TILING)
 
-  const shellBottom = retileClone(base, SHELL_TILING, SHELL_TILING, `cartucho-${info.id}-fundo`)
-  shellBottom.color = new THREE.Color(info.corInferior)
-  shellBottom.roughness = Math.min(0.78, info.rugosidade + 0.06)
-  shellBottom.normalScale = new THREE.Vector2(0.22, 0.22)
-
-  const art = renderLabelArtwork(info.id)
-  const maps = paperMaps(art, hashString(`paper:${info.id}`))
+  const art = renderLabelArtwork(info)
   const labelFace = new THREE.MeshPhysicalMaterial({
-    name: `cartucho-${info.id}-etiqueta`,
+    name: `${prefix}-etiqueta`,
+    ...(await paperMaps(art, hashString(`paper:${info.id}`))),
     map: texFromCanvas(art, true),
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
     normalScale: new THREE.Vector2(0.55, 0.55),
     // Papel: mais fosco que o ABS da casca e sem nenhum brilho especular duro.
     roughness: 0.72,
-    metalness: 0,
     ior: 1.45,
     specularIntensity: 0.62,
     sheen: 0.22,
     sheenRoughness: 0.9,
-    sheenColor: new THREE.Color(0xf2ece0),
+    sheenColor: 0xf2ece0,
     dithering: true,
   })
-  owned.materials.push(labelFace)
-
   const labelEdge = new THREE.MeshPhysicalMaterial({
-    name: `cartucho-${info.id}-etiqueta-corte`,
+    name: `${prefix}-etiqueta-corte`,
     // O corte da etiqueta mostra o miolo do papel, mais claro que a arte mas
     // encardido pela borda — nunca branco de folha nova.
-    color: new THREE.Color(0xd8d0be),
+    color: 0xd8d0be,
     roughness: 0.9,
-    metalness: 0,
     ior: 1.45,
     specularIntensity: 0.4,
     dithering: true,
   })
-  owned.materials.push(labelEdge)
 
   const pcb = new THREE.MeshPhysicalMaterial({
-    name: `cartucho-${info.id}-placa`,
-    color: new THREE.Color(0x1c4d2c),
+    name: `${prefix}-placa`,
+    color: 0x1c4d2c,
     roughness: 0.48,
-    metalness: 0,
     clearcoat: 0.35,
     clearcoatRoughness: 0.45,
     ior: 1.55,
     dithering: true,
   })
-  owned.materials.push(pcb)
-
   // Ouro de contato: banho fino sobre níquel, um pouco mais áspero que ouro puro.
-  const contacts = retileClone(
-    lib.metal(0xc9a227, 0.3),
-    0.5,
-    0.5,
-    `cartucho-${info.id}-contatos`,
-  )
-  contacts.vertexColors = true
-  contacts.needsUpdate = true
+  const contacts = derive(lib.metal(0xc9a227, 0.3), { name: `${prefix}-contatos`, vertexColors: true }, 0.5)
 
-  const set: CartridgeMaterials = { shellTop, shellBottom, labelFace, labelEdge, pcb, contacts }
-  materialCache.set(info.id, set)
-  return set
+  return { shellTop, shellBottom, labelFace, labelEdge, pcb, contacts }
 }
 
 // ---------------------------------------------------------------------------
 // Montagem
 // ---------------------------------------------------------------------------
 
-export interface CartridgeOptions {
-  /** Compartimento a que o cartucho pertence — define o `partId` interativo. */
-  readonly slot?: 'A' | 'B'
-  /** Biblioteca de materiais. Sem ela, usa a capturada em `build()`. */
-  readonly materials?: MaterialLibrary
-}
+/** Geometrias iguais nos dois cartuchos. */
+type SharedGeometry = Record<'top' | 'bottom' | 'rib' | 'pcb' | 'contact', THREE.BufferGeometry>
 
-let sharedMaterials: MaterialLibrary | null = null
+const buildSharedGeometry = (): SharedGeometry => ({
+  top: halfShellGeometry(1),
+  bottom: halfShellGeometry(-1),
+  rib: new THREE.CylinderGeometry(RIB_RADIUS, RIB_RADIUS, T - 0.0004, 10),
+  pcb: pcbGeometry(),
+  contact: contactGeometry(),
+})
 
-function tagInteractive(group: THREE.Group, info: CartridgeInfo, slot: 'A' | 'B'): void {
-  const data: InteractiveUserData = {
-    partId: slot === 'A' ? 'cartridge-a' : 'cartridge-b',
-    label: `${info.nome} — encaixe no compartimento ${slot}`,
-    cursor: 'grab',
-  }
-  const payload = { ...data, romId: info.id, slot }
-  Object.assign(group.userData, payload)
-  group.traverse((child) => {
-    if (child !== group) Object.assign(child.userData, payload)
-  })
-}
-
-/**
- * Monta um cartucho. `romId` é o id do manifesto — o mesmo valor que vai para
- * `ScreenSource.insertCartridge()`.
- */
-export function createCartridge(romId: string, options: CartridgeOptions = {}): THREE.Group {
-  const lib = options.materials ?? sharedMaterials
-  if (lib === null || lib === undefined) {
-    throw new Error(
-      'Cartridge: biblioteca de materiais indisponível — chame CartridgeModule.build(ctx) antes ou passe `options.materials`.',
-    )
-  }
-
-  let info = getCartridgeInfo(romId)
-  if (info === null) {
-    const fallback = CARTRIDGE_MANIFEST[0]
-    if (fallback === undefined) throw new Error('Cartridge: manifesto de cartuchos vazio.')
-    console.warn(`[Cartridge] cartucho "${romId}" não existe no manifesto — usando "${fallback.id}".`)
-    info = fallback
-  }
-
-  const mats = buildMaterials(info, lib)
+async function buildCartridge(
+  info: CartridgeInfo,
+  lib: MaterialLibrary,
+  shared: SharedGeometry,
+): Promise<THREE.Group> {
+  const { id, nome, slot, repouso, etiqueta } = info
+  const { shellTop, shellBottom, labelFace, labelEdge, pcb, contacts } = await buildMaterials(info, lib)
   const group = new THREE.Group()
-  group.name = `cartucho-${info.id}`
+  group.name = `cartucho-${id}`
+  // Deitado na mesa: o centro do plástico fica a meia espessura do tampo.
+  group.position.set(repouso.x, T / 2, repouso.z)
+  group.rotation.y = repouso.yaw
 
-  const { top, bottom } = shellGeometries()
-
-  const meshTop = new THREE.Mesh(top, mats.shellTop)
-  meshTop.name = 'cartucho-casca-superior'
-  meshTop.castShadow = true
-  meshTop.receiveShadow = true
-  group.add(meshTop)
-
-  const meshBottom = new THREE.Mesh(bottom, mats.shellBottom)
-  meshBottom.name = 'cartucho-casca-inferior'
-  meshBottom.castShadow = true
-  meshBottom.receiveShadow = true
-  group.add(meshBottom)
-
-  group.add(buildRibs(mats.shellTop))
-
-  const pcbMesh = new THREE.Mesh(pcbGeometry(), mats.pcb)
-  pcbMesh.name = 'cartucho-placa'
-  pcbMesh.castShadow = true
-  pcbMesh.receiveShadow = true
-  group.add(pcbMesh)
-
-  group.add(buildContacts(mats.contacts, info.desgasteContatos))
-
-  const labelGeo = buildLabelGeometry(info.etiqueta, hashString(`label:${info.id}`))
-  // Grupos já fundidos em `buildLabelGeometry`: 0 = corte do papel (é ele que dá
-  // a espessura visível da etiqueta), 1 = face impressa.
-  const labelMaterials: THREE.Material[] = []
-  labelMaterials[LABEL_EDGE_INDEX] = mats.labelEdge
-  labelMaterials[LABEL_FACE_INDEX] = mats.labelFace
-  const label = new THREE.Mesh(labelGeo, labelMaterials)
-  label.name = 'cartucho-etiqueta'
+  const add = (
+    name: string,
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material | THREE.Material[],
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.name = name
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    group.add(mesh)
+    return mesh
+  }
+  add('cartucho-casca-superior', shared.top, shellTop)
+  add('cartucho-casca-inferior', shared.bottom, shellBottom)
+  group.add(buildRibs(shared.rib, shellTop))
+  add('cartucho-placa', shared.pcb, pcb)
+  group.add(buildContacts(shared.contact, contacts, info.desgasteContatos))
+  const label = add('cartucho-etiqueta', labelGeometry(etiqueta, hashString(`label:${id}`)), [labelEdge, labelFace])
   // 15 µm de cola entre o papel e o ABS — evita faces coplanares sem abrir vão.
-  label.position.set(
-    info.etiqueta.deslocamentoX,
-    T / 2 + LABEL_THICKNESS / 2 + 0.000015,
-    info.etiqueta.deslocamentoZ,
-  )
-  label.castShadow = true
-  label.receiveShadow = true
-  group.add(label)
+  label.position.set(etiqueta.deslocamentoX, T / 2 + LABEL_THICKNESS / 2 + 0.000015, etiqueta.deslocamentoZ)
 
-  tagInteractive(group, info, options.slot ?? 'A')
+  const data: InteractiveUserData & { readonly romId: string; readonly slot: 'A' | 'B' } = {
+    partId: slot === 'A' ? 'cartridge-a' : 'cartridge-b',
+    label: `${nome} — encaixe no compartimento ${slot}`,
+    cursor: 'grab',
+    romId: id,
+    slot,
+  }
+  group.traverse((node) => Object.assign(node.userData, data))
   return group
 }
 
-// ---------------------------------------------------------------------------
-// SceneModule
-// ---------------------------------------------------------------------------
+/** Módulo de cena consumido pelo Engine. */
+export const CartridgeModule: SceneModule = {
+  name: 'Cartridge',
 
-/** Pose de repouso dos cartuchos soltos sobre a mesa. */
-interface RestingPose {
-  readonly romId: CartridgeId
-  readonly slot: 'A' | 'B'
-  readonly x: number
-  readonly z: number
-  readonly yaw: number
-}
-
-/**
- * Os dois cartuchos que ficam largados na mesa, à esquerda do console — fora da
- * pegada do teclado (0.435 de largura, centrado) e do próprio console (0.400).
- */
-const RESTING: readonly RestingPose[] = [
-  { romId: 'arcade-vermelho', slot: 'A', x: -0.303, z: 0.058, yaw: -0.16 },
-  { romId: 'preto-generico', slot: 'B', x: -0.296, z: 0.152, yaw: 0.11 },
-]
-
-class CartridgeSceneModule implements SceneModule {
-  readonly name = 'Cartridge'
-
-  #root: THREE.Group | null = null
-
-  async build(ctx: ModuleContext): Promise<THREE.Group> {
-    sharedMaterials = ctx.materials
-
+  async build({ materials }) {
     const root = new THREE.Group()
     root.name = 'cartuchos'
-
-    for (const pose of RESTING) {
+    let shared: SharedGeometry | null = null
+    for (const info of CARTRIDGE_MANIFEST) {
       // Cada cartucho gera rótulo + papel + geometria: uma fatia por cartucho
       // mantém o boot em tarefas curtas (ver core/cooperative.ts).
       await yieldToMain()
-      const cart = createCartridge(pose.romId, { slot: pose.slot, materials: ctx.materials })
-      // Deitado na mesa: o centro do plástico fica a meia espessura do tampo.
-      cart.position.set(pose.x, T / 2, pose.z)
-      cart.rotation.y = pose.yaw
-      root.add(cart)
+      shared ??= buildSharedGeometry()
+      root.add(await buildCartridge(info, materials, shared))
     }
-
-    this.#root = root
     return root
-  }
-
-  dispose(): void {
-    this.#root?.clear()
-    this.#root = null
-    for (const mesh of owned.instances) mesh.dispose()
-    owned.instances.length = 0
-    for (const g of owned.geometries) g.dispose()
-    for (const m of owned.materials) m.dispose()
-    for (const t of owned.textures) t.dispose()
-    owned.geometries.length = 0
-    owned.materials.length = 0
-    owned.textures.length = 0
-    materialCache.clear()
-    shellTopGeo = null
-    shellBottomGeo = null
-    ribGeo = null
-    pcbGeo = null
-    contactGeo = null
-    sharedMaterials = null
-  }
+  },
 }
-
-/** Módulo de cena consumido pelo Engine. */
-export const CartridgeModule: SceneModule = new CartridgeSceneModule()

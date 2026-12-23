@@ -129,7 +129,7 @@ This machine's color identity comes from five accents against graphite and silve
 | **STOP** | **red** | `#C4342A` |
 | **L GRA / R GRA** | **aged green** | nominal effective albedo `#2F5E2F` *(the `#5A9E5C` base is multiplied in linear space by `[0.28, 0.33, 0.27]`, then varied ±6 % per key; calibrated in `Keyboard.ts` by measuring the AgX render against `reference/raw/Gradiente_expert_XP-800_keyboard_correct.jpg`, target ≈ rgb(133,147,122))* |
 | **Cursor keys** | **blue** | `#3E7FA8` |
-| **MSX badge** | **red box, white type** | `#6F1215` *(input compensation recorded in `Keyboard.ts`: direct `#CC2229` returns pink through AgX; the darker input returns the saturated brick red of the reference. `PALETTE.msxRed = #CC2229` is currently unused.)* |
+| **MSX badge** | **red box, white type** | `#6F1215` *(input compensation recorded in `Keyboard.ts`: direct `#CC2229` returns pink through AgX; the darker input returns the saturated brick red of the reference.)* |
 | Keyboard shell | aged warm silver | `#8D8981` *(the factory `#A8A49B` material is cloned, darkened for 41 years of aging, then modulated by a deterministic 0.88–1.00 grime map; provenance: `Keyboard.ts` material calibration and `reference/raw/Gradiente_expert_XP-800_keyboard_correct.jpg`)* |
 | Black inset panel | matte near-black | `#141414` *(formerly `#232323`; at 15% albedo the panel rendered gray under the softbox and made the keycaps appear to float. Real black ABS reflects 4–6%. Recalibrated 2026-07-28 from `shots/probe/sem-capas-topo.png`.)* |
 | Main unit shell | warm brown graphite | `#4A3B33` *(formerly `#3A3733`; the top was resampled in `reference/raw/CF3000_and_XP800.jpg` at rgb(42.8,33.5,30.0), then white-balanced against the tile at rgb(81.0,77.7,72.7) to rgb(42.8,34.9,33.4). The former neutral value turned blue under the cool fill.)* |
@@ -185,13 +185,12 @@ upward, sideways, and rearward. Use deeply curved glass, a heavy bezel, and visi
 mask around the emulator framebuffer.
 
 Conceptual screen pipeline, in optical order:
-1. Source framebuffer uses its native logical size: **272×208** for the classic
-   WebMSX MSX1 signal (visible image plus its borders), or **256×192** for the
-   procedural fallback's active VDP area. These are the dimensions reported by
-   `ScreenSource.width/height`, independent of backing-canvas supersampling.
-   The procedural presentation texture stays padded to **272×240** so its
-   generated border survives CRT overscan; that padding is not a claim that the
-   procedural framebuffer itself is 272×240.
+1. Source framebuffer uses its native logical size, borders included: **272×208** for
+   the classic WebMSX MSX1 signal, **272×240** for the internal screen, whose picture is
+   256×192. These are the dimensions reported by `ScreenSource.width/height`, independent
+   of backing-canvas supersampling. The phosphor target has the same size, so that each
+   pixel of the source gets one of its own. (Corrected 2026-12-23: the internal screen
+   reported 256×192, which squeezed its 240 lines into 192 and smeared the text.)
 2. **Barrel distortion** matching the physical glass curvature.
 3. **Aperture-grille / shadow-mask** phosphor pattern, RGB triads.
 4. **Scanlines** with correct duty cycle, slight bloom between lines.
@@ -269,7 +268,7 @@ compiled during boot: the scene reveals without AO, its programs link in the bac
 from the first idle moment, and the pass joins the chain once they are ready, unless the
 adaptive ladder has already reached its AO-off tier (the ladder stays authoritative and
 monotone-down). Automation (`navigator.webdriver`) and fine-pointer devices keep AO from
-the first frame so captures stay deterministic. Provenance: `enableDeferredAO` in
+the first frame so captures stay deterministic. Provenance: `enableAO` in
 `main.ts`; shader compilation was 73–85% of the cold boot on the iOS 27 simulator on
 2026-08-10.
 
@@ -331,10 +330,11 @@ flap swing with gravity, cable catenary sag on the keyboard cable and AC cord.
   and will not ship; C-BIOS can only start cartridges, so empty WebMSX slots produce a
   dead end. The route mirrors the real machine:
   - both slots empty → procedural BASIC prompt, with no third-party request;
-  - a cartridge is inserted → WebMSX is fetched and promoted, carrying the inserted ROMs
-    (`promoteToWebMsx` re-applies the desired slots before switching);
-  - last cartridge ejected → BASIC prompt without marking WebMSX unavailable.
-  `webMsxNeedsCartridge` implements this. WebMSX-always would restore the initial dead end.
+  - switched on with a cartridge in → WebMSX is fetched once, gets the cartridges and drives
+    the tube. BASIC stands in until it arrives;
+  - last cartridge ejected → WebMSX sleeps and the BASIC prompt returns.
+  [The state map](state-machines.md) has every transition. WebMSX-always would restore the
+  initial dead end.
 
 ## 10. Performance budget
 

@@ -1,81 +1,99 @@
 ---------------------------- MODULE ScreenRoute ----------------------------
-EXTENDS FiniteSets
+\* src/emulator/index.ts: which of two screens the tube shows, and what the
+\* cartridges of WebMSX hold. Every call ends in the same `sync()`.
+EXTENDS Naturals
 
-\* Cartridge-gated configuration. Abstract each supported ROM to occupancy
-\* of its slot. Only the candidate's insert has a separate completion event.
-VARIABLES phase, power, wanted, pending, mounted, reading
-vars == <<phase, power, wanted, pending, mounted, reading>>
+VARIABLES phase, power, slots, file, mounted, internal, downloads
+vars == <<phase, power, slots, file, mounted, internal, downloads>>
+
 Slots == {"A", "B"}
-Idle == "none"
-Loading == phase = "loading"
-Live == phase = "webmsx"
-Mutable == power /\ phase # "disposed"
+Cartridges == {"game", "black"}
+\* The black cartridge has a demo, until the visitor puts a file of theirs in it.
+Files == {"demo", "first file", "second file"}
+Empty == [s \in Slots |-> "none"]
+Roms(inSlots, inBlack) ==
+    [s \in Slots |-> IF inSlots[s] = "black" THEN inBlack ELSE inSlots[s]]
 
 Init ==
-    /\ phase = "procedural"
+    /\ phase = "unloaded"
     /\ power = FALSE
-    /\ wanted = {}
-    /\ pending = {}
-    /\ mounted = {}
-    /\ reading = Idle
+    /\ slots = Empty
+    /\ file = "demo"
+    /\ mounted = Empty
+    /\ internal = FALSE
+    /\ downloads = 0
+
+\* `from` is the phase before, with the power, slots and file already new.
+Sync(from) ==
+    LET work == power' /\ slots' # Empty
+        to == IF work /\ from = "unloaded" THEN "loading"
+              ELSE IF work /\ from = "asleep" THEN "live"
+              ELSE IF ~work /\ from = "live" THEN "asleep"
+              ELSE from
+    IN \/ /\ phase' = to
+          /\ internal' = (power' /\ to # "live")
+          /\ mounted' = IF to = "live" THEN Roms(slots', file') ELSE mounted
+          /\ downloads' = IF from = "unloaded" /\ to = "loading" THEN downloads + 1 ELSE downloads
+       \* WebMSX may throw whenever it is asked for something.
+       \/ /\ from = "live" \/ to = "live"
+          /\ phase' = "failed"
+          /\ internal' = power'
+          /\ UNCHANGED <<mounted, downloads>>
 
 Switch ==
-    /\ phase # "disposed"
     /\ power' = ~power
-    /\ phase' = IF Loading THEN "cancelling" ELSE phase
-    /\ pending' = IF Loading THEN pending \cup wanted ELSE pending
-    /\ UNCHANGED <<wanted, mounted, reading>>
+    /\ UNCHANGED <<slots, file>>
+    /\ Sync(phase)
 
-Change(s) ==
-    /\ Mutable
-    /\ wanted' = IF s \in wanted THEN wanted \ {s} ELSE wanted \cup {s}
-    /\ mounted' = IF Live THEN wanted' ELSE mounted
-    /\ pending' = IF Loading \/ phase = "cancelling" THEN pending \cup {s} ELSE pending
-    /\ phase' = IF wanted' # {} THEN phase
-                ELSE IF Live THEN "procedural"
-                ELSE IF Loading THEN "cancelling" ELSE phase
-    /\ UNCHANGED <<reading, power>>
+Insert(s, c) ==
+    /\ \A other \in Slots : slots[other] # c
+    /\ slots' = [slots EXCEPT ![s] = c]
+    /\ UNCHANGED <<power, file>>
+    /\ Sync(phase)
 
-Launch ==
-    /\ Mutable /\ phase = "procedural" /\ wanted # {}
-    /\ phase' = "loading"
-    /\ pending' = pending \cup wanted
-    /\ UNCHANGED <<power, mounted, wanted, reading>>
+Eject(s) ==
+    /\ slots[s] # "none"
+    /\ slots' = [slots EXCEPT ![s] = "none"]
+    /\ UNCHANGED <<power, file>>
+    /\ Sync(phase)
 
-\* Remove BEFORE awaiting. A concurrent edit can immediately requeue s.
-Apply(s) ==
-    /\ Loading /\ reading = Idle /\ s \in pending
-    /\ pending' = pending \ {s}
-    /\ reading' = IF s \in wanted THEN s ELSE Idle
-    /\ mounted' = IF s \in wanted THEN mounted ELSE mounted \ {s}
-    /\ UNCHANGED <<phase, wanted, power>>
+\* The internal screen runs no ROM, so a file is no reason to restart it.
+Choose(f) ==
+    /\ f # file
+    /\ file' = f
+    /\ UNCHANGED <<power, slots>>
+    /\ IF phase = "live" THEN Sync(phase) ELSE UNCHANGED <<phase, mounted, internal, downloads>>
 
-Complete ==
-    /\ reading # Idle
-    /\ mounted' = mounted \cup {reading}
-    /\ reading' = Idle
-    /\ UNCHANGED <<phase, wanted, pending, power>>
+\* The visitor may have changed everything since the download began.
+Downloaded ==
+    /\ phase = "loading"
+    /\ UNCHANGED <<power, slots, file>>
+    /\ Sync("live")
 
-Finish ==
-    /\ reading = Idle
-    /\ (Loading /\ pending = {}) \/ phase = "cancelling"
-    /\ phase' = IF Loading THEN "webmsx" ELSE "procedural"
-    /\ UNCHANGED <<power, wanted, pending, mounted, reading>>
+DownloadFails ==
+    /\ phase = "loading"
+    /\ phase' = "failed"
+    /\ UNCHANGED <<power, slots, file, mounted, internal, downloads>>
 
-Retire ==
-    /\ phase # "disposed"
-    /\ phase' \in (IF Loading \/ Live THEN {"disposed", "failed"} ELSE {"disposed"})
-    /\ power' = IF phase' = "disposed" THEN FALSE ELSE power
-    /\ mounted' = {}
-    /\ pending' = {}
-    /\ reading' = Idle
-    /\ UNCHANGED wanted
+BreaksInUse ==
+    /\ phase = "live"
+    /\ phase' = "failed"
+    /\ internal' = power
+    /\ UNCHANGED <<power, slots, file, mounted, downloads>>
 
-Next == Switch \/ Launch \/ Complete \/ Finish \/ Retire \/ (phase = "disposed" /\ UNCHANGED vars)
-        \/ (\E s \in Slots : Change(s) \/ Apply(s))
+Next ==
+    \/ Switch
+    \/ \E s \in Slots : Eject(s) \/ \E c \in Cartridges : Insert(s, c)
+    \/ \E f \in Files : Choose(f)
+    \/ Downloaded \/ DownloadFails \/ BreaksInUse
 
-PublishedMatches == Live => (wanted # {} /\ mounted = wanted /\ reading = Idle /\ pending = {})
-CandidateHasWork == Loading => (power /\ wanted # {})
-Released == phase \in {"failed", "disposed"} => (reading = Idle /\ mounted = {} /\ pending = {})
-TerminalOff == phase = "disposed" => ~power
+Work == power /\ slots # Empty
+
+RunsExactlyWithWork ==
+    /\ phase = "live" => Work
+    /\ phase \in {"unloaded", "asleep"} => ~Work
+HoldsTheSlots == phase = "live" => mounted = Roms(slots, file)
+OneScreen == internal = (power /\ phase # "live")
+NothingBeforeTheDownload == phase \in {"unloaded", "loading"} => mounted = Empty
+OneDownload == downloads = IF phase = "unloaded" THEN 0 ELSE 1
 =============================================================================

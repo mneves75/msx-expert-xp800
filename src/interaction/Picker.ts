@@ -1,201 +1,81 @@
 import * as THREE from 'three'
-import type { InteractiveUserData, PartId } from '../core/types'
+import type { CameraRig } from '../core/CameraRig'
+import type { InteractiveUserData } from '../core/types'
 
 /**
  * Picker — raycast hit-testing, hover state, and pointer gestures over the 3D scene.
  *
- * ## What counts as a hit
+ * Interactive parts are tagged by their own modules with {@link InteractiveUserData}. The ray runs
+ * against a small dedicated set: the tagged meshes, plus a box around every opaque mesh. That keeps
+ * occlusion without intersecting the complete production mesh tree on every hover frame. The
+ * nearest intersection decides: a tagged mesh is the hit, a box means nothing is hit. See-through
+ * meshes stay out of the set, so the silkscreen decal floating 0.15 mm in front of a cartridge
+ * cover does not eat its own click, and the CRT faceplate does not shield the phosphor behind it.
  *
- * Interactive parts are tagged by their own modules with {@link InteractiveUserData} on
- * `Object3D.userData` (`partId`, pt-BR `label`, CSS `cursor`). The picker snapshots those
- * targets into a small dedicated raycast set. Opaque scene geometry is represented by
- * low-poly bounding-box blockers, preserving occlusion without intersecting the complete
- * production mesh tree on every hover frame.
+ * The keycaps render from a handful of `InstancedMesh`es, so `Keyboard.ts` adds an invisible proxy
+ * box per key that carries the tag: three's raycaster ignores `visible`.
  *
- * Intersections are consumed front-to-back with one rule that does all the work:
- *
- * - tagged (directly or via an ancestor) → that is the hit;
- * - **see-through** (transparent, `depthWrite: false`, or transmissive) → keep going;
- * - anything else → an opaque blocker, the ray stops there and nothing is hit.
- *
- * That single rule is why the silkscreen decal floating 0.15 mm in front of a cartridge
- * cover does not eat its own click, why the transmissive CRT faceplate does not shield
- * the phosphor behind it, and why you still cannot click a keycap through the console.
- *
- * ## Instanced keycaps
- *
- * The 89 keycaps render from a handful of `InstancedMesh`es, so they carry no per-key
- * userData. `Keyboard.ts` solves this with an invisible, correctly-sized proxy box per
- * key that *does* carry the tag — three's raycaster ignores `visible`, so the proxies
- * cost nothing to draw and everything still hit-tests per key.
- *
- * ## Pointer model
- *
- * The picker shares the canvas with `CameraRig`. On a press that lands on a part it
- * disables the rig for the duration of the gesture, so dragging a knob never spins the
- * camera, and hands control straight back on release. Hover is recomputed once per frame
- * from the last pointer position rather than on every `pointermove`, which keeps the cost
- * flat when a trackpad fires 240 events a second.
- *
- * Touch has no hover: a tap is press + release at the same point, and the tooltip is
- * suppressed entirely.
+ * The picker shares the canvas with `CameraRig` and disables the rig while a part is held. Hover is
+ * recomputed once per frame rather than on every `pointermove`, which keeps the cost flat when a
+ * trackpad fires 240 events a second. Touch has no hover, so it gets no tooltip either.
  */
 
-// ---------------------------------------------------------------------------
-// Public shapes
-// ---------------------------------------------------------------------------
+/** Pixels of travel before a press becomes a drag. Must match `CameraRig`'s. */
+const DRAG_THRESHOLD = 4
+/** Milliseconds the pointer must rest on a part before the tooltip appears. */
+const TOOLTIP_DELAY = 130
 
-export type PickCursor = NonNullable<InteractiveUserData['cursor']>
-
-export interface PickHit {
+/** The part under the pointer: its own tag, plus where the ray found it. */
+export interface PickHit extends InteractiveUserData {
+  readonly cursor: NonNullable<InteractiveUserData['cursor']>
   /** The tagged object — not necessarily the mesh the ray touched. */
   readonly object: THREE.Object3D
-  readonly partId: PartId
-  readonly label: string
-  readonly cursor: PickCursor
-  readonly keyCode: string | undefined
   /** Set when the tagged object is an `InstancedMesh`. */
   readonly instanceId: number | undefined
-  readonly point: THREE.Vector3
-  readonly distance: number
-  /** Everything else the module left on `userData` (`romId`, `slot`, …). */
-  readonly userData: Readonly<Record<string, unknown>>
+  /** Set on cartridges. */
+  readonly romId?: string
 }
 
-export interface PickerHandlers {
+interface PickerHandlers {
   /** Hover entered, moved to another part, or left (`null`). */
-  onHover?(hit: PickHit | null): void
-  onPress?(hit: PickHit, event: PointerEvent): void
+  onHover(hit: PickHit | null): void
+  onPress(hit: PickHit): void
   /** Pointer moved past the drag threshold while pressing `hit`. Deltas in pixels. */
-  onDrag?(hit: PickHit, dx: number, dy: number, event: PointerEvent): void
+  onDrag(hit: PickHit, dx: number, dy: number): void
   /** Gesture finished. `dragged` distinguishes a click from a drag. */
-  onRelease?(hit: PickHit, dragged: boolean, event: PointerEvent): void
-  /** Press that landed on nothing interactive. */
-  onMiss?(event: PointerEvent): void
-  /** Last word on the tooltip text — lets state-dependent labels override userData. */
-  labelFor?(hit: PickHit): string
+  onRelease(hit: PickHit, dragged: boolean): void
+  /** Tooltip text, which may depend on state the part's own label cannot know. */
+  labelFor(hit: PickHit): string
 }
 
-/** The slice of `CameraRig` the picker needs. Structural so it never imports it. */
-export interface OrbitControlLike {
-  enabled: boolean
-  notifyInteraction(): void
+/** `object` or its nearest ancestor that carries a tag. */
+function taggedAncestor(object: THREE.Object3D): THREE.Object3D | null {
+  let node: THREE.Object3D | null = object
+  while (node !== null && node.userData['partId'] === undefined) node = node.parent
+  return node
 }
-
-export interface PickerOptions {
-  readonly camera: THREE.Camera
-  readonly scene: THREE.Scene
-  readonly domElement: HTMLElement
-  readonly handlers?: PickerHandlers
-  readonly orbit?: OrbitControlLike | null
-  /** Where the tooltip is appended. Defaults to the canvas's parent. */
-  readonly tooltipHost?: HTMLElement | null
-  /** Pixels of travel before a press becomes a drag. Must match `CameraRig`'s (4). */
-  readonly dragThreshold?: number
-  /** Milliseconds the pointer must rest on a part before the tooltip appears. */
-  readonly tooltipDelay?: number
-  readonly tooltips?: boolean
-}
-
-// ---------------------------------------------------------------------------
-// userData decoding
-// ---------------------------------------------------------------------------
-
-const CURSORS: ReadonlySet<string> = new Set(['pointer', 'grab', 'ew-resize'])
-const PART_IDS: ReadonlySet<string> = new Set<PartId>([
-  'power-switch',
-  'slot-a-cover',
-  'slot-b-cover',
-  'cartridge-a',
-  'cartridge-b',
-  'keyboard-key',
-  'crt-screen',
-  'crt-knob-brightness',
-  'crt-knob-contrast',
-  'joystick-stick',
-  'joystick-button-a',
-  'joystick-button-b',
-  'speaker-level-knob',
-  'voltage-selector',
-])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function readCursor(value: unknown): PickCursor {
-  return typeof value === 'string' && CURSORS.has(value) ? (value as PickCursor) : 'pointer'
-}
-
-/** `userData` carries a `partId` we recognise. */
-function taggedPart(object: THREE.Object3D): { partId: PartId; data: Record<string, unknown> } | null {
-  const data = object.userData
-  if (!isRecord(data)) return null
-  const partId = data['partId']
-  if (typeof partId !== 'string' || !PART_IDS.has(partId)) return null
-  return { partId: partId as PartId, data }
-}
-
-interface TaggedTarget {
-  readonly kind: 'target'
-  readonly rayObject: THREE.Object3D
-  readonly taggedObject: THREE.Object3D
-  readonly partId: PartId
-  readonly data: Record<string, unknown>
-}
-
-interface OcclusionTarget {
-  readonly kind: 'occluder'
-  readonly rayObject: THREE.Object3D
-  readonly source: THREE.Object3D
-  /** Source-local unit-box transform. `null` means raycast the source directly. */
-  readonly localMatrix: THREE.Matrix4 | null
-}
-
-type PickCandidate = TaggedTarget | OcclusionTarget
 
 /** Can the ray keep going through this mesh, or does it stop here? */
-function isSeeThrough(object: THREE.Object3D): boolean {
-  const holder = object as unknown as { material?: THREE.Material | THREE.Material[] }
-  const material = holder.material
-  if (material === undefined) return true
-  const list = Array.isArray(material) ? material : [material]
-  if (list.length === 0) return true
-  return list.every((entry) => {
-    if (!entry) return true
-    if (entry.transparent === true) return true
-    if (entry.depthWrite === false) return true
-    // Transmissive glass renders opaque-queued but is physically see-through: the CRT
-    // faceplate must not shield the phosphor it sits in front of.
-    const physical = entry as Partial<THREE.MeshPhysicalMaterial>
-    return typeof physical.transmission === 'number' && physical.transmission > 0
-  })
+function isSeeThrough(mesh: THREE.Mesh): boolean {
+  return [mesh.material].flat().every(({ transparent, depthWrite }) => transparent || !depthWrite)
 }
 
-// ---------------------------------------------------------------------------
-// Picker
-// ---------------------------------------------------------------------------
+function boundsOf({ geometry }: THREE.Mesh): THREE.Box3 {
+  if (geometry.boundingBox === null) geometry.computeBoundingBox()
+  return geometry.boundingBox!
+}
 
 export class RaycastPicker {
-  enabled = true
-
-  private readonly camera: THREE.Camera
-  private readonly scene: THREE.Scene
-  private readonly domElement: HTMLElement
-  private readonly handlers: PickerHandlers
-  private readonly orbit: OrbitControlLike | null
-  private readonly dragThreshold: number
-  private readonly tooltipDelay: number
-  private readonly tooltipsEnabled: boolean
-
   private readonly raycaster = new THREE.Raycaster()
   private readonly pointer = new THREE.Vector2()
-  private readonly intersections: THREE.Intersection[] = []
   private readonly pickObjects: THREE.Object3D[] = []
-  private readonly candidateByObject = new Map<THREE.Object3D, PickCandidate>()
-  private readonly occluderGeometry = new THREE.BoxGeometry(1, 1, 1)
-  private readonly occluderMaterial = new THREE.MeshBasicMaterial()
-  private pickSetDirty = true
+  /** Tagged mesh → the object that carries its tag. Any other pick object is a blocker. */
+  private readonly targets = new Map<THREE.Object3D, THREE.Object3D>()
+  /** Unit box → the opaque mesh it stands in for. Its `matrix` is relative to that mesh. */
+  private readonly boxes = new Map<THREE.Mesh, THREE.Mesh>()
+  private readonly boxGeometry = new THREE.BoxGeometry(1, 1, 1)
+  private readonly boxMaterial = new THREE.MeshBasicMaterial()
+  private pickSetDirty = false
 
   private hoverHit: PickHit | null = null
   private hoverStale = false
@@ -209,78 +89,59 @@ export class RaycastPicker {
   private activeHit: PickHit | null = null
   private activePointerId: number | null = null
   private activeDragged = false
-  private downX = 0
-  private downY = 0
   private lastX = 0
   private lastY = 0
-  private orbitWasEnabled = true
 
   private tooltip: HTMLDivElement | null = null
-  private readonly tooltipHost: HTMLElement | null
   private tooltipTimer = 0
-  private tooltipText = ''
 
   private cachedRect: DOMRectReadOnly | null = null
-  private rectDirty = true
   private readonly cameraWorld = new THREE.Matrix4()
   private readonly cameraProjection = new THREE.Matrix4()
-  private cameraCached = false
-  private readonly resizeObserver: ResizeObserver | null
 
-  private disposed = false
-
-  constructor(options: PickerOptions) {
-    this.camera = options.camera
-    this.scene = options.scene
-    this.domElement = options.domElement
-    this.handlers = options.handlers ?? {}
-    this.orbit = options.orbit ?? null
-    this.dragThreshold = options.dragThreshold ?? 4
-    this.tooltipDelay = options.tooltipDelay ?? 130
-    this.tooltipsEnabled = options.tooltips ?? true
-    this.tooltipHost = options.tooltipHost ?? this.domElement.parentElement ?? document.body
-
-    // A 1.2 mm keycap gap is a lot smaller than the raycaster's default line/point
-    // thresholds; meshes ignore those, but keeping them tight costs nothing.
-    this.raycaster.params.Line = { threshold: 0.0005 }
-    this.raycaster.params.Points = { threshold: 0.0005 }
-
-    this.resizeObserver =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => {
-            this.markRectDirty()
-          })
-    this.resizeObserver?.observe(this.domElement)
+  constructor(
+    private readonly camera: THREE.Camera,
+    private readonly scene: THREE.Scene,
+    private readonly domElement: HTMLElement,
+    private readonly orbit: CameraRig,
+    private readonly handlers: PickerHandlers,
+    /** Aborting it removes every listener. */
+    signal: AbortSignal,
+  ) {
     this.refreshPickSet()
-    this.attach()
+    new ResizeObserver(this.markRectDirty).observe(domElement)
+    domElement.addEventListener('pointerdown', this.onPointerDown, { signal })
+    domElement.addEventListener('pointerenter', this.onPointerEnter, { signal })
+    domElement.addEventListener('pointerleave', this.onPointerLeave, { signal })
+    window.addEventListener('pointermove', this.onPointerMove, { passive: true, signal })
+    window.addEventListener('pointerup', this.onPointerUp, { signal })
+    window.addEventListener('pointercancel', this.onPointerCancel, { signal })
+    window.addEventListener('blur', this.onWindowBlur, { signal })
+    window.addEventListener('resize', this.markRectDirty, { signal })
+    window.addEventListener('scroll', this.markRectDirty, { capture: true, signal })
   }
 
   // ── Frame hook ─────────────────────────────────────────────────────────────
 
   /** Recompute hover. Call once per frame — the camera may have moved on its own. */
   update(): void {
-    if (this.disposed) return
-    const cameraChanged = this.captureCameraMatrices()
-    if (!cameraChanged && !this.pointerDirty && !this.hoverStale && !this.pickSetDirty) return
+    if (!this.cameraMoved() && !this.pointerDirty && !this.hoverStale && !this.pickSetDirty) return
 
     if (this.pickSetDirty) this.refreshPickSet()
-    if (this.pointerDirty || this.rectDirty) {
-      const rect = this.readRect()
-      this.pointerReachable = this.pointerInside && this.pointerOverCanvas(rect)
-    }
+    if (this.pointerDirty) this.pointerReachable = this.pointerInside && this.canvasIsOnTop()
     this.pointerDirty = false
 
-    if (!this.enabled || !this.pointerReachable || this.activeHit !== null) {
-      if (this.hoverHit !== null && (!this.enabled || !this.pointerReachable)) this.setHover(null)
+    if (!this.pointerReachable) {
+      if (this.hoverHit !== null) this.setHover(null)
       return
     }
+    if (this.activeHit !== null) return
 
     if (this.hoverStale) {
       this.hoverStale = false
       this.hoverHit = null
     }
-    this.setHover(this.hitTest(this.clientX, this.clientY, this.readRect()))
+    this.setHover(this.pickAt(this.clientX, this.clientY))
   }
 
   /**
@@ -293,225 +154,110 @@ export class RaycastPicker {
   }
 
   /**
-   * Is the canvas really the top-most thing under the cursor?
-   *
-   * `pointerenter` alone is not enough: the HUD floats over the canvas, and hovering a
-   * control panel must not also light up the machine behind it. `elementFromPoint`
-   * answers that exactly. The result is cached until the pointer or canvas rect changes,
-   * so camera auto-rotation does not trigger another DOM hit-test by itself.
+   * `pointerenter` alone is not enough: the HUD floats over the canvas, and hovering a control
+   * panel must not also light up the machine behind it. Asked again only when the pointer or the
+   * canvas rect changes, so camera auto-rotation does not trigger a DOM hit-test by itself.
    */
-  private pointerOverCanvas(rect: DOMRectReadOnly): boolean {
-    if (
-      this.clientX < rect.left ||
-      this.clientX > rect.right ||
-      this.clientY < rect.top ||
-      this.clientY > rect.bottom
-    ) {
+  private canvasIsOnTop(): boolean {
+    const { left, right, top, bottom } = this.readRect()
+    if (this.clientX < left || this.clientX > right || this.clientY < top || this.clientY > bottom) {
       return false
     }
-    if (typeof document.elementFromPoint !== 'function') return true
-    const top = document.elementFromPoint(this.clientX, this.clientY)
-    return top === null || top === this.domElement
+    const topmost = document.elementFromPoint(this.clientX, this.clientY)
+    return topmost === null || topmost === this.domElement
   }
 
-  private markRectDirty = (): void => {
-    this.rectDirty = true
+  private readonly markRectDirty = (): void => {
+    this.cachedRect = null
     this.pointerDirty = true
   }
 
   private readRect(): DOMRectReadOnly {
-    if (this.cachedRect === null || this.rectDirty) {
-      this.cachedRect = this.domElement.getBoundingClientRect()
-      this.rectDirty = false
-    }
-    return this.cachedRect
+    return (this.cachedRect ??= this.domElement.getBoundingClientRect())
   }
 
-  private captureCameraMatrices(): boolean {
-    if (
-      this.cameraCached &&
-      this.cameraWorld.equals(this.camera.matrixWorld) &&
-      this.cameraProjection.equals(this.camera.projectionMatrix)
-    ) {
+  /** Has the camera changed since the last call? */
+  private cameraMoved(): boolean {
+    const { matrixWorld, projectionMatrix } = this.camera
+    if (this.cameraWorld.equals(matrixWorld) && this.cameraProjection.equals(projectionMatrix)) {
       return false
     }
-    this.cameraWorld.copy(this.camera.matrixWorld)
-    this.cameraProjection.copy(this.camera.projectionMatrix)
-    this.cameraCached = true
+    this.cameraWorld.copy(matrixWorld)
+    this.cameraProjection.copy(projectionMatrix)
     return true
   }
 
   // ── Picking ────────────────────────────────────────────────────────────────
 
   /** Hit-test at viewport coordinates. Returns the nearest reachable tagged part. */
-  pickAt(clientX: number, clientY: number): PickHit | null {
+  private pickAt(clientX: number, clientY: number): PickHit | null {
     if (this.pickSetDirty) this.refreshPickSet()
-    return this.hitTest(clientX, clientY, this.readRect())
-  }
-
-  private hitTest(clientX: number, clientY: number, rect: DOMRectReadOnly): PickHit | null {
+    const rect = this.readRect()
     if (rect.width <= 0 || rect.height <= 0) return null
     this.pointer.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     )
     this.raycaster.setFromCamera(this.pointer, this.camera)
-
-    this.syncOccluderMatrices()
-    this.intersections.length = 0
-    this.raycaster.intersectObjects(this.pickObjects, false, this.intersections)
-
-    for (const intersection of this.intersections) {
-      const candidate = this.candidateByObject.get(intersection.object)
-      if (candidate === undefined || candidate.kind === 'occluder') return null
-      return this.toHit(
-        candidate.taggedObject,
-        candidate.partId,
-        candidate.data,
-        intersection,
-      )
+    for (const [box, mesh] of this.boxes) {
+      box.matrixWorld.multiplyMatrices(mesh.matrixWorld, box.matrix)
     }
-    return null
-  }
 
-  private findTaggedAncestor(object: THREE.Object3D): {
-    object: THREE.Object3D
-    partId: PartId
-    data: Record<string, unknown>
-  } | null {
-    let node: THREE.Object3D | null = object
-    while (node !== null) {
-      const tag = taggedPart(node)
-      if (tag !== null) return { object: node, partId: tag.partId, data: tag.data }
-      node = node.parent
+    const [nearest] = this.raycaster.intersectObjects(this.pickObjects, false)
+    const object = nearest && this.targets.get(nearest.object)
+    if (!nearest || !object) return null
+    return {
+      cursor: 'pointer',
+      ...(object.userData as InteractiveUserData),
+      object,
+      instanceId: nearest.object === object ? nearest.instanceId : undefined,
     }
-    return null
   }
 
   private refreshPickSet(): void {
     this.pickSetDirty = false
     this.pickObjects.length = 0
-    this.candidateByObject.clear()
+    this.targets.clear()
+    this.boxes.clear()
     this.scene.updateMatrixWorld()
 
-    const center = new THREE.Vector3()
-    const size = new THREE.Vector3()
-    const rotation = new THREE.Quaternion()
-    const targetPoints: THREE.Vector3[] = []
-    const occluders: THREE.Mesh[] = []
-
+    const targetCentres: THREE.Vector3[] = []
+    const blockers: THREE.Mesh[] = []
     this.scene.traverse((object) => {
-      const flags = object as { isMesh?: boolean; isLine?: boolean; isPoints?: boolean; isSprite?: boolean }
-      if (!flags.isMesh && !flags.isLine && !flags.isPoints && !flags.isSprite) {
-        return
-      }
-
-      const tagged = this.findTaggedAncestor(object)
+      if (!(object instanceof THREE.Mesh)) return
+      const tagged = taggedAncestor(object)
       if (tagged !== null) {
-        const candidate: TaggedTarget = {
-          kind: 'target',
-          rayObject: object,
-          taggedObject: tagged.object,
-          partId: tagged.partId,
-          data: tagged.data,
-        }
         this.pickObjects.push(object)
-        this.candidateByObject.set(object, candidate)
-        if (flags.isMesh) {
-          const geometry = (object as THREE.Mesh).geometry
-          if (geometry.boundingBox === null) geometry.computeBoundingBox()
-          if (geometry.boundingBox !== null && !geometry.boundingBox.isEmpty()) {
-            targetPoints.push(
-              geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(object.matrixWorld),
-            )
-          }
-        } else {
-          targetPoints.push(object.getWorldPosition(new THREE.Vector3()))
-        }
-        return
+        this.targets.set(object, tagged)
+        const centre = boundsOf(object).getCenter(new THREE.Vector3())
+        targetCentres.push(centre.applyMatrix4(object.matrixWorld))
+      } else if (!isSeeThrough(object)) {
+        blockers.push(object)
       }
-
-      if (!flags.isMesh || isSeeThrough(object)) return
-      occluders.push(object as THREE.Mesh)
     })
 
-    const addOccluder = (
-      rayObject: THREE.Object3D,
-      source: THREE.Object3D,
-      localMatrix: THREE.Matrix4 | null,
-    ): void => {
-      const candidate: OcclusionTarget = {
-        kind: 'occluder',
-        rayObject,
-        source,
-        localMatrix,
-      }
-      this.pickObjects.push(rayObject)
-      this.candidateByObject.set(rayObject, candidate)
-    }
-
-    for (const object of occluders) {
-      const occluderFlags = object as { isInstancedMesh?: boolean; isSkinnedMesh?: boolean }
-      if (occluderFlags.isInstancedMesh || occluderFlags.isSkinnedMesh) {
-        addOccluder(object, object, null)
-        continue
-      }
-
-      const geometry = object.geometry
-      if (geometry.boundingBox === null) geometry.computeBoundingBox()
-      const bounds = geometry.boundingBox
-      if (bounds === null || bounds.isEmpty()) continue
-
+    for (const mesh of blockers) {
+      const bounds = boundsOf(mesh)
+      const worldBounds = bounds.clone().applyMatrix4(mesh.matrixWorld)
       // A box cannot stand in for a bezel, shell, or panel whose aperture contains an
       // interactive control: it would fill that aperture and make the target unreachable.
-      // Keep the exact geometry only for those exceptional blockers; every other opaque
-      // detail gets the shared 12-triangle proxy below.
-      const worldBounds = bounds.clone().applyMatrix4(object.matrixWorld)
-      if (targetPoints.some((point) => worldBounds.containsPoint(point))) {
-        addOccluder(object, object, null)
+      // Those keep their exact geometry, and so do instanced meshes, whose parts lie apart.
+      // Every other opaque detail gets a 12-triangle box.
+      if (
+        mesh instanceof THREE.InstancedMesh ||
+        targetCentres.some((point) => worldBounds.containsPoint(point))
+      ) {
+        this.pickObjects.push(mesh)
         continue
       }
 
-      bounds.getCenter(center)
-      bounds.getSize(size)
+      const size = bounds.getSize(new THREE.Vector3())
       if (size.x <= 0 || size.y <= 0 || size.z <= 0) continue
-
-      const localMatrix = new THREE.Matrix4().compose(center, rotation, size)
-      const proxy = new THREE.Mesh(this.occluderGeometry, this.occluderMaterial)
-      proxy.name = `oclusor:${object.name}`
-      proxy.matrixAutoUpdate = false
-      addOccluder(proxy, object, localMatrix)
-    }
-  }
-
-  private syncOccluderMatrices(): void {
-    for (const candidate of this.candidateByObject.values()) {
-      if (candidate.kind !== 'occluder' || candidate.localMatrix === null) continue
-      candidate.rayObject.matrixWorld.multiplyMatrices(
-        candidate.source.matrixWorld,
-        candidate.localMatrix,
-      )
-    }
-  }
-
-  private toHit(
-    object: THREE.Object3D,
-    partId: PartId,
-    data: Record<string, unknown>,
-    intersection: THREE.Intersection,
-  ): PickHit {
-    const instanceId = intersection.object === object ? intersection.instanceId : undefined
-
-    return {
-      object,
-      partId,
-      label: typeof data['label'] === 'string' ? data['label'] : '',
-      cursor: readCursor(data['cursor']),
-      keyCode: typeof data['keyCode'] === 'string' ? data['keyCode'] : undefined,
-      instanceId,
-      point: intersection.point,
-      distance: intersection.distance,
-      userData: data,
+      const box = new THREE.Mesh(this.boxGeometry, this.boxMaterial)
+      box.matrix.makeScale(size.x, size.y, size.z)
+      box.matrix.setPosition(bounds.getCenter(new THREE.Vector3()))
+      this.pickObjects.push(box)
+      this.boxes.set(box, mesh)
     }
   }
 
@@ -519,41 +265,26 @@ export class RaycastPicker {
 
   private setHover(hit: PickHit | null): void {
     const previous = this.hoverHit
-    const sameTarget =
-      previous !== null &&
-      hit !== null &&
-      previous.object === hit.object &&
-      previous.keyCode === hit.keyCode &&
-      previous.instanceId === hit.instanceId
-
     this.hoverHit = hit
 
-    if (sameTarget) {
+    if (hit !== null && previous?.object === hit.object && previous.instanceId === hit.instanceId) {
       // Same part, new ray position: only the tooltip needs to follow the cursor.
       this.positionTooltip()
       return
     }
 
-    this.applyCursor(hit)
-    this.updateTooltip(hit)
-    this.handlers.onHover?.(hit)
-  }
-
-  private applyCursor(hit: PickHit | null): void {
     // Mid-gesture the cursor belongs to the gesture, not to whatever is under the ray.
-    if (this.activeHit !== null) return
-    this.domElement.style.cursor = hit === null ? '' : hit.cursor
+    if (this.activeHit === null) this.domElement.style.cursor = hit?.cursor ?? ''
+    this.updateTooltip(hit)
+    this.handlers.onHover(hit)
   }
 
   // ── Tooltip ────────────────────────────────────────────────────────────────
 
-  private ensureTooltip(): HTMLDivElement | null {
-    if (!this.tooltipsEnabled || this.tooltipHost === null) return null
-    if (this.tooltip !== null) return this.tooltip
+  private createTooltip(): HTMLDivElement {
     const node = document.createElement('div')
     node.dataset['msxTooltip'] = ''
     node.setAttribute('role', 'tooltip')
-    node.setAttribute('aria-hidden', 'true')
     // Inline so the HUD's stylesheet is never a load-bearing dependency; every value is
     // a custom property the HUD can override without touching this file.
     node.style.cssText = [
@@ -578,8 +309,8 @@ export class RaycastPicker {
       'backdrop-filter:blur(6px)',
       '-webkit-backdrop-filter:blur(6px)',
     ].join(';')
-    this.tooltipHost.appendChild(node)
-    this.tooltip = node
+    const host = this.domElement.parentElement ?? document.body
+    host.appendChild(node)
     return node
   }
 
@@ -589,24 +320,16 @@ export class RaycastPicker {
       this.hideTooltip()
       return
     }
-    const text = this.handlers.labelFor?.(hit) ?? hit.label
-    if (text.trim() === '') {
-      this.hideTooltip()
-      return
-    }
-    this.tooltipText = text
-    this.tooltipTimer = window.setTimeout(() => {
-      this.showTooltip()
-    }, this.tooltipDelay)
+    const text = this.handlers.labelFor(hit)
+    this.tooltipTimer = window.setTimeout(() => this.showTooltip(text), TOOLTIP_DELAY)
   }
 
-  private showTooltip(): void {
-    const node = this.ensureTooltip()
-    if (node === null || this.hoverHit === null) return
-    node.textContent = this.tooltipText
-    node.setAttribute('aria-hidden', 'false')
-    node.style.opacity = '1'
-    node.style.transform = 'translate3d(0,0,0)'
+  private showTooltip(text: string): void {
+    this.tooltip ??= this.createTooltip()
+    this.tooltip.textContent = text
+    this.tooltip.setAttribute('aria-hidden', 'false')
+    this.tooltip.style.opacity = '1'
+    this.tooltip.style.transform = 'translate3d(0,0,0)'
     this.positionTooltip()
   }
 
@@ -634,34 +357,14 @@ export class RaycastPicker {
 
   // ── Pointer plumbing ───────────────────────────────────────────────────────
 
-  private attach(): void {
-    const el = this.domElement
-    el.addEventListener('pointerdown', this.onPointerDown)
-    el.addEventListener('pointerenter', this.onPointerEnter)
-    el.addEventListener('pointerleave', this.onPointerLeave)
-    window.addEventListener('pointermove', this.onPointerMove, { passive: true })
-    window.addEventListener('pointerup', this.onPointerUp)
-    window.addEventListener('pointercancel', this.onPointerCancel)
-    window.addEventListener('blur', this.onWindowBlur)
-    window.addEventListener('resize', this.markRectDirty)
-    window.addEventListener('scroll', this.markRectDirty, true)
-  }
-
-  private detach(): void {
-    const el = this.domElement
-    el.removeEventListener('pointerdown', this.onPointerDown)
-    el.removeEventListener('pointerenter', this.onPointerEnter)
-    el.removeEventListener('pointerleave', this.onPointerLeave)
-    window.removeEventListener('pointermove', this.onPointerMove)
-    window.removeEventListener('pointerup', this.onPointerUp)
-    window.removeEventListener('pointercancel', this.onPointerCancel)
-    window.removeEventListener('blur', this.onWindowBlur)
-    window.removeEventListener('resize', this.markRectDirty)
-    window.removeEventListener('scroll', this.markRectDirty, true)
+  private trackPointer(event: PointerEvent): void {
+    this.clientX = event.clientX
+    this.clientY = event.clientY
+    this.pointerIsFine = event.pointerType !== 'touch'
   }
 
   private readonly onPointerEnter = (event: PointerEvent): void => {
-    this.pointerIsFine = event.pointerType !== 'touch'
+    this.trackPointer(event)
     this.pointerInside = true
     this.pointerDirty = true
   }
@@ -674,138 +377,95 @@ export class RaycastPicker {
   }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    const onCanvas = event.target === this.domElement
     if (
       event.clientX !== this.clientX ||
       event.clientY !== this.clientY ||
       this.pointerIsFine !== (event.pointerType !== 'touch') ||
-      (!this.pointerInside && event.target === this.domElement)
+      (onCanvas && !this.pointerInside)
     ) {
       this.pointerDirty = true
     }
-    this.clientX = event.clientX
-    this.clientY = event.clientY
-    this.pointerIsFine = event.pointerType !== 'touch'
-    if (event.target === this.domElement) this.pointerInside = true
+    this.trackPointer(event)
+    if (onCanvas) this.pointerInside = true
 
     if (this.activeHit === null) {
       this.positionTooltip()
       return
     }
-    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return
+    if (event.pointerId !== this.activePointerId) return
 
-    if (!this.activeDragged) {
-      const travel = Math.hypot(event.clientX - this.downX, event.clientY - this.downY)
-      if (travel < this.dragThreshold) return
-      this.activeDragged = true
-    }
     const dx = event.clientX - this.lastX
     const dy = event.clientY - this.lastY
+    if (!this.activeDragged && Math.hypot(dx, dy) < DRAG_THRESHOLD) return
+    this.activeDragged = true
     this.lastX = event.clientX
     this.lastY = event.clientY
-    this.handlers.onDrag?.(this.activeHit, dx, dy, event)
-    this.orbit?.notifyInteraction()
+    this.handlers.onDrag(this.activeHit, dx, dy)
+    this.orbit.notifyInteraction()
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (!this.enabled || this.activeHit !== null) return
+    if (this.activeHit !== null) return
     // Secondary and middle buttons belong to the camera rig (pan).
     if (event.button !== 0 && event.pointerType === 'mouse') return
 
-    this.clientX = event.clientX
-    this.clientY = event.clientY
-    this.pointerIsFine = event.pointerType !== 'touch'
-    this.pointerInside = true
-    this.pointerDirty = true
-
+    // A touch press comes without a move before it.
+    this.onPointerEnter(event)
     const hit = this.pickAt(event.clientX, event.clientY)
-    if (hit === null) {
-      this.handlers.onMiss?.(event)
-      return
-    }
+    if (hit === null) return
 
     this.activeHit = hit
     this.activePointerId = event.pointerId
-    this.activeDragged = false
-    this.downX = event.clientX
-    this.downY = event.clientY
     this.lastX = event.clientX
     this.lastY = event.clientY
 
     // Take the gesture away from the orbit controller: dragging a knob must not also
     // swing the camera. `CameraRig` reads `enabled` inside its own move handler, so
     // flipping it here is enough — no event has to be swallowed.
-    if (this.orbit !== null) {
-      this.orbitWasEnabled = this.orbit.enabled
-      this.orbit.enabled = false
-      this.orbit.notifyInteraction()
-    }
+    this.orbit.enabled = false
+    this.orbit.notifyInteraction()
 
     this.hideTooltip()
     window.clearTimeout(this.tooltipTimer)
     this.domElement.style.cursor = hit.cursor === 'grab' ? 'grabbing' : hit.cursor
-    this.handlers.onPress?.(hit, event)
+    this.handlers.onPress(hit)
   }
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    const hit = this.activeHit
-    if (hit === null) return
-    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return
-    this.finishGesture(hit, event)
+    this.finishGesture(event, this.activeDragged)
   }
 
+  /** A cancelled gesture counts as a drag, so it never turns into a click. */
   private readonly onPointerCancel = (event: PointerEvent): void => {
-    const hit = this.activeHit
-    if (hit === null) return
-    if (this.activePointerId !== null && event.pointerId !== this.activePointerId) return
-    this.finishGesture(hit, event, true)
+    this.finishGesture(event, true)
   }
 
-  private finishGesture(hit: PickHit, event: PointerEvent, cancelled = false): void {
-    const dragged = this.activeDragged || cancelled
-    this.activeHit = null
-    this.activePointerId = null
-    this.activeDragged = false
-
-    if (this.orbit !== null) this.orbit.enabled = this.orbitWasEnabled
-
-    this.handlers.onRelease?.(hit, dragged, event)
-
+  private finishGesture(event: PointerEvent, dragged: boolean): void {
+    if (this.activeHit === null || event.pointerId !== this.activePointerId) return
+    this.releaseActive(dragged)
     if (this.pointerIsFine && this.pointerInside) {
       this.setHover(this.pickAt(event.clientX, event.clientY))
       this.pointerDirty = false
     } else {
       this.setHover(null)
-      this.domElement.style.cursor = ''
     }
   }
 
   private readonly onWindowBlur = (): void => {
+    this.releaseActive(true)
+    this.setHover(null)
+    this.pointerDirty = true
+  }
+
+  /** Hands the pointer back to the camera and reports the end of the gesture, if there is one. */
+  private releaseActive(dragged: boolean): void {
     const hit = this.activeHit
+    if (hit === null) return
     this.activeHit = null
     this.activePointerId = null
     this.activeDragged = false
-    if (this.orbit !== null) this.orbit.enabled = this.orbitWasEnabled
-    if (hit !== null) this.handlers.onRelease?.(hit, true, new PointerEvent('pointercancel'))
-    this.setHover(null)
-    this.pointerDirty = true
-    this.domElement.style.cursor = ''
-  }
-
-  dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.detach()
-    this.resizeObserver?.disconnect()
-    window.clearTimeout(this.tooltipTimer)
-    this.tooltip?.remove()
-    this.tooltip = null
-    this.hoverHit = null
-    if (this.activeHit !== null && this.orbit !== null) this.orbit.enabled = this.orbitWasEnabled
-    this.activeHit = null
-    this.pickObjects.length = 0
-    this.candidateByObject.clear()
-    this.occluderGeometry.dispose()
-    this.occluderMaterial.dispose()
-    this.domElement.style.cursor = ''
+    this.orbit.enabled = true
+    this.handlers.onRelease(hit, dragged)
   }
 }

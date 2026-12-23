@@ -1,4 +1,4 @@
-import type { InteractionsHandle, InteractionsState } from '../interaction/Interactions'
+import type { Interactions, InteractionsState } from '../interaction/Interactions'
 
 const GAME = 'arcade-vermelho'
 const KEYS = [
@@ -15,7 +15,7 @@ export class TouchControls {
   private readonly pad = document.createElement('div')
   private readonly held = new Map<number, string>()
 
-  constructor(root: HTMLElement, private readonly interactions: InteractionsHandle) {
+  constructor(root: HTMLElement, private readonly interactions: Interactions) {
     this.play.className = 'hud__play'
     this.play.type = 'button'
     this.play.textContent = 'Jogar Super Cósmico'
@@ -70,11 +70,5 @@ export class TouchControls {
 
   private readonly releaseAll = (): void => {
     for (const id of this.held.keys()) this.release(id, true)
-  }
-
-  dispose(): void {
-    this.releaseAll()
-    window.removeEventListener('blur', this.releaseAll)
-    document.removeEventListener('visibilitychange', this.releaseAll)
   }
 }

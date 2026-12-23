@@ -32,8 +32,10 @@ To fetch them into this directory:
 cd reference/raw
 for f in CF3000_and_XP800.jpg Gradiente_expert_XP-800_keyboard_correct.jpg \
          Gradiente_Logo_Detail.jpg Xp800easter.png; do
-  curl -fL -A "msx-expert-xp800/reference-fetch" -o "$f" \
-    "https://www.msx.org/wiki/Special:Redirect/file/$f"
+  agent="msx-expert-xp800/reference-fetch"
+  image=$(curl -fsL -A "$agent" "https://www.msx.org/wiki/File:$f" \
+    | grep -o "/wiki/images/./../$f" | head -1)
+  curl -fL -A "$agent" -o "$f" "https://www.msx.org$image"
 done
 ```
 

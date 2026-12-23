@@ -1,23 +1,12 @@
 import * as THREE from 'three'
+import { clamp, smoothstep } from './util'
 
 /**
- * CameraRig — spherical orbit / pan / zoom controller with damped inertia.
+ * Spherical orbit, pan and zoom with damped inertia. In-house because the screenshot harness needs
+ * instant poses, the desk needs a floor that depends on the target height, and a press must stay
+ * available to the raycast layer until it travels far enough to be a drag.
  *
- * Written in-house instead of using `OrbitControls` because we need:
- *  - programmatic, instantaneous pose control for the screenshot harness,
- *  - a desk-plane floor constraint that depends on the *target* height, not just a
- *    fixed polar-angle clamp,
- *  - an idle auto-rotate that ramps in rather than snapping,
- *  - a drag threshold so single clicks stay available to the raycast interaction layer.
- *
- * Coordinate convention (matches `tools/shoot.mjs` poses):
- *   azimuth  0°  → camera in front of the target, on +Z, looking towards −Z.
- *   azimuth  90° → camera on +X (the machine's right-hand side).
- *   elevation 0° → camera level with the target; 90° → straight above.
- *
- *   x = target.x + d·cos(elevation)·sin(azimuth)
- *   y = target.y + d·sin(elevation)
- *   z = target.z + d·cos(elevation)·cos(azimuth)
+ * Azimuth 0° looks from +Z towards −Z and 90° from +X. Elevation 0° is level, 90° straight above.
  */
 
 /** Camera pose. Angles in **degrees**, distance in **metres**. All fields optional. */
@@ -28,56 +17,40 @@ export interface CameraPose {
   readonly target?: Vec3Like
 }
 
-/** A resolved pose — every field present. Returned by {@link CameraRig.getPose}. */
-export interface ResolvedCameraPose {
+/** Every field present. */
+interface ResolvedCameraPose {
   readonly azimuth: number
   readonly elevation: number
   readonly distance: number
   readonly target: readonly [number, number, number]
 }
 
-/** Accepts `[x, y, z]`, `{ x, y, z }` or a `THREE.Vector3`. */
-export type Vec3Like =
+type Vec3Like =
   | readonly [number, number, number]
   | { readonly x: number; readonly y: number; readonly z: number }
-
-export interface CameraRigOptions {
-  /** Metres. Default 0.15. */
-  readonly minDistance?: number
-  /** Metres. Default 2.5. */
-  readonly maxDistance?: number
-  /** Degrees. Hard lower bound on elevation. Default 1.5. */
-  readonly minElevation?: number
-  /** Degrees. Default 89 (avoids the gimbal singularity at the pole). */
-  readonly maxElevation?: number
-  /** World Y of the desk surface. The camera never descends below this. Default 0. */
-  readonly floorY?: number
-  /** Metres of clearance kept above `floorY`. Default 0.015. */
-  readonly floorMargin?: number
-  /** Seconds of inactivity before auto-rotate engages. Default 8. */
-  readonly idleDelay?: number
-  /** Degrees per second once auto-rotate is at full speed. Default 2.6. */
-  readonly autoRotateSpeed?: number
-  /** Seconds the auto-rotate takes to ramp from 0 to full speed. Default 2.2. */
-  readonly autoRotateRamp?: number
-  /** Idle auto-rotate. Default false for reduced motion or coarse pointers, true otherwise. */
-  readonly autoRotate?: boolean
-  /** Exponential damping rate (1/s). Higher = snappier. Default 9. */
-  readonly damping?: number
-  /** Pixels of pointer travel before a press is treated as a drag. Default 4. */
-  readonly dragThreshold?: number
-  /** Bounds the pan target so the user cannot fly off the set. */
-  readonly panBounds?: THREE.Box3
-  /** Starting pose. Default is the hero pose. */
-  readonly initialPose?: CameraPose
-}
 
 const DEG = Math.PI / 180
 const TAU = Math.PI * 2
 
-const DEFAULT_POSE: Required<Omit<CameraPose, 'target'>> & {
-  target: readonly [number, number, number]
-} = {
+const MIN_DISTANCE = 0.15
+const MAX_DISTANCE = 2.5
+const MIN_ELEVATION = 1.5 * DEG
+/** Short of the pole, where the azimuth loses its meaning. */
+const MAX_ELEVATION = 89 * DEG
+/** The desk surface is y = 0; the camera stays this far above it. */
+const FLOOR_Y = 0.015
+/** Seconds without input before the turntable starts, and to reach full speed. */
+const IDLE_DELAY = 8
+const AUTO_ROTATE_RAMP = 2.2
+const AUTO_ROTATE_SPEED = 2.6 * DEG
+/** Exponential damping rate (1/s). */
+const DAMPING = 9
+/** Pixels a press may travel before it becomes a drag. */
+const DRAG_THRESHOLD = 4
+/** Keeps the user from panning off the set. */
+const PAN_BOUNDS = new THREE.Box3(new THREE.Vector3(-0.7, -0.05, -0.7), new THREE.Vector3(0.7, 0.55, 0.7))
+
+const DEFAULT_POSE: ResolvedCameraPose = {
   azimuth: 38,
   elevation: 20,
   distance: 1.12,
@@ -85,49 +58,29 @@ const DEFAULT_POSE: Required<Omit<CameraPose, 'target'>> & {
 }
 
 /** Front-on framing keeps the enlarged CRT screen inside a portrait viewport. */
-const PORTRAIT_POSE: typeof DEFAULT_POSE = {
+const PORTRAIT_POSE: ResolvedCameraPose = {
   azimuth: 0,
   elevation: 10,
   distance: 1.9,
   target: [0, 0.23, -0.12],
 }
 
-function defaultPose(): typeof DEFAULT_POSE {
-  return typeof window !== 'undefined' && window.innerHeight > window.innerWidth
-    ? PORTRAIT_POSE
-    : DEFAULT_POSE
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1)
-  return t * t * (3 - 2 * t)
-}
+const defaultPose = (): ResolvedCameraPose =>
+  window.innerHeight > window.innerWidth ? PORTRAIT_POSE : DEFAULT_POSE
 
 /** Signed shortest angular delta from `from` to `to`, in radians. */
 function shortestDelta(from: number, to: number): number {
   return ((((to - from) % TAU) + TAU + Math.PI) % TAU) - Math.PI
 }
 
-function readVec3(v: Vec3Like, out: THREE.Vector3): THREE.Vector3 {
-  if (Array.isArray(v)) {
-    const [x, y, z] = v as readonly [number, number, number]
-    return out.set(x, y, z)
-  }
-  const o = v as { readonly x: number; readonly y: number; readonly z: number }
-  return out.set(o.x, o.y, o.z)
+function readVec3(v: Vec3Like, out: THREE.Vector3): void {
+  if ('x' in v) out.set(v.x, v.y, v.z)
+  else out.set(...v)
 }
 
-function defaultAutoRotate(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
-  return !(
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-    window.matchMedia('(pointer: coarse)').matches
-  )
-}
+/** Off for reduced motion and for touch, where an idle turntable costs battery. */
+const defaultAutoRotate = (): boolean =>
+  !window.matchMedia('(prefers-reduced-motion: reduce)').matches && !window.matchMedia('(pointer: coarse)').matches
 
 interface PointerSample {
   x: number
@@ -143,35 +96,21 @@ export class CameraRig {
   /** Set false to hand pointer control over to another system (e.g. dragging a part). */
   enabled = true
 
-  private readonly minDistance: number
-  private readonly maxDistance: number
-  private readonly minElevation: number
-  private readonly maxElevation: number
-  private readonly floorY: number
-  private readonly floorMargin: number
-  private readonly idleDelay: number
-  private readonly autoRotateSpeed: number
-  private readonly autoRotateRamp: number
-  private readonly damping: number
-  private readonly dragThreshold: number
-  private readonly panBounds: THREE.Box3
-
-  private readonly defaultPose: ResolvedCameraPose | null
   private screenBounds: THREE.Box3 | null = null
   private framedAspect = 0
 
-  // Goal (what input drives) and current (what the camera actually shows).
-  private goalAzimuth: number
-  private goalElevation: number
-  private goalDistance: number
+  // Goal is what input drives, cur what the camera shows.
+  private goalAzimuth = 0
+  private goalElevation = 0
+  private goalDistance = 0
   private readonly goalTarget = new THREE.Vector3()
 
-  private curAzimuth: number
-  private curElevation: number
-  private curDistance: number
+  private curAzimuth = 0
+  private curElevation = 0
+  private curDistance = 0
   private readonly curTarget = new THREE.Vector3()
 
-  private autoRotateEnabled = true
+  private autoRotateEnabled = defaultAutoRotate()
   private idleTime = 0
 
   private readonly pointers = new Map<number, PointerSample>()
@@ -186,53 +125,25 @@ export class CameraRig {
   private gestureMidX = 0
   private gestureMidY = 0
 
-  private disposed = false
-
   private readonly scratchVec = new THREE.Vector3()
   private readonly right = new THREE.Vector3()
   private readonly up = new THREE.Vector3()
 
-  constructor(
-    camera: THREE.PerspectiveCamera,
-    domElement: HTMLElement,
-    options: CameraRigOptions = {},
-  ) {
+  constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
     this.camera = camera
     this.domElement = domElement
+    const pose = defaultPose()
+    this.goalAzimuth = pose.azimuth * DEG
+    this.setGoals(pose)
+    this.land()
 
-    this.minDistance = options.minDistance ?? 0.15
-    this.maxDistance = options.maxDistance ?? 2.5
-    this.minElevation = (options.minElevation ?? 1.5) * DEG
-    this.maxElevation = (options.maxElevation ?? 89) * DEG
-    this.floorY = options.floorY ?? 0
-    this.floorMargin = options.floorMargin ?? 0.015
-    this.idleDelay = options.idleDelay ?? 8
-    this.autoRotateSpeed = (options.autoRotateSpeed ?? 2.6) * DEG
-    this.autoRotateRamp = options.autoRotateRamp ?? 2.2
-    this.autoRotateEnabled = options.autoRotate ?? defaultAutoRotate()
-    this.damping = options.damping ?? 9
-    this.dragThreshold = options.dragThreshold ?? 4
-    this.panBounds =
-      options.panBounds ??
-      new THREE.Box3(new THREE.Vector3(-0.7, -0.05, -0.7), new THREE.Vector3(0.7, 0.55, 0.7))
-
-    const initial = options.initialPose ?? defaultPose()
-    this.goalAzimuth = (initial.azimuth ?? DEFAULT_POSE.azimuth) * DEG
-    this.goalElevation = (initial.elevation ?? DEFAULT_POSE.elevation) * DEG
-    this.goalDistance = initial.distance ?? DEFAULT_POSE.distance
-    readVec3(initial.target ?? DEFAULT_POSE.target, this.goalTarget)
-
-    this.clampGoals()
-    this.curAzimuth = this.goalAzimuth
-    this.curElevation = this.goalElevation
-    this.curDistance = this.goalDistance
-    this.curTarget.copy(this.goalTarget)
-
-    this.defaultPose = options.initialPose ? this.getPose() : null
-
-    this.camera.up.set(0, 1, 0)
-    this.applyToCamera()
-    this.attach()
+    domElement.addEventListener('pointerdown', this.onPointerDown)
+    domElement.addEventListener('wheel', this.onWheel, { passive: false })
+    domElement.addEventListener('contextmenu', (event) => event.preventDefault())
+    window.addEventListener('pointermove', this.onPointerMove, { passive: false })
+    window.addEventListener('pointerup', this.onPointerUp)
+    window.addEventListener('pointercancel', this.onPointerUp)
+    window.addEventListener('blur', this.onBlur)
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -245,24 +156,10 @@ export class CameraRig {
    */
   setPose(pose: CameraPose, immediate = false): void {
     this.screenBounds = null
-    if (pose.azimuth !== undefined) {
-      const wanted = pose.azimuth * DEG
-      // Take the short way round so a 359°→1° move does not spin the whole scene.
-      this.goalAzimuth = this.goalAzimuth + shortestDelta(this.goalAzimuth, wanted)
-    }
-    if (pose.elevation !== undefined) this.goalElevation = pose.elevation * DEG
-    if (pose.distance !== undefined) this.goalDistance = pose.distance
-    if (pose.target !== undefined) readVec3(pose.target, this.goalTarget)
-
-    this.clampGoals()
-
-    if (immediate) {
-      this.curAzimuth = this.goalAzimuth
-      this.curElevation = this.goalElevation
-      this.curDistance = this.goalDistance
-      this.curTarget.copy(this.goalTarget)
-      this.applyToCamera()
-    }
+    // Take the short way round so a 359°→1° move does not spin the whole scene.
+    if (pose.azimuth !== undefined) this.goalAzimuth += shortestDelta(this.goalAzimuth, pose.azimuth * DEG)
+    this.setGoals(pose)
+    if (immediate) this.land()
     this.notifyInteraction()
   }
 
@@ -299,7 +196,7 @@ export class CameraRig {
   }
 
   resetPose(immediate = false): void {
-    this.setPose(this.defaultPose ?? defaultPose(), immediate)
+    this.setPose(defaultPose(), immediate)
   }
 
   setAutoRotate(enabled: boolean): void {
@@ -313,7 +210,7 @@ export class CameraRig {
   }
 
   get autoRotating(): boolean {
-    return this.autoRotateEnabled && this.idleTime > this.idleDelay
+    return this.autoRotateEnabled && this.idleTime > IDLE_DELAY
   }
 
   /** Reset the idle timer — call this from any other system that counts as user input. */
@@ -338,14 +235,13 @@ export class CameraRig {
 
   /** Advance damping and auto-rotate, then write the result to the camera. */
   update(dt: number): void {
-    if (this.disposed) return
-    if (this.screenBounds && this.camera.aspect !== this.framedAspect) {
+    if (this.screenBounds &&this.camera.aspect !== this.framedAspect) {
       this.frameScreen(this.screenBounds)
     }
     this.idleTime += dt
-    if (this.autoRotateEnabled && this.idleTime > this.idleDelay) {
-      const ramp = smoothstep(0, this.autoRotateRamp, this.idleTime - this.idleDelay)
-      this.goalAzimuth += this.autoRotateSpeed * ramp * dt
+    if (this.autoRotating) {
+      const ramp = smoothstep(0, AUTO_ROTATE_RAMP, this.idleTime - IDLE_DELAY)
+      this.goalAzimuth += AUTO_ROTATE_SPEED * ramp * dt
     }
 
     this.clampGoals()
@@ -353,7 +249,7 @@ export class CameraRig {
     if (this.isSettled) return
 
     // Frame-rate independent exponential smoothing.
-    const k = 1 - Math.exp(-this.damping * dt)
+    const k = 1 - Math.exp(-DAMPING * dt)
     this.curAzimuth += shortestDelta(this.curAzimuth, this.goalAzimuth) * k
     this.curElevation += (this.goalElevation - this.curElevation) * k
     this.curDistance += (this.goalDistance - this.curDistance) * k
@@ -369,34 +265,40 @@ export class CameraRig {
       Math.abs(this.goalDistance - this.curDistance) < 1e-6 &&
       this.curTarget.distanceToSquared(this.goalTarget) < 1e-12
     ) {
-      this.curAzimuth = this.goalAzimuth
-      this.curElevation = this.goalElevation
-      this.curDistance = this.goalDistance
-      this.curTarget.copy(this.goalTarget)
+      this.land()
+    } else {
+      this.applyToCamera()
     }
-
-    this.applyToCamera()
-  }
-
-  dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.detach()
-    this.pointers.clear()
   }
 
   // ── Internals ───────────────────────────────────────────────────────────────
 
+  /** Everything but the azimuth. Omitted fields keep their goal. */
+  private setGoals(pose: CameraPose): void {
+    if (pose.elevation !== undefined) this.goalElevation = pose.elevation * DEG
+    if (pose.distance !== undefined) this.goalDistance = pose.distance
+    if (pose.target !== undefined) readVec3(pose.target, this.goalTarget)
+    this.clampGoals()
+  }
+
+  private land(): void {
+    this.curAzimuth = this.goalAzimuth
+    this.curElevation = this.goalElevation
+    this.curDistance = this.goalDistance
+    this.curTarget.copy(this.goalTarget)
+    this.applyToCamera()
+  }
+
   private clampGoals(): void {
-    this.goalDistance = clamp(this.goalDistance, this.minDistance, this.maxDistance)
-    this.goalTarget.clamp(this.panBounds.min, this.panBounds.max)
+    this.goalDistance = clamp(this.goalDistance, MIN_DISTANCE, MAX_DISTANCE)
+    this.goalTarget.clamp(PAN_BOUNDS.min, PAN_BOUNDS.max)
 
     // The camera must never dip below the desk plane. With the target possibly raised
     // above the desk, the admissible minimum elevation depends on the distance.
-    const rise = this.floorY + this.floorMargin - this.goalTarget.y
+    const rise = FLOOR_Y - this.goalTarget.y
     const geometricMin = Math.asin(clamp(rise / this.goalDistance, -1, 1))
-    const lo = Math.max(this.minElevation, geometricMin)
-    const hi = Math.max(lo, this.maxElevation)
+    const lo = Math.max(MIN_ELEVATION, geometricMin)
+    const hi = Math.max(lo, MAX_ELEVATION)
     this.goalElevation = clamp(this.goalElevation, lo, hi)
   }
 
@@ -409,37 +311,9 @@ export class CameraRig {
       this.curTarget.z + this.curDistance * cosE * Math.cos(this.curAzimuth),
     )
     // Belt and braces: even mid-damping the camera stays above the desk.
-    if (this.camera.position.y < this.floorY + this.floorMargin) {
-      this.camera.position.y = this.floorY + this.floorMargin
-    }
+    this.camera.position.y = Math.max(this.camera.position.y, FLOOR_Y)
     this.camera.lookAt(this.curTarget)
     this.camera.updateMatrixWorld()
-  }
-
-  private attach(): void {
-    const el = this.domElement
-    el.addEventListener('pointerdown', this.onPointerDown)
-    el.addEventListener('wheel', this.onWheel, { passive: false })
-    el.addEventListener('contextmenu', this.onContextMenu)
-    window.addEventListener('pointermove', this.onPointerMove, { passive: false })
-    window.addEventListener('pointerup', this.onPointerUp)
-    window.addEventListener('pointercancel', this.onPointerUp)
-    window.addEventListener('blur', this.onBlur)
-  }
-
-  private detach(): void {
-    const el = this.domElement
-    el.removeEventListener('pointerdown', this.onPointerDown)
-    el.removeEventListener('wheel', this.onWheel)
-    el.removeEventListener('contextmenu', this.onContextMenu)
-    window.removeEventListener('pointermove', this.onPointerMove)
-    window.removeEventListener('pointerup', this.onPointerUp)
-    window.removeEventListener('pointercancel', this.onPointerUp)
-    window.removeEventListener('blur', this.onBlur)
-  }
-
-  private readonly onContextMenu = (e: Event): void => {
-    e.preventDefault()
   }
 
   private readonly onBlur = (): void => {
@@ -492,7 +366,7 @@ export class CameraRig {
     if (!this.dragging) {
       const travel = Math.hypot(e.clientX - this.downX, e.clientY - this.downY)
       // Below the threshold the press still belongs to the raycast interaction layer.
-      if (travel < this.dragThreshold) return
+      if (travel < DRAG_THRESHOLD) return
       this.dragging = true
     }
 

@@ -20,18 +20,17 @@ It does not guess whether an operation succeeded or maintain a second copy of sl
 Engine
 ├── core: camera, lighting, materials, post-processing, adaptive quality
 ├── models: main unit, keyboard, CRT, cartridges, joystick, desk
-├── emulator: routed screen source, WebMSX bridge, procedural screen, Z80 game
+├── emulator: screen pipeline, WebMSX bridge, BASIC, Z80 game
 ├── interaction: picking, spring physics, and hardware state
 └── textures: deterministic procedural generators
 ```
 
-Each module owns its GPU resources and releases them in `dispose()`. The CRT consumes the
-`ScreenSource` interface, so it does not care whether WebMSX or the procedural renderer is
-driving the pixels.
+The CRT consumes the `ScreenSource` interface, so it does not care whether WebMSX or the
+procedural renderer is driving the pixels.
 
 The complete scene, interaction layer, HUD, and post-processing chain are required. A
 failure in any of them aborts bootstrap, keeps `window.__msxReady` false, and disposes the
-partial application; optional prewarming and adaptive quality may degrade safely.
+partial application. Only the emulator is optional: BASIC stays when WebMSX does not arrive.
 
 ## Decisions that protect the project
 
@@ -68,9 +67,20 @@ shadow atlas is frozen between real changes.
   friction and the detent balance the spring near 95% travel. Comparing position with
   the command kept the entire renderer awake forever; checking force and velocity lets
   it sleep without changing the cartridge's physical trajectory or seated pose.
-- **Disposing geometry does not dispose instance buffers.** An InstancedMesh owns its
-  matrix/color buffers separately. Each model releases those buffers explicitly, while
-  shared atlas textures remain owned by the central cache.
+- **Losing the context is the whole teardown.** Every model used to keep a list of its GPU
+  buffers for a disposal that happens in one case only, a boot that failed. There the WebGL
+  context goes too, and losing it frees everything at once. The lists are gone, and with them
+  the chance of forgetting a buffer.
+- **The fast number was the second visit.** A fresh browser context empties the HTTP cache and
+  keeps the compiled shaders, so every published startup time described a repeat visit. The
+  first took over ten seconds, and 29 of its 79 shader programs drew nothing. Ask what a
+  benchmark leaves warm.
+- **A limit on the frame time is slow motion.** Dropping the rest of a slow frame kept the
+  springs stable and made the whole machine run ten times slower on CI's software renderer.
+  Integrate all the time that passed, in small steps.
+- **A texture has two shapes.** The front panel's artwork was drawn on a 6.6:1 canvas and laid
+  on a 5:1 face, so a well-drawn wordmark printed 1.3 times too tall and ran into its
+  neighbours. Take the canvas's proportions from the surface it covers.
 - **A guard must prove it can reject a bad result.** Missing screen samples and empty
   interaction placeholders once passed verification. Required scene data and observed
   behavior now determine success, with planted failures testing the guards themselves.
@@ -87,9 +97,11 @@ shadow atlas is frozen between real changes.
 - **A material-looking defect may be post-processing.** Bloom threshold 1.0 admitted the
   light keycaps and washed out the QWERTY block. A/B isolation found the cause; threshold
   1.45 and intensity 0.6 fixed it. Test post effects before retuning materials.
-- **Dormant sources need reconciliation.** The procedural screen cannot observe
-  cartridge changes while WebMSX is active. On resume, rebuild its slots from desired
-  state instead of trusting stale internal state.
+- **Store the wish and compare, instead of replaying events.** The screen pipeline used to
+  carry a queue, cancellations and generation numbers so that a late download could not undo
+  a newer choice. Now every event stores what the visitor wants and calls the same `sync()`.
+  A late answer finds the current wish, and the orders that used to hide bugs have no code
+  left to get wrong.
 - **A faster micro-benchmark can make the page slower.** Four texture workers reduced
   isolated generation from 750 ms to 227 ms (3.4×) with identical bytes, yet delayed
   `__msxReady` by 5–7%. The cooperative generator was already off the critical path, so
@@ -108,7 +120,7 @@ shadow atlas is frozen between real changes.
   then scheduling reflection/CRT work by elapsed time, reduced the 1080p scene from 258
   to 137 draw calls and the mobile scene from 129 to 71.
 - **Shader support must be proved on the active renderer.** SMAA compiled in Chromium but
-  failed on Safari/Metal and blanked the useful render. A 16×16 runtime probe now selects
+  failed on Safari/Metal and blanked the useful render. A runtime probe now selects
   FXAA only for the incompatible path; user-agent guesses would have hidden the real
   boundary and lowered quality unnecessarily.
 - **A bright inset is not proof that the screen fits.** The luminance gate deliberately
@@ -122,7 +134,7 @@ shadow atlas is frozen between real changes.
 ## The cartridge game
 
 The red **Super Cósmico** cartridge contains an authorial space-snake game assembled by
-`SuperCosmicoRom.ts` and executed by the emulated Z80. The black cartridge can run a
+`Roms.ts` and executed by the emulated Z80. The black cartridge can run a
 user-owned file selected through **Carregar ROM…**; bytes stay in memory. This provides a
 real emulator demonstration without distributing copyrighted commercial ROMs.
 

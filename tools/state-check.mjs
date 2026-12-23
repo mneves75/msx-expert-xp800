@@ -2,81 +2,142 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-// Pause a ROM load at a known boundary. No CDN or WebGL is needed to exercise
-// the real pipeline, procedural screen and routing logic on the keymap page.
-export async function verifyRoutes(page) {
-  const count = await page.evaluate(async () => {
-    const { ScreenPipeline, WebMsxBridge } = await import('/src/emulator/index.ts')
-    const bridge = WebMsxBridge.prototype
-    const { start, insertCartridge, ejectCartridge } = bridge
-    const ids = { A: 'arcade-vermelho', B: 'preto-generico' }
-    let checked = 0
+/**
+ * Plays random histories on the real ScreenPipeline over a fake WebMSX that can take long, fail
+ * to download or break in use, and checks after each step what `formal/ScreenRoute.tla` proves
+ * of the model. Needs neither the CDN nor WebGL.
+ */
+export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
+  const seen = await page.evaluate(async (pipeline) => {
+    const { ScreenPipeline } = await import(pipeline)
+    const { WebMsxBridge } = await import('/src/emulator/WebMsxBridge.ts')
+    const { Color, Texture } = await import('/node_modules/.vite/deps/three.js')
+    const { open } = WebMsxBridge
+    const { warn } = console
+    let seed = 1
+    const random = (n) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0
+      return (seed >>> 8) % n
+    }
+    const seen = { steps: 0, live: 0, asleep: 0, loading: 0, 'failed to load': 0, 'broke in use': 0 }
+    console.warn = () => {}
     try {
-      for (const first of ['A', 'B']) {
-        const other = first === 'A' ? 'B' : 'A'
-        for (const action of ['keep', 'add', 'late', 'swap', 'cancel', 'restart', 'dispose']) {
-          const mounted = new Map()
-          const loading = Promise.withResolvers()
-          const resume = Promise.withResolvers()
-          const deadline = setTimeout(() => loading.reject(new Error('ROM load never started')), 5000)
-          bridge.start = async () => {}
-          bridge.insertCartridge = async (slot, id) => {
-            loading.resolve()
-            await resume.promise
-            mounted.set(slot, id)
-            if (action === 'restart' && slot === first) screen.stop()
+      for (let history = 0; history < 400; history++) {
+        const slots = new Map()
+        const roms = new Map()
+        const said = []
+        const log = []
+        let power = false
+        let download = null
+        let downloads = 0
+        let everWanted = false
+        let failures = 0
+        /** The fake machine, once downloaded. */
+        let machine = null
+        let broken = false
+        const use = (action) => (...args) => {
+          if (broken) throw new Error('broken')
+          return action?.(...args)
+        }
+        WebMsxBridge.open = () => {
+          downloads++
+          download = Promise.withResolvers()
+          return download.promise
+        }
+        const renderer = { domElement: { width: 1152 }, setRenderTarget() {}, render() {} }
+        const screen = new ScreenPipeline(renderer, (message) => said.push(message))
+        let boots = 0
+        const { internal } = screen
+        const { boot } = internal
+        internal.boot = () => { boots++; boot.call(internal) }
+
+        const actions = {
+          power() { screen.setPower(power = !power) },
+          slot() {
+            const slot = 'AB'[random(2)]
+            const id = ['arcade-vermelho', 'preto-generico'].filter((one) => ![...slots.values()].includes(one))[random(2)]
+            if (slots.has(slot) || id === undefined) slots.delete(slot)
+            else slots.set(slot, id)
+            screen.setCartridge(slot, slots.get(slot) ?? null)
+          },
+          'same slots'() {
+            const before = boots
+            for (const slot of 'AB') screen.setCartridge(slot, slots.get(slot) ?? null)
+            if (boots !== before) throw new Error('slots that did not change restarted BASIC')
+          },
+          file() {
+            const before = boots
+            screen.setLocalRom(new Uint8Array(1))
+            if (boots !== before) throw new Error('choosing a file restarted BASIC')
+          },
+          reset() { screen.reset() },
+          key() { screen.sendKey('KeyA', random(2) === 0) },
+          async arrive() {
+            if (download === null) return
+            machine = { awake: true, seated: new Map() }
+            download.resolve({
+              texture: new Texture(), width: 272, height: 240, frameAverage: new Color(),
+              wake: use(() => { machine.awake = true }),
+              sleep: use(() => { machine.awake = false }),
+              seat: use((slot, rom) => rom ? machine.seated.set(slot, rom) : machine.seated.delete(slot)),
+              reset: use(), sendKey: use(), update: use(), dispose: use(),
+            })
+            download = null
+            await null
+          },
+          async fail() {
+            if (download === null) return
+            const before = boots
+            download.reject(new Error('no network'))
+            download = null
+            failures++
+            seen['failed to load']++
+            await new Promise((resolve) => setTimeout(resolve))
+            if (boots !== before) throw new Error('a failed download restarted BASIC')
+          },
+          break() { if (machine !== null && random(4) === 0) broken = true },
+        }
+        const names = Object.keys(actions)
+        for (let step = 0; step < 30; step++) {
+          const name = names[random(names.length)]
+          log.push(name)
+          await actions[name]()
+          await null
+          const wanted = power && slots.size > 0
+          everWanted ||= wanted
+          if (broken && failures === 0 && wanted) {
+            failures++
+            seen['broke in use']++
           }
-          bridge.ejectCartridge = slot => mounted.delete(slot)
-          const screen = new ScreenPipeline({ webMsxNeedsCartridge: true })
-          try {
-            await screen.start()
-            await screen.insertCartridge(first, ids[first])
-            await loading.promise
-            if (action === 'late') {
-              resume.resolve()
-              await Promise.resolve() // ROM completed, promotion continuation queued
-            }
-            if (['add', 'late', 'swap'].includes(action)) await screen.insertCartridge(other, ids[other])
-            if (action === 'swap' || action === 'cancel') screen.ejectCartridge(first)
-            if (action === 'dispose') screen.dispose()
-            resume.resolve()
-            // All ROM promises are now resolved. Drain their microtasks.
-            await new Promise(resolve => setTimeout(resolve, 0))
-            if (action === 'restart') {
-              const boot = screen.start()
-              screen.ejectCartridge(first)
-              await boot
-              await screen.insertCartridge(other, ids[other])
-              await new Promise(resolve => setTimeout(resolve, 0))
-            }
-            const expected = {
-              keep: [first],
-              add: ['A', 'B'],
-              late: ['A', 'B'],
-              swap: [other],
-              cancel: [],
-              restart: [other],
-              dispose: [],
-            }[action]
-            const route = expected.length ? 'webmsx' : 'procedural'
-            const matches = mounted.size === expected.length &&
-              expected.every(slot => mounted.get(slot) === ids[slot])
-            if (screen.kind !== route || (route === 'webmsx' && !matches)) {
-              throw new Error(`${first}/${action}: expected ${route} [${expected}], got ${screen.kind} [${[...mounted.keys()]}]`)
-            }
-            checked++
-          } finally {
-            clearTimeout(deadline)
-            screen.dispose()
+          screen.update(1 / 60)
+
+          const { phase } = screen.route
+          const live = wanted && machine !== null && failures === 0
+          for (const [slot, id] of slots) roms.set(slot, screen.roms.get(id))
+          const rules = {
+            'WebMSX runs exactly while there is something to run': (phase === 'live') === live && (screen.kind === 'webmsx') === live,
+            'it sleeps otherwise': machine === null || failures > 0 || machine.awake === live,
+            'it holds what the slots hold': !live || ['A', 'B'].every((slot) => machine.seated.get(slot) === (slots.has(slot) ? roms.get(slot) : undefined)),
+            'one screen runs while the machine is on, and none while it is off': (internal.mode !== 'off') === (power && !live),
+            'it is downloaded once, when first needed': downloads === Number(everWanted),
+            'each failure is told once': said.length === failures,
           }
+          for (const [rule, holds] of Object.entries(rules)) {
+            if (!holds) throw new Error(`${rule}: ${log.join(' ')} left ${phase}`)
+          }
+          seen.steps++
+          if (phase in seen) seen[phase]++
         }
       }
     } finally {
-      Object.assign(bridge, { start, insertCartridge, ejectCartridge })
+      WebMsxBridge.open = open
+      console.warn = warn
     }
-    return checked
-  })
-  console.log(`Passed ${count} cartridge promotion interleavings`)
+    return seen
+  }, pipeline)
+  const rare = Object.entries(seen).filter(([, count]) => count < 20)
+  if (rare.length > 0) throw new Error(`Histories hardly reach ${rare.map(([name]) => name).join(', ')}: ${JSON.stringify(seen)}`)
+  console.log(`✓ screen route: ${JSON.stringify(seen)}`)
 }
 
 if (process.argv.includes('--models')) {

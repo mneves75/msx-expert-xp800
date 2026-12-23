@@ -38,23 +38,50 @@ machine is faster. Under a load of 540–1,000 the ratios were the same or bette
 
 ## Code size after 0.6.0
 
-The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
-shader string, so it kept both. `tools/shrink.mjs` removes them. Bytes of the entry script,
-packed locally at the levels the edge uses:
+Bytes of the built files, packed locally at the levels the edge uses:
 
-| Entry script | Before (`32c4cf2`) | After | Change |
+| | 0.6.0 (`95b6559`) | After | Change |
 | --- | ---: | ---: | ---: |
-| Unpacked | 877,168 | 806,136 | −8.1% |
-| Brotli 5 | 226,897 | 213,091 | −6.1% |
-| gzip | 243,812 | 228,398 | −6.3% |
-| zstd | 251,732 | 236,683 | −6.0% |
+| TypeScript in `src`, lines | 29,044 | 17,167 | −40.9% |
+| Entry script, unpacked | 879,332 | 698,970 | −20.5% |
+| — zstd, what Chrome gets | 252,248 | 210,726 | −16.5% |
+| — gzip | 243,870 | 204,243 | −16.2% |
+| — Brotli 5 | 226,876 | 190,059 | −16.2% |
+| Emulator chunk, unpacked | 57,900 | 28,915 | −50.1% |
+| — zstd | 20,806 | 12,114 | −41.8% |
+| All four files, zstd | 278,795 | 228,607 | −18.0% |
+| All four files, Brotli 5 | 250,743 | 206,179 | −17.8% |
 
-- 205 of 205 frames stepped on one fake clock are identical to the previous build, and so are
-  all 52,333 values compared in the scene graph.
+- The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
+  shader string, so it kept both. `tools/shrink.mjs` removes them: 6% of the entry script.
+- The rest comes from less source. The models are tables that one builder reads, the physics
+  keeps the solvers the scene uses, post-processing is one compositor with short passes, and
+  the emulator has one route instead of a queue with generations.
+- With the desk hidden, 205 of 205 frames stepped on one fake clock were identical before and
+  after that rewrite. The desk itself differs by one level of 255 in at most 4 of 576,000
+  pixels, in 19 frames. Later changes to BASIC, the front lettering and the Enter key are
+  deliberate and listed in the changelog.
+- A frame costs the same: 4.55 ms after and 4.69 ms before, medians of five alternating rounds
+  at 1280×720 with the tube on and vsync off, with the same draw calls, triangles and programs.
 - Two further ideas were measured and dropped because they save little and make production
   errors unreadable: mangling private property names saves 0.5 kB, and shortening names
   inside shaders saves 2.3 kB.
-- The app's own code is now more than half of the script: about 118 of 213 kB in Brotli.
+
+## Graphics memory after 0.6.0
+
+Textures, buffers and render targets the page asks WebGL for, tube on:
+
+| | 0.6.0 (`95b6559`) | After | Change |
+| --- | ---: | ---: | ---: |
+| 2560×1440, full quality | 1,047 MB | 888 MB | −15% |
+| 1920×1080, full quality | 735 MB | 641 MB | −13% |
+| 390×844 phone at 3×, full quality | 579 MB | 514 MB | −11% |
+| 2560×1440, after dropping to low quality | 741 MB | 552 MB | −25% |
+| 390×844 phone at 3×, after dropping to low quality | 469 MB | 395 MB | −16% |
+
+The effects share two full-size targets instead of owning some each, and changing the quality
+gives the other chain's targets back. Most of what remains is the 4× multisampled scene, the
+half-float targets and the lettering with its mipmaps.
 
 ## Verification time after 0.6.0
 
