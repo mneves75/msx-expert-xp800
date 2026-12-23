@@ -176,6 +176,8 @@ class Hud {
   private sheetReturnFocus: Element | null = null
   /** O `pointerdown` que começou a arrastar a folha. */
   private sheetDrag: PointerEvent | null = null
+  /** A última ROM escolhida no seletor de arquivo. */
+  private chosenRom: File | null = null
 
   // Nós que o render atualiza.
   private readonly powerLamp = el('span', { class: 'hud__lamp', 'aria-hidden': 'true' })
@@ -325,7 +327,7 @@ class Hud {
     input.addEventListener('change', () => {
       const file = input.files?.[0]
       input.value = ''
-      if (file !== undefined) this.loadRom(file)
+      if (file !== undefined) void this.loadRom(file)
     })
     const load = actionButton(TXT.loadRom, null, () => input.click())
     const hint = 'Roda um arquivo .rom seu no cartucho preto — o arquivo fica só no seu navegador.'
@@ -379,17 +381,19 @@ class Hud {
   }
 
   /** O arquivo nunca sai do navegador: a interação recebe os bytes e os põe no cartucho preto. */
-  private loadRom(file: File): void {
+  private async loadRom(file: File): Promise<void> {
+    this.chosenRom = file
     // Recusa ANTES de ler: `.bin` aceita seleção acidental de imagens enormes,
     // e `arrayBuffer()` alocaria o arquivo inteiro só para rejeitá-lo depois.
     if (file.size > LOCAL_ROM_MAX_BYTES) {
       this.interactions.rejectLocalRom('too-big')
       return
     }
-    file
-      .arrayBuffer()
-      .then((bytes) => this.interactions.loadLocalRom(new Uint8Array(bytes), file.name))
-      .catch(() => this.interactions.rejectLocalRom('unreadable'))
+    const bytes = await file.arrayBuffer().catch(() => undefined)
+    // A leitura lenta de um arquivo anterior não desfaz a escolha mais recente.
+    if (this.chosenRom !== file) return
+    if (bytes === undefined) this.interactions.rejectLocalRom('unreadable')
+    else this.interactions.loadLocalRom(new Uint8Array(bytes), file.name)
   }
 
   // ── Bottom sheet ────────────────────────────────────────────────────────────

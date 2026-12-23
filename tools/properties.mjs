@@ -3,6 +3,8 @@ export async function verifyProperties(page) {
   await page.evaluate(async () => {
     const { ProceduralScreen } = await import('/src/emulator/ProceduralScreen.ts')
     const { ScreenPipeline } = await import('/src/emulator/index.ts')
+    const { WebMsxBridge } = await import('/src/emulator/WebMsxBridge.ts')
+    const { matrixKeyFor } = await import('/src/emulator/Keymap.ts')
     const { KeyboardModule } = await import('/src/models/Keyboard.ts')
     const { CartridgeInsertion } = await import('/src/interaction/Physics.ts')
     const { createAdaptiveQuality } = await import('/src/core/AdaptiveQuality.ts')
@@ -69,46 +71,82 @@ export async function verifyProperties(page) {
     }
     for (const line of ['A$="X"', ...Array(40).fill('A$=A$+A$'), 'PRINT A$']) enter(line)
 
-    // Every three-tap burst over two keys plus a cancelled A. Run a virtual
-    // scan clock synchronously so the 55 ms hold remains part of the test.
-    const input = createInteractions({})
-    const downs = []
-    const held = new Set()
-    let now = 0
-    performance.now = () => now
-    input.sendKey = (code, down) => {
-      requireState(held.has(code) !== down, `unbalanced edge ${code}/${down}`)
-      if (down) {
-        downs.push(code)
-        held.add(code)
-      } else held.delete(code)
+    // Every three-tap burst over two keys plus a cancelled A, on pages of 60, 30, 10 and 4 frames a
+    // second. Both screens have to type every tap. The machine runs none to three frames for each
+    // of the page, starts again before some bursts and, like C-BIOS, reads its keys on every third.
+    const typed = []
+    const down = new Set()
+    const seen = new Set()
+    let frames = 0
+    const machineFrame = () => {
+      if (++frames % 3 > 0) return
+      typed.push(...[...down].filter((key) => !seen.has(key)))
+      seen.clear()
+      for (const key of down) seen.add(key)
     }
-    const scan = () => { now += 16; input.stepKeys(0.016) }
+    const live = Object.assign(Object.create(WebMsxBridge.prototype), {
+      keys: new Map(),
+      texture: {},
+      sinceSample: -Infinity,
+      room: {
+        machine: { powerIsOn: true, cpu: { getBUSCycles: () => frames * 262 * 228 } },
+        keyboard: { processMSXKey: (key, isDown) => { if (isDown) down.add(key); else down.delete(key) } },
+      },
+    })
+    const internal = {
+      hasRead: () => true,
+      sendKey(code, isDown) { if (isDown) typed.push(matrixKeyFor(code)) },
+      update() {},
+    }
+    const input = createInteractions({ renderer: { shadowMap: {} } })
+    const sent = new Set()
+    const { sendKey } = input
+    input.sendKey = (code, isDown) => {
+      requireState(sent.has(code) !== isDown, `unbalanced edge ${code}/${isDown}`)
+      if (isDown) sent.add(code)
+      else sent.delete(code)
+      sendKey.call(input, code, isDown)
+    }
+    const run = (dt, count) => {
+      for (let i = 0; i < count; i++) {
+        for (let n = random(4); n > 0; n--) machineFrame()
+        input.update(dt)
+      }
+    }
     try {
       const actions = ['KeyA', 'Enter', null]
+      for (input.screen of [internal, live]) for (const dt of [1 / 60, 1 / 30, 0.1, 0.25])
       for (const a of actions) for (const b of actions) for (const c of actions) {
         const burst = [a, b, c]
-        downs.length = 0
+        if (random(4) === 0) frames = 0
+        typed.length = 0
         for (const key of burst) {
           input.pressKey(key ?? 'KeyA')
           input.releaseKey(key ?? 'KeyA', '3d', key === null)
         }
-        for (let i = 0; i < 30; i++) scan()
-        requireState(!held.size && downs.join() === burst.filter(Boolean).join(), `tap burst ${burst}`)
+        run(dt, 60)
+        const wanted = burst.filter(Boolean).map((code) => matrixKeyFor(code))
+        requireState(!down.size && typed.join() === wanted.join(), `tap burst ${wanted} at ${dt} s a frame typed ${typed}`)
       }
+      // The button of the joystick goes to the machine without a cap in between.
+      typed.length = 0
+      input.onPress({ partId: 'joystick-button-a' })
+      input.onRelease({ partId: 'joystick-button-a' }, false)
+      run(0.1, 30)
+      requireState(!down.size && typed.join() === 'SPACE', `joystick click typed ${typed}`)
       for (const first of ['3d', 'physical:Space']) {
-        downs.length = 0
+        typed.length = 0
         input.pressKey('Space', '3d')
         input.pressKey('Space', 'physical:Space')
         input.releaseKey('Space', first)
-        for (let i = 0; i < 15; i++) scan()
-        requireState(held.has('Space') && downs.length === 1, `lost owner after ${first}`)
+        run(1 / 60, 30)
+        requireState(down.has('SPACE') && typed.length === 1, `lost owner after ${first}`)
         input.setInputSuspended(true)
-        requireState(!held.size, 'suspended key still down')
+        requireState(!down.size, 'suspended key still down')
         input.setInputSuspended(false)
+        run(1 / 60, 30)
       }
     } finally {
-      delete performance.now
       input.dispose()
     }
 
@@ -311,6 +349,13 @@ export async function verifyProperties(page) {
         bytes[offset + 1] = 0x42
         requireState(romInput.loadLocalRom(bytes, `ok-${offset}.rom`), `rejected valid AB ROM at ${offset}`)
       }
+      // A ZIP or GZIP can carry the signature too, and WebMSX would unpack it.
+      for (const archive of [[0x50, 0x4b], [0x1f, 0x8b]]) {
+        const bytes = new Uint8Array(0x4010)
+        bytes.set(archive)
+        bytes.set([0x41, 0x42], 0x4000)
+        requireState(!romInput.loadLocalRom(bytes, 'archive.rom'), `accepted an archive that starts with ${archive}`)
+      }
     } finally {
       romInput.dispose()
     }
@@ -368,5 +413,5 @@ export async function verifyProperties(page) {
       }
     }
   })
-  console.log('✓ 256 modifier transitions, 20,000 BASIC lines, 27 tap bursts, owner orders, joystick suspension, local ROM limits, Spring/HingeFlap/catenary, cartridge rest, camera rotation, 100 quality transitions, aoNoise histogram')
+  console.log('✓ 256 modifier transitions, 20,000 BASIC lines, 216 tap bursts, owner orders, joystick suspension, local ROM limits, Spring/HingeFlap/catenary, cartridge rest, camera rotation, 100 quality transitions, aoNoise histogram')
 }

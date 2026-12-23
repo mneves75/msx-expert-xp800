@@ -358,6 +358,12 @@
   gap: 0.45rem;
 }
 
+/* A pilha não encosta na legenda antes dela nem no botão depois. */
+.hud__legend + .hud__stack,
+.hud__stack + .hud__btn {
+  margin-top: 0.45rem;
+}
+
 .hud__row {
   display: flex;
   flex-wrap: wrap;

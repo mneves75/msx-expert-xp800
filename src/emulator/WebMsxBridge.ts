@@ -19,8 +19,10 @@ const LOAD_TIMEOUT_MS = 15_000
 const SCREEN_ELEMENT_ID = 'gradiente-wmsx-screen'
 /** Columns of an MSX1 signal. WebMSX draws it magnified a whole number of times. */
 const SIGNAL_WIDTH = 272
-/** The machine reads its keyboard 60 times a second, so a shorter tap could go unseen. */
-const MIN_KEY_HOLD_MS = 50
+/** What the processor counts in a frame of 262 lines. */
+const FRAME_CYCLES = 262 * 228
+/** C-BIOS reads the keys on every third frame, so a shorter press, or gap, could go unseen. */
+const KEY_SCAN_FRAMES = 3
 /** Seconds between two readings of the picture's colour. */
 const SAMPLE_PERIOD = 0.1
 
@@ -29,7 +31,12 @@ interface Room {
   powerOn(): void
   powerOff(): void
   setLoading(loading: boolean): void
-  readonly machine: { readonly powerIsOn: boolean; userPowerOn(autoRun: boolean): void; reset(): void }
+  readonly machine: {
+    readonly powerIsOn: boolean
+    readonly cpu: { getBUSCycles(): number }
+    userPowerOn(autoRun: boolean): void
+    reset(): void
+  }
   readonly keyboard: { processMSXKey(key: string, down: boolean): void }
   readonly fileLoader: {
     loadFromContent(name: string, content: Uint8Array, format: 'ROM', port: number, keepRunning: boolean): void
@@ -66,11 +73,13 @@ const SETTINGS = {
   VOL: 0.7,
 }
 
-interface HeldKey {
+interface Key {
   /** ShiftLeft and ShiftRight are one key of the matrix, which stays down until both are up. */
   readonly codes: Set<string>
-  readonly since: number
-  release: ReturnType<typeof setTimeout> | undefined
+  /** What the machine was last told. */
+  down: boolean
+  /** {@link WebMsxBridge.frame} at that moment. */
+  since: number
 }
 
 /** The one machine that WebMSX can make in a page. */
@@ -82,8 +91,9 @@ export class WebMsxBridge implements ScreenSource {
   private readonly canvas
   private readonly room
   private readonly seated = new Map<Slot, Uint8Array>()
-  private readonly held = new Map<string, HeldKey>()
+  private readonly keys = new Map<string, Key>()
   private readonly sample
+  private readonly gestures = new AbortController()
   private sinceSample = SAMPLE_PERIOD
 
   /** Downloads WebMSX, 1.5 MB, and makes its machine. A failure's message is the notice to show. */
@@ -111,10 +121,18 @@ export class WebMsxBridge implements ScreenSource {
   private constructor() {
     const { container } = this
     container.id = SCREEN_ELEMENT_ID
-    container.ariaHidden = 'true'
+    // WebMSX asks for the focus whenever it starts. With it, its own shortcuts would open file
+    // dialogs and save the machine, cartridge included, in the browser.
+    container.inert = true
     // Out of sight, but rendered: a browser may stop drawing what `display: none` hides.
     container.style.cssText = 'position:fixed;left:-10000px;top:0;width:544px;height:480px;opacity:0;pointer-events:none;overflow:hidden;contain:strict'
     document.body.append(container)
+    // Safari starts sound only during a gesture, and WebMSX waits for one on its own screen, which
+    // nobody can reach. Captured, because the scene keeps the keys of the MSX to itself.
+    for (const type of ['click', 'keydown', 'touchend']) {
+      const pass = (): void => void container.dispatchEvent(new Event('mousedown'))
+      window.addEventListener(type, pass, { capture: true, signal: this.gestures.signal })
+    }
 
     const wmsx = WMSX!
     Object.assign(wmsx, SETTINGS)
@@ -151,8 +169,7 @@ export class WebMsxBridge implements ScreenSource {
 
   /** Stops the processor, the clock and the sound. The cartridges stay in. */
   sleep(): void {
-    for (const { release } of this.held.values()) clearTimeout(release)
-    this.held.clear()
+    this.keys.clear()
     this.room.powerOff()
   }
 
@@ -173,28 +190,38 @@ export class WebMsxBridge implements ScreenSource {
     }
   }
 
+  /** Frames since the machine started. A slow page gives it fewer than its own. */
+  private get frame(): number {
+    return Math.round(this.room.machine.cpu.getBUSCycles() / FRAME_CYCLES)
+  }
+
+  hasRead(code: string): boolean {
+    const key = this.keys.get(matrixKeyFor(code) ?? '')
+    return key === undefined || this.isRead(key)
+  }
+
+  private isRead(key: Key): boolean {
+    // The count begins again with the machine, which leaves an older key ahead of it.
+    return Math.abs(this.frame - key.since) >= KEY_SCAN_FRAMES
+  }
+
   sendKey(code: string, down: boolean): void {
-    const key = matrixKeyFor(code)
-    if (key === undefined) return
-    const { held, room } = this
-    const current = held.get(key)
-    if (down) {
-      if (current === undefined) {
-        held.set(key, { codes: new Set([code]), since: performance.now(), release: undefined })
-        room.keyboard.processMSXKey(key, true)
-      } else {
-        // Pressed again before its minimum hold ran out.
-        clearTimeout(current.release)
-        current.release = undefined
-        current.codes.add(code)
-      }
-      return
-    }
-    if (current === undefined || !current.codes.delete(code) || current.codes.size > 0) return
-    current.release = setTimeout(() => {
-      held.delete(key)
-      room.keyboard.processMSXKey(key, false)
-    }, MIN_KEY_HOLD_MS - (performance.now() - current.since))
+    const name = matrixKeyFor(code)
+    if (name === undefined) return
+    const key = this.keys.get(name) ?? { codes: new Set(), down: false, since: -Infinity }
+    this.keys.set(name, key)
+    if (down) key.codes.add(code)
+    else key.codes.delete(code)
+    this.passOn(name, key)
+  }
+
+  /** Tells the machine whether a key is down, as soon as it has read what it was told before. */
+  private passOn(name: string, key: Key): void {
+    const down = key.codes.size > 0
+    if (down === key.down || !this.isRead(key)) return
+    key.down = down
+    key.since = this.frame
+    this.room.keyboard.processMSXKey(name, down)
   }
 
   update(dt: number): void {
@@ -202,6 +229,7 @@ export class WebMsxBridge implements ScreenSource {
     // Does nothing for the moment the room takes to load. Left to turn itself on, the machine
     // would also do so after a visitor who had already switched it off.
     if (!machine.powerIsOn) machine.userPowerOn(false)
+    for (const [name, key] of this.keys) this.passOn(name, key)
     this.texture.needsUpdate = true
     this.sinceSample += dt
     if (this.sinceSample < SAMPLE_PERIOD) return
@@ -220,6 +248,7 @@ export class WebMsxBridge implements ScreenSource {
   /** For a machine that failed. There will not be another. */
   dispose(): void {
     WMSX!.room = undefined
+    this.gestures.abort()
     this.container.remove()
     this.texture.dispose()
     this.sleep()

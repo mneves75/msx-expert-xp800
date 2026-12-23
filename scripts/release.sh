@@ -34,9 +34,9 @@
 #   - pnpm replaces npm, and Wrangler runs under Node, never Bun (AGENTS.md).
 #   - the Node pin is the `engines.node` minimum, because the repository pins no exact Node.
 #
-# Wrangler surface it relies on, checked against the pinned 4.119.0: `whoami` exiting 0;
-# `deployments status --json` printing a `versions` array whose items carry `version_id` and
-# `percentage`, `deploy --tag --message` and `rollback <id> -m "<message>" -y`.
+# Wrangler surface it relies on, exercised by every staging release except for the rollback:
+# `whoami` exiting 0; `deployments status --json` printing a `versions` array whose items carry
+# `version_id` and `percentage`, `deploy --tag --message` and `rollback <id> -m "<message>" -y`.
 # Only staging uses a named environment (`--env staging`).
 #
 # The browser gate honors MSX_BROWSER_CHANNEL from the caller's environment (for example

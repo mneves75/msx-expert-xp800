@@ -32,11 +32,11 @@ machine is faster. Under a load of 540–1,000 the ratios were the same or bette
 - 198 of 205 frames stepped on one fake clock are identical to the previous build. The other
   7 differ in a few bytes, by at most 11 of 255, because modules now join the scene in a
   different order, which decides which of two surfaces at equal depth wins.
-- WebKit gains more, because it compiles more slowly. These runs use Playwright's build of
-  WebKit, not Safari, under a load of 50–430. In three pairs at 1440×900 the new build was
-  ready after 13–22 s while 0.6.0 was still compiling when the run ended after 91–114 s. Two
-  pairs at phone size gave 13–15 s against more than 90 s. Once its shader cache was warm, a
-  visit took 2.6–2.9 s instead of 3.8–4.7 s.
+- Safari gains more, because WebKit compiles more slowly. In the WebKit of macOS 27.4, the
+  engine Safari uses, a first visit at 1280×720 took 19.9 s (14.1–23.4) with 0.6.0 and 3.4 s
+  (2.8–5.0) with 0.7.0. A repeat visit took 1.9 s and 1.7 s. These are medians of three pairs
+  in turn under a load of 22–46, with the page in a small window of its own instead of the
+  Safari app. Playwright's build of WebKit is slower still: 13–22 s against more than 90 s.
 
 ## Code size in 0.7.0
 
@@ -44,15 +44,15 @@ Bytes of the built files, packed locally at the levels the edge uses:
 
 | | 0.6.0 (`95b6559`) | 0.7.0 | Change |
 | --- | ---: | ---: | ---: |
-| TypeScript in `src`, lines | 29,044 | 17,013 | −41.4% |
-| Entry script, unpacked | 879,332 | 698,386 | −20.6% |
-| — zstd, what Chrome gets | 252,248 | 210,537 | −16.5% |
-| — gzip | 243,870 | 204,077 | −16.3% |
-| — Brotli 5 | 226,876 | 189,741 | −16.4% |
-| Emulator chunk, unpacked | 57,900 | 28,915 | −50.1% |
-| — zstd | 20,806 | 12,115 | −41.8% |
-| All four files, zstd | 278,795 | 228,417 | −18.1% |
-| All four files, Brotli 5 | 250,743 | 205,861 | −17.9% |
+| TypeScript in `src`, lines | 29,044 | 17,047 | −41.3% |
+| Entry script, unpacked | 879,332 | 698,482 | −20.6% |
+| — zstd, what Chrome gets | 252,248 | 210,553 | −16.5% |
+| — gzip | 243,870 | 204,111 | −16.3% |
+| — Brotli 5 | 226,876 | 189,765 | −16.4% |
+| Emulator chunk, unpacked | 57,900 | 29,317 | −49.4% |
+| — zstd | 20,806 | 12,302 | −40.9% |
+| All four files, zstd | 278,795 | 228,642 | −18.0% |
+| All four files, Brotli 5 | 250,743 | 206,042 | −17.8% |
 
 - The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
   shader string, so it kept both. `tools/shrink.mjs` removes them: 6% of the entry script.
@@ -68,6 +68,26 @@ Bytes of the built files, packed locally at the levels the edge uses:
 - Two further ideas were measured and dropped because they save little and make production
   errors unreadable: mangling private property names saves 0.5 kB, and shortening names
   inside shaders saves 2.3 kB.
+
+## Keys in 0.7.0
+
+C-BIOS reads the keyboard on every third frame of the emulated machine, and WebMSX runs fewer
+frames when the page is slow. A key used to stay down for a fixed 50 ms, too short for that.
+`WebMsxBridge` now counts the machine's own frames and passes a change on once the one before
+has been read. The shortest possible taps, sent to the real WebMSX on 2026-12-23:
+
+| Taps the machine registered | Fixed 50 ms, as in 0.6.0 | 0.7.0 |
+| --- | ---: | ---: |
+| Page at full speed | 36 of 48 | 48 of 48 |
+| Page slowed 6× | 20 of 48 | 48 of 48 |
+| Page slowed 16× | 12 of 24 | 24 of 24 |
+
+- Half of them were two quick taps of one key, which also need a gap between them that the
+  machine can read. The rest were single taps of a key and clicks on the joystick's button.
+- C-BIOS starts the counter to its next reading at 0, and it goes round through 255. It read no
+  key for four seconds, two of them with the game's title already up. The two cartridges now set
+  the counter to 1. A tap made as the title appears started the game in 16 of 16 tries, and in
+  none of 16 before.
 
 ## Graphics memory in 0.7.0
 

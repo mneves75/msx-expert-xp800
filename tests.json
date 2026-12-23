@@ -12,15 +12,25 @@
     "pairs": 5,
     "hostLoadAverage": "40-66 on 18 cores",
     "releaseBuildUnderLoad517to612": [34600, 7000],
+    "macosWebKit1280x720": [19900, 3400],
+    "macosWebKitRepeatVisit": [1900, 1700],
+    "macosWebKitPairs": 3,
     "shaderProgramsLinked": [79, 52]
   },
   "size": {
     "unit": "bytes, baseline then candidate",
-    "allFilesZstd": [278795, 228417],
-    "allFilesBrotli5": [250743, 205861],
-    "entryZstd": [252248, 210537],
-    "emulatorZstd": [20806, 12115],
-    "sourceLines": [29044, 17013]
+    "allFilesZstd": [278795, 228642],
+    "allFilesBrotli5": [250743, 206042],
+    "entryZstd": [252248, 210553],
+    "emulatorZstd": [20806, 12302],
+    "sourceLines": [29044, 17047]
+  },
+  "quickTaps": {
+    "unit": "registered by the real WebMSX of sent, fixed 50 ms hold then candidate",
+    "fullSpeed": ["36/48", "48/48"],
+    "slowed6x": ["20/48", "48/48"],
+    "slowed16x": ["12/24", "24/24"],
+    "firstTapAtGameTitle": ["0/16", "16/16"]
   },
   "formalModels": {
     "checker": "everystate 0.4.13",
@@ -45,7 +55,7 @@
   ],
   "limits": [
     "Half the transfer and half the source of 0.6.0 were not reached: 18% fewer bytes and 41% fewer lines.",
-    "Safari, physical phones and blind photographic comparisons were not tested. WebKit was measured with Playwright's build.",
+    "The Safari app, physical phones and blind photographic comparisons were not tested. Safari's engine was, in a window on the WebKit of macOS 27.4.",
     "The formal models and the release guard tests run locally and in the release gates, not in CI."
   ]
 }
