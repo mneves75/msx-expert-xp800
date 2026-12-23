@@ -458,16 +458,15 @@ export async function scratchMaps(): Promise<Pick<SurfaceMaps, 'normalMap' | 'ro
 const DUST_SEED = 0x4ab6f3
 
 export interface DustOptions {
-  readonly size?: number
   /** Concentração das manchas, 0..1. */
   readonly coverage: number
   /** Valor onde não há poeira. Onde ela é mais densa o valor é 1. */
   readonly clean: number
-  readonly seed?: number
+  readonly seed: number
 }
 
-export async function dustMap({ size = 512, coverage, clean, seed = DUST_SEED }: DustOptions): Promise<THREE.DataTexture> {
-  const f = await dustField(size, seed, 2.1 - coverage)
+export async function dustMap({ coverage, clean, seed }: DustOptions): Promise<THREE.DataTexture> {
+  const f = await dustField(512, seed, 2.1 - coverage)
   await blurField(f)
   for (let i = 0; i < f.data.length; i++) f.data[i] = clean + (1 - clean) * f.data[i]!
   return grayTexture(f)

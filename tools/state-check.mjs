@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -140,17 +140,19 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
   console.log(`✓ screen route: ${JSON.stringify(seen)}`)
 }
 
-if (process.argv.includes('--models')) {
-  const bin = ['/opt/homebrew/bin/everystate', 'everystate'].find((candidate) => {
-    if (candidate.startsWith('/')) return existsSync(candidate)
-    try { execFileSync(candidate, ['--version'], { stdio: 'ignore' }); return true } catch { return false }
-  })
-  if (!bin) throw new Error('everystate is required for --models')
-  const formalDir = new URL('../formal/', import.meta.url)
-  const models = readdirSync(formalDir).filter((f) => f.endsWith('.tla')).sort()
+/** Checks every model in `formal/`. Returns `false` where everystate is not installed. */
+export function verifyModels() {
+  const bin = ['everystate', '/opt/homebrew/bin/everystate'].find((name) => !spawnSync(name, ['--version']).error)
+  if (bin === undefined) return false
+  const folder = fileURLToPath(new URL('../formal/', import.meta.url))
+  const models = readdirSync(folder).filter((file) => file.endsWith('.tla'))
+  if (models.length === 0) throw new Error('formal/ has no model to check')
   for (const model of models) {
-    const out = execFileSync(bin, [fileURLToPath(new URL(model, formalDir))], { encoding: 'utf8' })
-    const summary = out.split('\n').find((line) => line.includes('distinct states found')) ?? 'ok'
-    console.log(`✓ ${model}: ${summary.trim()}`)
+    const { stdout } = spawnSync(bin, [folder + model], { encoding: 'utf8' })
+    if (!stdout.includes('No error has been found.')) throw new Error(`${model} failed:\n${stdout}`)
+    console.log(`✓ ${model}: ${/.*distinct states found/.exec(stdout)}`)
   }
+  return true
 }
+
+if (process.argv.includes('--models') && !verifyModels()) throw new Error('everystate is not installed')

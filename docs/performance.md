@@ -145,7 +145,7 @@ What changed over `v0.5.0`:
   disposal (`SmaaPass.ts`, `PostFX.ts`).
 - Replaced embedded SMAA PNG atlases with procedural `smaaTables.ts` (`2.80 kB` gzip;
   `SearchTex` exact match; `AreaTex` rows 0–95 max diff 1 LSB, rows 96–559 zeroed),
-  with shader lookup assertions in `tools/guards.test.mjs` and the full MIT notice in
+  with table digests in `tools/guards.test.mjs` and the full MIT notice in
   `dist/licenses.md`.
 - Re-encoded `RectAreaLightTexturesLib.js` with a 10-bit planar-predicted zigzag ASCII
   codec (`107,701 → 8,957 B` gzip / `7,471 B` br11; error `< 0.001`), beating `v0.5.0`'s

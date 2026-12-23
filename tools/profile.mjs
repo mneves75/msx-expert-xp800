@@ -139,10 +139,10 @@ if (LOCK_TIER !== null) {
 await page.evaluate(() => { window.__msx.engine.presentationRateLimited = false })
 await stage(page, { powerOn: false, showHud: false })
 
-const cameraPose = await page.evaluate(() => window.__msx?.cameraRig.getPose() ?? null)
+const cameraPosition = await page.evaluate(() => window.__msx?.engine.camera.position.toArray() ?? null)
 const screenRoi = await objectRoi(page, 'crt-screen', 0)
 await guard(() => {
-  if (cameraPose === null) throw new CaptureAbort('responsive default camera pose is unavailable')
+  if (cameraPosition === null) throw new CaptureAbort('responsive default camera is unavailable')
   if (
     screenRoi === null ||
     screenRoi.x < 0 ||
@@ -390,7 +390,7 @@ const result = {
     drawingBufferWidth: window.__msx?.engine.renderer.domElement.width ?? null,
     drawingBufferHeight: window.__msx?.engine.renderer.domElement.height ?? null,
   })),
-  cameraPose,
+  cameraPosition,
   screenRoi,
   adaptiveQuality: await page.evaluate(() => {
     const adaptive = window.__msx?.adaptiveQuality

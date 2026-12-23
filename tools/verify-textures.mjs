@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * Determinismo das texturas procedurais.
- * Compara o hash FNV-1a de cada textura gerada no boot contra `tools/texture-baseline.json`.
+ * Toda textura da cena nasce em código, de uma semente fixa: a mesma entrada dá sempre os mesmos
+ * bytes. Comparar o hash FNV-1a de cada uma com `tools/texture-baseline.json` prova que mexer no
+ * gerador não mudou nenhum pixel, sem depender de olhar as capturas. Se um hash muda, ou a mudança
+ * foi de propósito (`--write` regrava a linha de base) ou é um defeito visual silencioso.
  */
 import { isFaviconRequestError, launchBrowser, targetUrl } from './browser.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -18,10 +20,31 @@ export async function runVerifyTextures(browser, baseUrl = targetUrl(), write = 
     if (message.type() === 'error' && !isFaviconRequestError(message)) errors.push(message.text())
   })
   try {
-    await page.goto(new URL('/src/textures/__checks__.ts', baseUrl).href, { waitUntil: 'domcontentloaded' })
+    await page.goto(new URL('/src/textures/procedural.ts', baseUrl).href, { waitUntil: 'domcontentloaded' })
     const result = await page.evaluate(async () => {
-      const checks = await import('/src/textures/__checks__.ts')
-      return checks.verifyProceduralTextures()
+      const { PLASTICS } = await import('/src/core/Materials.ts')
+      const { dustMap, scratchMaps, surfaceMaps } = await import('/src/textures/procedural.ts')
+      const started = performance.now()
+      const { shell, keycap } = await surfaceMaps(PLASTICS)
+      const metal = await scratchMaps()
+      const textures = {
+        'case.normalMap': shell.normalMap,
+        'case.roughnessMap': shell.roughnessMap,
+        'keycap.normalMap': keycap.normalMap,
+        'keycap.roughnessMap': keycap.roughnessMap,
+        'metalScratches.normalMap': metal.normalMap,
+        'metalScratches.roughnessMap': metal.roughnessMap,
+        'keyboard.dust': await dustMap({ coverage: 0.55, clean: 0.88, seed: 0x51a7 }),
+      }
+      const generationMs = performance.now() - started
+      const hashOf = (bytes) => {
+        let hash = 0x811c9dc5
+        for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193)
+        return (hash >>> 0).toString(16).padStart(8, '0')
+      }
+      const hashes = Object.entries(textures).map(([name, { image: { data, width, height } }]) =>
+        ({ name, hash: hashOf(data), width, height }))
+      return { hashes, generationMs }
     })
     if (errors.length > 0) throw new Error(`Erros no console: ${[...new Set(errors)].join(' | ')}`)
     if (write) {

@@ -105,4 +105,5 @@ DesktopNoSheet == ~mobile => ~sheetOpen
 HiddenChromeInert == ~chromeVisible => (consoleInert /\ ~sheetOpen /\ ~padVisible)
 OpenSheetNotInert == sheetOpen => (~consoleInert /\ ~padVisible /\ mobile /\ chromeVisible)
 ClosedMobileInert == (mobile /\ ~sheetOpen) => consoleInert
+FocusNotInInertPanel == focusTarget = "panel" => ~consoleInert
 ==============================================================================

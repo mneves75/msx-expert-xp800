@@ -46,8 +46,8 @@ its own message, and withdraws the offer.
 
 ## The models
 
-`pnpm verify:formal` checks all six, and so does `node --test tools/guards.test.mjs` where
-`everystate` is installed. TLC reads the same files:
+`pnpm verify:formal` checks all six, and so does `pnpm verify:all` where `everystate` is
+installed. CI has no `everystate`. TLC reads the same files:
 `java -cp "$TLA2TOOLS" tlc2.TLC -workers 1 formal/ScreenRoute.tla`.
 
 | Model | States generated / distinct | Invariants |
@@ -56,7 +56,7 @@ its own message, and withdraws the offer.
 | `InteractionLifecycle` | 2,929 / 558 | `ScreenKnows`, `OneSlotEach`, `EmptyHoldsNothing` |
 | `EngineLifecycle` | 51 / 19 | `StartIsKept`, `ReadyIsClean`, `LossEndsInAnOffer`, `FatalOffers`, `FailedBootIsQuiet` |
 | `InputOwnership` | 34 / 9 | `SuspendedClearsAll`, `SentMatchesOwners` |
-| `HudState` | 41 / 11 | `NoStuckTouchWhenHidden`, `DesktopNoSheet`, `HiddenChromeInert`, `OpenSheetNotInert`, `ClosedMobileInert` |
+| `HudState` | 41 / 11 | `NoStuckTouchWhenHidden`, `DesktopNoSheet`, `HiddenChromeInert`, `OpenSheetNotInert`, `ClosedMobileInert`, `FocusNotInInertPanel` |
 | `AdaptiveQuality` | 208 / 32 | `TypeOK`, `AoOffAtTier2Plus`, `BaseMatchesHighTier`, `ScaleMatchesTier` |
 
 Each invariant was seen to fail with a fault planted in its model.

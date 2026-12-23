@@ -88,7 +88,7 @@ When changing Three or N8AO, check the coefficient round trip during build, conf
 procedural AO module replaces the upstream table and compare production captures.
 Read [the state map](docs/state-machines.md) before changing what drives the tube, boot
 recovery or key ownership, and change the TLA+ model in `formal/` with the code.
-Check SMAA lookup coordinates before updating the reviewed shader digest. Keep
+Compare captures before updating a digest of the SMAA tables. Keep
 the first 96 atlas rows intact. Check p99 and frames over budget as well as
 the mean when profiling. BASIC must never read pixels back to drive the light.
 
@@ -134,6 +134,9 @@ Preserve the objective, decisions and proof paths when context gets compacted.
 
 Run the matching checks below once; repeat affected checks after a change or failure.
 Do not invent a new test framework for a check that the browser harness already covers.
+Test what a visitor, WebMSX or a release would notice, and plant the fault to see the check
+fail. Code with a cognitive complexity of 5 or less in
+[cccc](https://github.com/moznion/cccc) needs no test, unless it holds a regular expression.
 Separate offline fallback proof from online integration proof: a skipped CDN check is
 not a pass. Finish with the result, evidence and actual limitations in concise prose.
 Model selection belongs to the agent runtime, not this repository. This workflow follows

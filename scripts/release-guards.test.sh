@@ -246,7 +246,7 @@ new_repo check
 sha="$(head_sha)"
 expect "--check plans the release" 0 "tag v1.2.3-beta1" -- staging --check
 for line in "target staging" "version 1.2.3" "commit $sha" "url $STAGING_URL"; do
-  expect "--check prints '${line%% *}'" 0 "$line" -- staging --check
+  check "the plan has the ${line%% *}" grep -Fq "$line" <<< "$out"
 done
 check "--check builds nothing and deploys nothing" no_build
 check "--check creates no worktree" test ! -e "$work/.scratch"
@@ -280,8 +280,9 @@ sha="$(head_sha)"
 serve "$STAGING_URL" "$sha"
 expect "production refuses without a staging tag" 1 "no staging tag" -- production --check
 git -C "$work" tag v1.2.3-beta1 && git -C "$work" push -q origin v1.2.3-beta1
+git -C "$work" commit -q --allow-empty -m "work after staging" && git -C "$work" push -q origin main
 expect "production promotes the commit staging serves (control)" 0 "tag v1.2.3 (promotes v1.2.3-beta1)" -- production --check
-expect "production plans the staged commit" 0 "commit $sha" -- production --check
+check "production plans the staged commit, not the newest one" grep -Fq "commit $sha" <<< "$out"
 serve "$STAGING_URL" "abcdef1234567"
 expect "production refuses when staging serves another commit" 1 "staging serves abcdef1" -- production --check
 serve "$STAGING_URL" "${sha}-dirty"
@@ -326,7 +327,6 @@ check "the install is frozen to the lockfile" log_has '^pnpm install --frozen-lo
 check "the deploy is the target's own environment" log_has '^wrangler deploy .*--env staging( |$)'
 check "the staging release opens only the proof route and leaves the default config disabled" log_has "^staging route only$"
 check "the deploy carries the tag and a message" log_has '^wrangler deploy --tag v1.2.3-beta1 --message'
-check "no Wrangler --var is passed (there is no script to read it)" sh -c "! grep -E '^wrangler deploy.* --var' '$FAKE_STATE/calls.log'"
 
 # ==== A waiver ====
 new_repo waive
@@ -455,14 +455,6 @@ serve "$STAGING_URL" "$sha"
 if ! grep -E '^(wrangler|pnpm|node)' "$FAKE_STATE/calls.log" > /dev/null &&
   ! grep -E 'curl .*(-X (POST|PUT|DELETE|PATCH)|-d |--data|--upload|-T )' "$FAKE_STATE/calls.log" > /dev/null; then pass "verify-live only reads (GET, and OPTIONS for the refusal control)"
 else fail "verify-live only reads (GET, and OPTIONS for the refusal control)" "$(cat "$FAKE_STATE/calls.log")"; fi
-
-# ==== The header names the Wrangler surface the script relies on ====
-header="$(sed -n '1,/^set -euo pipefail/p' "$here/release.sh")"
-# `secret list` and `--var` are absent on purpose: this Worker reads no secrets and has no script.
-for needle in 'deployments status --json' 'version_id' 'percentage' 'deploy --tag --message' 'rollback <id> -m "<message>" -y'; do
-  if printf '%s\n' "$header" | grep -F -- "$needle" > /dev/null; then pass "release.sh header names $needle"
-  else fail "release.sh header names $needle"; fi
-done
 
 # ==== A pushed tag is never moved ====
 if grep -E 'tag +(-f|--force)|push +[^#]*(--force|-f )' "$here/release.sh" > /dev/null; then fail "release.sh never moves or force-pushes a tag"

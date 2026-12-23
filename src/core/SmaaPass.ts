@@ -1,6 +1,6 @@
 import { DataTexture, LinearFilter, type IUniform } from 'three'
 import type { Compositor, Pass } from './Compositor'
-import { buildSmaaAreaData, buildSmaaSearchData } from './smaaTables'
+import { AREA_HEIGHT, AREA_WIDTH, buildSmaaAreaData, buildSmaaSearchData } from './smaaTables'
 
 const EDGE_VERT = /* glsl */ `
 uniform vec2 texelSize;
@@ -128,14 +128,13 @@ vec2 searchDiag2(const in vec2 texCoord, const in vec2 dir, out vec2 e) {
   }
   return coord.zw;
 }
-vec2 areaDiag(const in vec2 dist, const in vec2 e, const in float offset) {
+vec2 areaDiag(const in vec2 dist, const in vec2 e) {
   vec2 texCoord = vec2(AREATEX_MAX_DISTANCE_DIAG) * e + dist;
   texCoord = AREATEX_PIXEL_SIZE * texCoord + 0.5 * AREATEX_PIXEL_SIZE;
   texCoord.x += 0.5;
-  texCoord.y += AREATEX_SUBTEX_SIZE * offset;
   return texture2D(areaTexture, texCoord).rg;
 }
-vec2 calculateDiagWeights(const in vec2 texCoord, const in vec2 e, const in vec4 subsampleIndices) {
+vec2 calculateDiagWeights(const in vec2 texCoord, const in vec2 e) {
   vec2 weights = vec2(0.0);
   vec4 d;
   vec2 end;
@@ -154,7 +153,7 @@ vec2 calculateDiagWeights(const in vec2 texCoord, const in vec2 e, const in vec4
     c.yxwz = decodeDiagBilinearAccess(c.xyzw);
     vec2 cc = vec2(2.0) * c.xz + c.yw;
     movec(bvec2(step(0.9, d.zw)), cc, vec2(0.0));
-    weights += areaDiag(d.xy, cc, subsampleIndices.z);
+    weights += areaDiag(d.xy, cc);
   }
   d.xz = searchDiag2(texCoord, vec2(-1.0, -1.0), end);
   if (sampleLevelZeroOffset(inputBuffer, texCoord, vec2(1, 0)).r > 0.0) {
@@ -171,7 +170,7 @@ vec2 calculateDiagWeights(const in vec2 texCoord, const in vec2 e, const in vec4
     c.zw = sampleLevelZeroOffset(inputBuffer, coords.zw, vec2(1, 0)).gr;
     vec2 cc = vec2(2.0) * c.xz + c.yw;
     movec(bvec2(step(0.9, d.zw)), cc, vec2(0.0));
-    weights += areaDiag(d.xy, cc, subsampleIndices.w).gr;
+    weights += areaDiag(d.xy, cc).gr;
   }
   return weights;
 }
@@ -224,10 +223,9 @@ float searchYDown(vec2 texCoord, const in float end) {
   float offset = -(255.0 / 127.0) * searchLength(e.gr, 0.5) + 3.25;
   return -texelSize.y * offset + texCoord.y;
 }
-vec2 area(const in vec2 dist, const in float e1, const in float e2, const in float offset) {
+vec2 area(const in vec2 dist, const in float e1, const in float e2) {
   vec2 texCoord = vec2(AREATEX_MAX_DISTANCE) * round(4.0 * vec2(e1, e2)) + dist;
   texCoord = AREATEX_PIXEL_SIZE * texCoord + 0.5 * AREATEX_PIXEL_SIZE;
-  texCoord.y = AREATEX_SUBTEX_SIZE * offset + texCoord.y;
   return texture2D(areaTexture, texCoord).rg;
 }
 void detectHorizontalCornerPattern(inout vec2 weights, const in vec4 texCoord, const in vec2 d) {
@@ -258,11 +256,10 @@ void detectVerticalCornerPattern(inout vec2 weights, const in vec4 texCoord, con
 }
 void main() {
   vec4 weights = vec4(0.0);
-  vec4 subsampleIndices = vec4(0.0);
   vec2 e = texture2D(inputBuffer, vUv).rg;
   if (e.g > 0.0) {
 #if !defined(DISABLE_DIAG_DETECTION)
-    weights.rg = calculateDiagWeights(vUv, e, subsampleIndices);
+    weights.rg = calculateDiagWeights(vUv, e);
     if (weights.r == -weights.g) {
 #endif
       vec2 d;
@@ -276,7 +273,7 @@ void main() {
       d = round(resolution.xx * d - vPixCoord.xx);
       vec2 sqrtD = sqrt(abs(d));
       float e2 = sampleLevelZeroOffset(inputBuffer, coords.zy, vec2(1, 0)).r;
-      weights.rg = area(sqrtD, e1, e2, subsampleIndices.y);
+      weights.rg = area(sqrtD, e1, e2);
       coords.y = vUv.y;
       detectHorizontalCornerPattern(weights.rg, coords.xyzy, d);
 #if !defined(DISABLE_DIAG_DETECTION)
@@ -297,7 +294,7 @@ void main() {
     d = round(resolution.yy * d - vPixCoord.yy);
     vec2 sqrtD = sqrt(abs(d));
     float e2 = sampleLevelZeroOffset(inputBuffer, coords.xz, vec2(0, 1)).g;
-    weights.ba = area(sqrtD, e1, e2, subsampleIndices.x);
+    weights.ba = area(sqrtD, e1, e2);
     coords.x = vUv.x;
     detectVerticalCornerPattern(weights.ba, coords.xyxz, d);
   }
@@ -494,7 +491,7 @@ export interface SmaaSettings {
 
 /** The lookup tables, as uniforms. They take a while to generate, so make them once. */
 export function createSmaaTables(): Record<string, IUniform> {
-  const area = new DataTexture(buildSmaaAreaData(), 160, 560)
+  const area = new DataTexture(buildSmaaAreaData(), AREA_WIDTH, AREA_HEIGHT)
   area.minFilter = area.magFilter = LinearFilter
   area.needsUpdate = true
   const search = new DataTexture(buildSmaaSearchData(), 64, 16)
@@ -521,8 +518,7 @@ export function createSmaaPass(
     CORNER_ROUNDING_NORM: `${cornerRounding / 100}`,
     AREATEX_MAX_DISTANCE: '16.0',
     AREATEX_MAX_DISTANCE_DIAG: '20.0',
-    AREATEX_PIXEL_SIZE: '(1.0 / vec2(160.0, 560.0))',
-    AREATEX_SUBTEX_SIZE: '(1.0 / 7.0)',
+    AREATEX_PIXEL_SIZE: `(1.0 / vec2(${AREA_WIDTH}.0, ${AREA_HEIGHT}.0))`,
     SEARCHTEX_SIZE: 'vec2(66.0, 33.0)',
     SEARCHTEX_PACKED_SIZE: 'vec2(64.0, 16.0)',
     ...(diagonalSteps === 0 && { DISABLE_DIAG_DETECTION: '1' }),

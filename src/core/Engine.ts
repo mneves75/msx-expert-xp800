@@ -187,10 +187,6 @@ export class Engine {
     return this.state !== 'fatal'
   }
 
-  get lastPresentedAt(): number {
-    return this.presentedAt
-  }
-
   /** For a boot that failed: stops listening and gives the GPU memory back. */
   dispose(): void {
     this.state = 'disposed'

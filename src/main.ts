@@ -42,7 +42,7 @@ declare global {
       readonly postFX: PostFX
       /**
        * Controlador de qualidade adaptativa. Sob automação nasce travado no tier 0;
-       * tools podem `lock(n)`/`unlock()` para A/B de degraus.
+       * tools podem `lock(n)` para A/B de degraus.
        */
       readonly adaptiveQuality: AdaptiveQualityHandle
       /** Re-exported subset so tooling can measure the scene without disabling tree-shaking. */

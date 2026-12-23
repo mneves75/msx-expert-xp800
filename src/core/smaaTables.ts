@@ -4,12 +4,12 @@
  * Implements the analytical orthogonal and sampling diagonal area formulas
  * and last-step search length table from Jorge Jimenez et al.'s SMAA
  * reference scripts (MIT license). Only subsample 0 (rows 0..79) plus the
- * subsample 1 guard band (rows 80..95) are populated; rows 96..559 stay zero
- * because SMAA 1x fixes `subsampleIndices = vec4(0.0)`.
+ * subsample 1 guard band (rows 80..95) are populated; rows 96..559 stay zero,
+ * because the shader of SMAA 1x has no other subsample to read.
  */
 
-const AREA_WIDTH = 160
-const AREA_HEIGHT = 560
+export const AREA_WIDTH = 160
+export const AREA_HEIGHT = 560
 const ORTHO_SIZE = 16
 const DIAG_SIZE = 20
 const DIAG_SAMPLES = 30
