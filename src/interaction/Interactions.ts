@@ -80,7 +80,7 @@ const TXT = {
   slotOccupied: 'O compartimento já está ocupado — ejete o cartucho antes.',
   romSelected: 'ROM selecionada para o cartucho preto. O arquivo fica só no navegador.',
   romInvalid:
-    'Arquivo não parece uma ROM de MSX (assinatura "AB" ausente) — nada foi carregado.',
+    'Arquivo não parece uma ROM de MSX (compactado ou sem a assinatura "AB") — nada foi carregado.',
   romTooBig: 'ROM acima de 2 MB — o Expert nunca viu um cartucho desse tamanho.',
   romUnreadable: 'Não foi possível ler o arquivo escolhido — nada foi carregado.',
   romNeedsEmulator:
@@ -151,19 +151,7 @@ interface KeyRig {
   /** Several input sources can hold the same cap, including Enter and NumpadEnter. */
   readonly owners: Set<string>
   tapTimer: number
-  /** Earliest `performance.now()` at which the next contact edge may occur. */
-  holdUntil: number
 }
-
-/**
- * Minimum time a key is held down, in ms.
- *
- * The MSX scans its key matrix once per VDP frame, so a contact that opens and closes
- * inside 16 ms is never seen at all. A human tap lasts 60–120 ms and is never affected;
- * this floor only matters for synthetic input — automated tests, an on-screen keyboard,
- * a fast double-click — where the alternative is silently losing the keystroke.
- */
-const MIN_KEY_HOLD_MS = 55
 
 /** Longest step `./Physics` is given at once: its cable solver does not split it further. */
 const MAX_MECHANICAL_STEP = 1 / 30
@@ -893,7 +881,9 @@ class Interactions implements SceneModule {
     const signed = [0, 0x4000, 0x8000].some(
       (offset) => bytes[offset] === 0x41 && bytes[offset + 1] === 0x42,
     )
-    if (bytes.length < 0x10 || !signed) {
+    // Um ZIP ou GZIP também pode trazer a assinatura, e o WebMSX o descompactaria sem esse teto.
+    const packed = (bytes[0] === 0x50 && bytes[1] === 0x4b) || (bytes[0] === 0x1f && bytes[1] === 0x8b)
+    if (bytes.length < 0x10 || !signed || packed) {
       this.setNote(TXT.romInvalid, true)
       return false
     }
@@ -1024,7 +1014,6 @@ class Interactions implements SceneModule {
       actuated: false,
       owners: new Set<string>(),
       tapTimer: 0,
-      holdUntil: 0,
     }
     const held = rig.owners.size > 0
     rig.owners.add(owner)
@@ -1060,16 +1049,16 @@ class Interactions implements SceneModule {
   }
 
   private stepKeys(dt: number): void {
-    const now = performance.now()
+    // On a slow page the machine is slow to read a key, and the next change has to wait for it.
+    const unread = (code: string): boolean => this.screen?.hasRead(code) === false
     for (const [code, rig] of this.keyRigs) {
       const fraction = rig.travel.step(dt) / rig.travel.maxTravel
       const held = rig.owners.size > 0
 
       const pending = this.pendingKeys.includes(code)
-      if (now < rig.holdUntil) continue
+      if (unread(code)) continue
       if (rig.actuated && (pending || (!held && fraction < 0.35))) {
         rig.actuated = false
-        rig.holdUntil = now + 20
         this.driveMsxKey(code, 'rig', false)
       }
 
@@ -1083,11 +1072,10 @@ class Interactions implements SceneModule {
     while (this.pendingKeys.length) {
       const code = this.pendingKeys[0]!
       const rig = this.keyRigs.get(code)
-      if (!rig || rig.actuated || now < rig.holdUntil) break
+      if (!rig || rig.actuated || unread(code)) break
       if (rig.owners.size && rig.travel.travel <= 0.6 * rig.travel.maxTravel) break
       this.pendingKeys.shift()
       rig.actuated = true
-      rig.holdUntil = now + MIN_KEY_HOLD_MS
       this.driveMsxKey(code, 'rig', true)
     }
   }

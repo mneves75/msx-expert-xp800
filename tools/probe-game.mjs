@@ -5,8 +5,8 @@
  *
  * Começa por toque no painel real. Depois exercita teclado e joystick 3D.
  * Medimos tinta relativa ao fundo, pois o C-BIOS vazio também é claro.
- * A primeira tecla pode ser ignorada enquanto o C-BIOS inicia. Esperamos
- * a imagem estabilizar mais 2 s, sem esconder falhas com uma segunda partida.
+ * Os toques são os mais curtos que existem, e o primeiro vem assim que o título
+ * aparece: nenhum pode se perder.
  */
 import { launchBrowser, targetUrl } from './browser.mjs'
 
@@ -22,17 +22,6 @@ await page.goto(URL_, { waitUntil: 'networkidle', timeout: 60_000 })
 await page.waitForFunction(() => window.__msxReady === true, null, { timeout: 60_000 })
 await page.getByRole('button', { name: 'Jogar Super Cósmico' }).tap()
 const touch = (code) => page.locator(`.hud__pad [data-key="${code}"]`).tap()
-/**
- * Segura a tecla por 250 ms via eventos de teclado do host (o caminho capturado
- * pela camada de interação). O `tapKey` de 90 ms entrega ~50 ms de tecla ao MSX
- * — marginal para o decode do C-BIOS e fonte de flakiness medida; um usuário
- * real segurando a tecla fica sempre acima disso.
- */
-const tap = async (code) => {
-  await page.keyboard.down(code)
-  await page.waitForTimeout(250)
-  await page.keyboard.up(code)
-}
 
 await page.waitForFunction(
   () => window.__msx.interactions.getState().emulator === 'webmsx',
@@ -150,9 +139,7 @@ if (splash === null) {
   process.exit(1)
 }
 
-// 2. Começar: espaço → campo com as paredes horizontais, depois da janela em que o
-// C-BIOS ainda não registra teclas (ver cabeçalho).
-await page.waitForTimeout(2_000)
+// 2. Começar: espaço → campo com as paredes horizontais.
 await touch('Space')
 const field = await waitState((s) => wallRows(s) >= 2, 4_000)
 check('campo com paredes', field !== null, field ? `wallRows=${wallRows(field)}` : 'timeout')
@@ -208,7 +195,7 @@ check(
 )
 await page.keyboard.up('ArrowDown')
 await page.waitForTimeout(300)
-await tap('Space')
+await page.keyboard.press('Space')
 const afterHold = await waitState(
   (s) => wallRows(s) >= 2 && diffOf(s, held2, 'rows') > 0,
   4_000,

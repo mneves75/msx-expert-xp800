@@ -90,6 +90,12 @@ export class ScreenPipeline {
     this.attempt(() => this.source.sendKey(code, down))
   }
 
+  /** The machine has had the time to read this key as it is. Another change could go unseen. */
+  hasRead(code: string): boolean {
+    // The internal screen takes every change as it comes.
+    return this.route.phase !== 'live' || this.route.bridge.hasRead(code)
+  }
+
   update(dt: number): void {
     if (!this.powered && this.warmth === 0) return
     this.attempt(() => {

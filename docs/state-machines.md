@@ -69,7 +69,8 @@ Each invariant was seen to fail with a fault planted in its model.
   phase, and it caught 13 of 13 faults planted in the pipeline. While being written it found
   that a reset with the machine off started BASIC.
 - [`tools/properties.mjs`](../tools/properties.mjs) covers key ownership, the quality steps and
-  the clocks at 4 to 240 frames a second.
+  the clocks at 4 to 240 frames a second. Both screens have to type every burst of quick taps,
+  also with a WebMSX that runs fewer frames than the page.
 - [`tools/verify-interactions2.mjs`](../tools/verify-interactions2.mjs) drives the production
   build. `pnpm verify:online` repeats it with the real WebMSX.
 

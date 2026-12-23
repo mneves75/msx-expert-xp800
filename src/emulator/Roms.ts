@@ -23,6 +23,11 @@ const KILBUF = 0x0156
 const FORCLR = 0xf3e9
 const BAKCLR = 0xf3ea
 const BDRCLR = 0xf3eb
+/**
+ * Frames until the BIOS reads the keys again. C-BIOS starts it at 0, which goes round through 255,
+ * so without a 1 here the machine would hear no key in its first four seconds.
+ */
+const SCNCNT = 0xf3f6
 
 const ROM_BASE = 0x4000
 const INIT = 0x4010
@@ -188,6 +193,7 @@ export function buildDemoRom(): Uint8Array {
   a.store(FORCLR, 3) // light green on black
   a.store(BAKCLR, 1)
   a.store(BDRCLR, 1)
+  a.store(SCNCNT, 1)
   a.call(INITXT)
   a.ldHl('message')
   a.label('print')
@@ -264,6 +270,7 @@ export function buildSuperCosmicoRom(): Uint8Array {
   a.store(FORCLR, 15) // white on black
   a.store(BAKCLR, 1)
   a.store(BDRCLR, 1)
+  a.store(SCNCNT, 1)
   a.call(INIT32)
   a.ldHl('splash')
   a.call('print')

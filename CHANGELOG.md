@@ -10,8 +10,8 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ### Changed
 
-- Open the page about four times sooner on a first visit, when the browser has compiled none of its shaders yet. Boot used to compile many programs that no frame used, one at a time, after building the scene. It now asks for exactly the ones frames need while the scene is still being built. Turning the camera afterwards no longer compiles anything.
-- Download 18% less. The page's own files fell from 278,795 to 228,417 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,013 lines without changing the picture.
+- Open the page about four times sooner in Chrome, and almost six times sooner in Safari's engine, on a first visit, when the browser has compiled none of its shaders yet. Boot used to compile many programs that no frame used, one at a time, after building the scene. It now asks for exactly the ones frames need while the scene is still being built. Turning the camera afterwards no longer compiles anything.
+- Download 18% less. The page's own files fell from 278,795 to 228,642 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,047 lines without changing the picture.
 - Use 11 to 25% less graphics memory, depending on the screen and the quality level.
 - Restart the machine when a second cartridge goes in while a game runs, as ejecting one already did. The emulator no longer starts by itself while it is out of sight, and the tube stops drawing once it is off and cold.
 - Clear the BASIC program when the power goes off, and accept `let` in lowercase.
@@ -22,6 +22,11 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ### Fixed
 
+- Hear every key. The emulated machine reads its keyboard on every third frame, and a quick tap could fall in between: it missed 52 of 120 in one measured run. A key now stays down, and then up, until the machine has read it. The game also starts from the moment its title shows, instead of two seconds later.
+- Leave the keyboard focus where it was when a cartridge starts. The hidden emulator used to take it and answered to function keys of its own.
+- Let a visitor's own cartridge be heard in Safari, which lets sound start only during a click, a touch or a key press. None of them reached the emulator, so a cartridge that took a while to load stayed silent.
+- Refuse ZIP and GZIP files as cartridges. When two files are chosen in a row, load the last one, even if the first is slower to read.
+- Leave a gap between "Carregar ROM…" and the buttons above it, and between the list of gestures and "Redefinir vista". They touched.
 - Show BASIC text sharply. The picture has 240 lines and was squeezed into 192 before it reached the tube.
 - Print the front lettering in its real proportions. The wordmark was 1.3 times too tall, ran into the POWER strip and crossed the CARTRIDGE label. The arrow on the Enter key is now the slim one of the photographs, and its tip no longer falls off the key.
 - Bring the BASIC prompt back after a program that runs itself or a string that keeps doubling, and always on a line of its own.
