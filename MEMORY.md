@@ -30,10 +30,10 @@ all ten public files match the final build byte for byte. Release evidence is in
   SRI-verified jsDelivr URL. Never vendor or proxy it.
 - All geometry and textures are procedural; the gzipped project budget is below 3 MB,
   excluding WebMSX.
-- Empty cartridge slots use the procedural BASIC screen. Insertion promotes to WebMSX;
-  ejecting the last cartridge returns to BASIC. The one-shot WebMSX room then stays
-  dormant (powered off) and the next insertion revives it; it is never re-injected. A
-  source that resumes after dormancy must reconcile its slots with desired state.
+- Empty cartridge slots use the procedural BASIC screen. A cartridge in a machine that is on
+  hands the tube to WebMSX, and ejecting the last one gives it back to BASIC. WebMSX allows
+  one machine a page, so it is downloaded once, sleeps when it has no work and is never
+  injected again. Every event stores the wish and calls the same `sync()`.
 - Pushing either slot cover performs soft reset; the real machine has no reset key.
 - The red cartridge runs the authorial Z80 game **Super Cósmico**. The black cartridge
   runs a user-selected ROM of at most 2 MB; bytes remain in browser memory.
@@ -80,8 +80,7 @@ all ten public files match the final build byte for byte. Release evidence is in
   detent equilibrium differed from the commanded endpoint. The corrected rest
   predicate preserves the trajectory and yields **zero** renderer submissions
   during the one-second settled check. The physics regression covers 30/60/144 Hz.
-- Real WebGL disposal verification freed all **36** uploaded instance attributes.
-  The nine retained procedural texture hashes are unchanged.
+- The nine retained procedural texture hashes are unchanged.
 - The managed offline verification passes build, lint, guard controls, key mapping,
   textures, physics and **43/43** interaction checks. Online verification also plays
   the real WebMSX game through movement, wall death, restart and joystick input.

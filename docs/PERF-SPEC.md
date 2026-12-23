@@ -14,6 +14,9 @@ canvas while frames draw into an HDR target. Either one yields a different progr
 now registers every light first and requests programs for the real target, and check I36
 fails if one is linked in vain. Measurements: [performance.md](performance.md).
 
+Addendum (2026-12-23): `setAOEnabled` is gone. Every pass now has the same switch,
+`postFX.passes.<name>.enabled`, and the adaptive ladder flips `ao` through it.
+
 Status: **implemented** (2026-08-07, v0.2.0-beta3). Phase 1 and Phase 2 landed as
 specified: `n8ao@2.0.0` replaced NormalPass+SSAOEffect, `setAOEnabled` +
 `QualityProfile.ao` are the single toggle, and the AO-off rung sits at tier 2 of the

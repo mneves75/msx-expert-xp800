@@ -9,13 +9,20 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 ### Changed
 
 - Open the page about four times sooner on a first visit, when the browser has compiled none of its shaders yet. Boot used to compile many programs that no frame used, one at a time, after building the scene. It now asks for exactly the ones frames need while the scene is still being built. Turning the camera afterwards no longer compiles anything.
-- Download 6% less code. The build now drops class members that nothing calls and shader branches that no material turns on: the entry script fell from 226,897 to 213,091 bytes in Brotli and from 877 to 806 kB unpacked, and all 205 compared frames are identical.
+- Download 18% less. The page's own files fell from 278,795 to 228,607 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,167 lines without changing the picture.
+- Use 11 to 25% less graphics memory, depending on the screen and the quality level.
+- Restart the machine when a second cartridge goes in while a game runs, as ejecting one already did. The emulator no longer starts by itself while it is out of sight, and the tube stops drawing once it is off and cold.
+- Clear the BASIC program when the power goes off, and accept `let` in lowercase.
 - Ask Cloudflare for Brotli on hashed assets, which packs the same script about 10% smaller than the zstd its edge picks alone.
 - Add `--cold-shaders` to `tools/bench-load.mjs`, which measures a first visit. The `__msxReady` times published so far are repeat visits.
 - Run the interaction checks against the production build instead of the dev server, at a smaller drawing buffer, and stop reinstalling system libraries the CI runner already has. The machine checks fell from 366 s to 74 s and the interface checks from 134 s to 77 s, each pair measured on one runner.
 
 ### Fixed
 
+- Show BASIC text sharply. The picture has 240 lines and was squeezed into 192 before it reached the tube.
+- Print the front lettering in its real proportions. The wordmark was 1.3 times too tall, ran into the POWER strip and crossed the CARTRIDGE label. The arrow on the Enter key is now the slim one of the photographs, and its tip no longer falls off the key.
+- Bring the BASIC prompt back after a program that runs itself or a string that keeps doubling, and always on a line of its own.
+- Fix the download command for the reference photographs, whose old address stopped working.
 - Keep animation in real time down to 4 fps. Frames slower than 1/15 s used to drop the rest of their time, so slow devices saw the CRT warm-up, cartridges, joystick and camera in slow motion. Rendering at 60 fps is bit-identical.
 
 ## [0.6.0] — 2026-12-19

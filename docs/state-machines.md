@@ -90,6 +90,6 @@ These have no model. The last column says what must hold.
 | `WebMsxBridge` | awake ↔ asleep | It never wakes by itself. Asleep it holds no key |
 | Internal screen | off → splash → BASIC ↔ demo | Off or reset clears the program. Every line ends in a new `Ok` |
 | Tube | cold → warming → lit → cooling | Its texture stays the same for life. Cold and off, it draws nothing |
-| Super Cósmico | title → play → crash → title | `tools/probe-game.mjs` reads it from the pixels of WebMSX |
+| Super Cósmico | title → play → crash → play | `tools/probe-game.mjs` reads it from the pixels of WebMSX |
 | Panel and touch pad | closed ↔ open, hidden ↔ shown | Hiding either releases its keys and gives the focus back |
 | Visitor's ROM | refused, or in the black cartridge | It stays in the browser's memory |

@@ -104,7 +104,7 @@ explicit resolution settings.
 ```bash
 node tools/shoot.mjs --dpr 2           # 15 poses, p99 light gate, and DPR/buffer proof
 node tools/verify-interactions2.mjs   # hardware, input ownership, cancellation, render health
-node tools/verify-keymap.mjs          # modeled keys against both screen sources
+node tools/verify-keymap.mjs          # modeled keys, screen route and generated properties
 node tools/tune-exposure.mjs          # clean key faces/shell at several exposures, CRT off
 node tools/tune-case.mjs              # clean console/shell contrast with photo provenance
 node tools/profile.mjs --label base   # frames, passes, draw calls, CPU, and host load
@@ -156,21 +156,22 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
 src/
   core/         Engine, CameraRig, MaterialLibrary, Lighting, PostFX, adaptive quality
   models/       One SceneModule per physical object
-  emulator/     WebMSX bridge, procedural screen, Z80 game, CRT shaders, key map
+  emulator/     Screen pipeline, WebMSX bridge, BASIC, Z80 game, CRT shaders, key map
   interaction/  Picking, spring/damper physics, and interaction state
   ui/           Accessible Brazilian Portuguese HUD
   textures/     Seeded procedural texture generators
 ```
 
-`Engine` composes modules through the contracts in `src/core/types.ts`. Physical models
-own their GPU resources; interaction code coordinates their explicit APIs, and the HUD
-subscribes to one authoritative interaction state. When every module and the
-camera report that they are settled, `Engine` skips presentation until an interaction or
-explicit `requestRender()` invalidates the frame.
+`Engine` composes modules through the contracts in `src/core/types.ts`. Interaction code
+coordinates the explicit APIs of the physical models, and the HUD subscribes to one
+authoritative interaction state. When every module and the camera report that they are
+settled, `Engine` skips presentation until an interaction or explicit `requestRender()`
+invalidates the frame.
 
-Required scene modules, interaction, HUD, and post-processing fail bootstrap closed: the
-ready flag is never published for a partial reconstruction. Texture/geometry prewarming
-and adaptive quality remain optional because their synchronous/runtime paths are complete.
+Scene modules, interaction, HUD, and post-processing are all required. If one fails, the
+page says so, gives the GPU memory back and never publishes the ready flag. Only the
+emulator is optional: it loads at the first power-on, and BASIC stays if WebMSX does not
+arrive.
 
 Active frames are presented at no more than about 60 Hz. Resolution is capped by physical
 pixel count rather than CSS size alone, and the CRT processor follows the active drawing
