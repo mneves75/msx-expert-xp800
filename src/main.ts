@@ -46,7 +46,8 @@ declare global {
        */
       readonly adaptiveQuality: AdaptiveQualityHandle
       /** Re-exported subset so tooling can measure the scene without disabling tree-shaking. */
-      readonly three: { readonly Vector3: typeof Vector3; readonly Matrix4: typeof Matrix4 }    }
+      readonly three: { readonly Vector3: typeof Vector3; readonly Matrix4: typeof Matrix4 }
+    }
   }
 }
 
@@ -83,12 +84,19 @@ function showRecoveryDialog(): HTMLDialogElement {
 /**
  * Oferece recarregar quando a cena para. Um reset passageiro da GPU tem cinco segundos para
  * se recuperar, e contexto restaurado não basta: só um quadro novo na tela conta como volta.
+ * Devolve o que retira a oferta.
  */
-function watchInterruptions(engine: Engine): void {
+function watchInterruptions(engine: Engine): () => void {
   let timer: number | undefined
   let dialog: HTMLDialogElement | null = null
   let armed = false
   const show = (): void => { dialog ??= showRecoveryDialog() }
+  const withdraw = (): void => {
+    window.clearTimeout(timer)
+    dialog?.close()
+    dialog?.remove()
+    dialog = null
+  }
 
   engine.onRenderInterrupted(() => {
     window.__msxReady = false
@@ -103,14 +111,12 @@ function watchInterruptions(engine: Engine): void {
     armed = true
     engine.onReady(() => {
       armed = false
-      window.clearTimeout(timer)
-      dialog?.close()
-      dialog?.remove()
-      dialog = null
+      withdraw()
       window.__msx?.interactions.setInputSuspended(false)
       window.__msxReady = true
     })
   })
+  return withdraw
 }
 
 /**
@@ -236,7 +242,7 @@ async function bootstrap(): Promise<void> {
     showBootFailure('Seu navegador não suporta WebGL2 — não é possível montar a cena.')
     return
   }
-  watchInterruptions(engine)
+  const withdrawRecovery = watchInterruptions(engine)
   // Published before the scene is built so the capture harness never races the loader.
   window.__msxReady = false
   window.__msxCamera = (pose) => engine.cameraRig.jumpTo(pose)
@@ -247,6 +253,7 @@ async function bootstrap(): Promise<void> {
     console.error('[main] falha ao inicializar a cena:', error)
     showBootFailure('Não foi possível montar a cena. Verifique o console para detalhes.')
     engine.dispose()
+    withdrawRecovery()
   }
 }
 
