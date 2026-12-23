@@ -125,8 +125,6 @@ export class CameraRig {
   private gestureMidX = 0
   private gestureMidY = 0
 
-  private disposed = false
-
   private readonly scratchVec = new THREE.Vector3()
   private readonly right = new THREE.Vector3()
   private readonly up = new THREE.Vector3()
@@ -138,7 +136,14 @@ export class CameraRig {
     this.goalAzimuth = pose.azimuth * DEG
     this.setGoals(pose)
     this.land()
-    this.attach()
+
+    domElement.addEventListener('pointerdown', this.onPointerDown)
+    domElement.addEventListener('wheel', this.onWheel, { passive: false })
+    domElement.addEventListener('contextmenu', (event) => event.preventDefault())
+    window.addEventListener('pointermove', this.onPointerMove, { passive: false })
+    window.addEventListener('pointerup', this.onPointerUp)
+    window.addEventListener('pointercancel', this.onPointerUp)
+    window.addEventListener('blur', this.onBlur)
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -230,8 +235,7 @@ export class CameraRig {
 
   /** Advance damping and auto-rotate, then write the result to the camera. */
   update(dt: number): void {
-    if (this.disposed) return
-    if (this.screenBounds && this.camera.aspect !== this.framedAspect) {
+    if (this.screenBounds &&this.camera.aspect !== this.framedAspect) {
       this.frameScreen(this.screenBounds)
     }
     this.idleTime += dt
@@ -265,13 +269,6 @@ export class CameraRig {
     } else {
       this.applyToCamera()
     }
-  }
-
-  dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.detach()
-    this.pointers.clear()
   }
 
   // ── Internals ───────────────────────────────────────────────────────────────
@@ -317,32 +314,6 @@ export class CameraRig {
     this.camera.position.y = Math.max(this.camera.position.y, FLOOR_Y)
     this.camera.lookAt(this.curTarget)
     this.camera.updateMatrixWorld()
-  }
-
-  private attach(): void {
-    const el = this.domElement
-    el.addEventListener('pointerdown', this.onPointerDown)
-    el.addEventListener('wheel', this.onWheel, { passive: false })
-    el.addEventListener('contextmenu', this.onContextMenu)
-    window.addEventListener('pointermove', this.onPointerMove, { passive: false })
-    window.addEventListener('pointerup', this.onPointerUp)
-    window.addEventListener('pointercancel', this.onPointerUp)
-    window.addEventListener('blur', this.onBlur)
-  }
-
-  private detach(): void {
-    const el = this.domElement
-    el.removeEventListener('pointerdown', this.onPointerDown)
-    el.removeEventListener('wheel', this.onWheel)
-    el.removeEventListener('contextmenu', this.onContextMenu)
-    window.removeEventListener('pointermove', this.onPointerMove)
-    window.removeEventListener('pointerup', this.onPointerUp)
-    window.removeEventListener('pointercancel', this.onPointerUp)
-    window.removeEventListener('blur', this.onBlur)
-  }
-
-  private readonly onContextMenu = (e: Event): void => {
-    e.preventDefault()
   }
 
   private readonly onBlur = (): void => {

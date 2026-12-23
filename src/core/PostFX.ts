@@ -132,7 +132,7 @@ export class PostFX {
     this.ping = this.compositor.target()
     this.pong = this.compositor.target()
     this.copy = this.compositor.material(FULLSCREEN_VERT, COPY_FRAG, {})
-    const smaaTables = createSmaaTables(this.compositor)
+    const smaaTables = createSmaaTables()
     this.chains = { high: this.build('high', smaaTables), low: this.build('low', smaaTables) }
     this.chain = this.chains.high
   }
@@ -261,9 +261,5 @@ export class PostFX {
       source.viewport.set(0, 0, source.width, source.height)
       this.renderer.setRenderTarget(null)
     }
-  }
-
-  dispose(): void {
-    this.compositor.dispose()
   }
 }

@@ -136,7 +136,7 @@ if (LOCK_TIER !== null) {
   })
 }
 
-await page.evaluate(() => window.__msx?.engine.setPresentationRateLimited?.(false))
+await page.evaluate(() => { window.__msx.engine.presentationRateLimited = false })
 await stage(page, { powerOn: false, showHud: false })
 
 const cameraPose = await page.evaluate(() => window.__msx?.cameraRig.getPose() ?? null)

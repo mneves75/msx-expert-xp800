@@ -76,7 +76,7 @@ export function createAoPass(
   depth: Texture | null,
   { samples, denoiseSamples, halfResolution, radius, intensity }: AoSettings,
 ): Pass {
-  const noise = compositor.own(new DataTexture(blueNoiseBits, 128, 128))
+  const noise = new DataTexture(blueNoiseBits, 128, 128)
   noise.wrapS = noise.wrapT = RepeatWrapping
   noise.needsUpdate = true
 

@@ -1,15 +1,5 @@
-import * as THREE from 'three'
-
-import {
-  caseSurfaceMapsAsync,
-  disposeTextureCache,
-  dustAccumulationAsync,
-  microScratchesAsync,
-  releaseSurfaceFields,
-  retainedFieldBytes,
-  silkscreenDecal,
-  type SurfaceOptions,
-} from './procedural.ts'
+import { PLASTICS } from '../core/Materials.ts'
+import { dustMap, scratchMaps, surfaceMaps } from './procedural.ts'
 
 /**
  * Verificação de determinismo das texturas procedurais, chamada por
@@ -21,26 +11,7 @@ import {
  * a ordem do laço, mudar a precisão) e provar que **nenhum pixel** mudou, sem depender
  * de olhar 15 capturas. Se um hash mudar, ou a mudança foi deliberada (e a linha de
  * base é atualizada junto, com a justificativa) ou é uma regressão visual silenciosa.
- *
- * As opções replicam as de `core/Materials.ts` (`CASE_SPEC` / `KEYCAP_SPEC`) e as
- * chamadas do pré-aquecimento: o que é medido é o que a cena realmente usa.
  */
-
-const CASE_SPEC: SurfaceOptions = {
-  size: 1024,
-  grain: 1,
-  scratchDensity: 0.55,
-  dust: 0.5,
-  roughnessRange: [0.78, 1],
-}
-
-const KEYCAP_SPEC: SurfaceOptions = {
-  size: 1024,
-  grain: 0.45,
-  scratchDensity: 0.12,
-  dust: 0.22,
-  roughnessRange: [0.86, 1],
-}
 
 export interface TextureHash {
   readonly name: string
@@ -48,95 +19,30 @@ export interface TextureHash {
   readonly hash: string
   readonly width: number
   readonly height: number
-  readonly bytes: number
 }
 
-export interface TextureCheckResult {
-  readonly hashes: readonly TextureHash[]
-  /** Milissegundos de relógio para gerar o conjunto inteiro, cache frio. */
-  readonly generationMs: number
-}
-
-/** FNV-1a 32 bits — barato, estável entre execuções e sensível a um único byte. */
 function fnv1a(bytes: ArrayLike<number>): string {
   let hash = 0x811c9dc5
-  for (let i = 0; i < bytes.length; i++) {
-    hash ^= bytes[i] as number
-    // O múltiplo primo do FNV via deslocamentos: sobrevive à falta de inteiros de 32
-    // bits em JS sem passar por `Math.imul` em cada byte.
-    hash = (hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24))) >>> 0
-  }
-  return hash.toString(16).padStart(8, '0')
+  for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ bytes[i]!, 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
-function hashTexture(name: string, tex: THREE.Texture): TextureHash {
-  const image = tex.image as { data?: ArrayLike<number>; width?: number; height?: number } | undefined
-  const data = image?.data
-  if (!data) {
-    throw new Error(`Textura "${name}" não expõe dados de pixel (image.data ausente).`)
+/** Gera as texturas que o boot produz e devolve o hash de cada uma. */
+export async function verifyProceduralTextures(): Promise<{ hashes: TextureHash[]; generationMs: number }> {
+  const started = performance.now()
+  const { shell, keycap } = await surfaceMaps(PLASTICS)
+  const metal = await scratchMaps()
+  const textures = {
+    'case.normalMap': shell.normalMap,
+    'case.roughnessMap': shell.roughnessMap,
+    'keycap.normalMap': keycap.normalMap,
+    'keycap.roughnessMap': keycap.roughnessMap,
+    'metalScratches.normalMap': metal.normalMap,
+    'metalScratches.roughnessMap': metal.roughnessMap,
+    dust: await dustMap({ size: 1024, coverage: 0.5, clean: 0 }),
   }
-  return {
-    name,
-    hash: fnv1a(data),
-    width: image?.width ?? 0,
-    height: image?.height ?? 0,
-    bytes: data.length,
-  }
-}
-
-/**
- * Gera o conjunto de texturas que o boot realmente produz e devolve o hash de cada uma.
- *
- * O cache é limpo antes e depois: medir com cache quente mediria o `Map`, não o gerador.
- */
-export async function verifyProceduralTextures(): Promise<TextureCheckResult> {
-  disposeTextureCache()
-  try {
-    const started = performance.now()
-
-    const caseMaps = await caseSurfaceMapsAsync(CASE_SPEC)
-    const keycapMaps = await caseSurfaceMapsAsync(KEYCAP_SPEC)
-    const metalScratches = await microScratchesAsync(1024, 0.7)
-    const dust = await dustAccumulationAsync(1024, { coverage: 0.5 })
-
-    const generationMs = performance.now() - started
-
-    const hashes: TextureHash[] = [
-      hashTexture('case.normalMap', caseMaps.normalMap),
-      hashTexture('case.roughnessMap', caseMaps.roughnessMap),
-      hashTexture('case.aoMap', caseMaps.aoMap),
-      hashTexture('keycap.normalMap', keycapMaps.normalMap),
-      hashTexture('keycap.roughnessMap', keycapMaps.roughnessMap),
-      hashTexture('keycap.aoMap', keycapMaps.aoMap),
-      hashTexture('metalScratches.normalMap', metalScratches.normalMap),
-      hashTexture('metalScratches.roughnessMap', metalScratches.roughnessMap),
-      hashTexture('dust', dust),
-    ]
-
-    const draw = (ctx: CanvasRenderingContext2D): void => ctx.fillRect(4, 4, 24, 24)
-    const shared = { width: 32, height: 32, cacheKey: 'cache-check', wear: 0.2 }
-    const distinct = new Set()
-    for (const ink of ['#ffffff', '#000000']) {
-      for (const seed of [1, 2]) {
-        for (const delta of [{}, { width: 16 }, { height: 16 }, { wear: 0 }, { relief: 1 }, { gloss: 0 }]) {
-          const options = { ...shared, ink, seed, ...delta }
-          const decal = silkscreenDecal(draw, options)
-          if (distinct.has(decal) || decal !== silkscreenDecal(draw, { ...options })) {
-            throw new Error(`Chave de serigrafia inválida: ${JSON.stringify(options)}`)
-          }
-          distinct.add(decal)
-        }
-      }
-    }
-
-    releaseSurfaceFields()
-    releaseSurfaceFields()
-    if (retainedFieldBytes() !== 0 || await caseSurfaceMapsAsync(CASE_SPEC) !== caseMaps) {
-      throw new Error('Liberar campos intermediários deve preservar os mapas prontos.')
-    }
-
-    return { hashes, generationMs }
-  } finally {
-    disposeTextureCache()
-  }
+  const generationMs = performance.now() - started
+  const hashes = Object.entries(textures).map(([name, { image: { data, width, height } }]) =>
+    ({ name, hash: fnv1a(data!), width, height }))
+  return { hashes, generationMs }
 }

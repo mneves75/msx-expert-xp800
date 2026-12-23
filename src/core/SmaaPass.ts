@@ -493,11 +493,11 @@ export interface SmaaSettings {
 }
 
 /** The lookup tables, as uniforms. They take a while to generate, so make them once. */
-export function createSmaaTables(compositor: Compositor): Record<string, IUniform> {
-  const area = compositor.own(new DataTexture(buildSmaaAreaData(), 160, 560))
+export function createSmaaTables(): Record<string, IUniform> {
+  const area = new DataTexture(buildSmaaAreaData(), 160, 560)
   area.minFilter = area.magFilter = LinearFilter
   area.needsUpdate = true
-  const search = compositor.own(new DataTexture(buildSmaaSearchData(), 64, 16))
+  const search = new DataTexture(buildSmaaSearchData(), 64, 16)
   search.flipY = true
   search.needsUpdate = true
   return { areaTexture: { value: area }, searchTexture: { value: search } }

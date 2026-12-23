@@ -26,8 +26,8 @@ import type { PostFX } from './PostFX'
  * degrau conservador.
  *
  * Interação com o render-on-demand: a amostragem só conta quadros que o Engine
- * realmente apresentou (timestamp confirmado pelo `Engine`). Cena ociosa não gera
- * amostra nenhuma — logo não gera transição nenhuma. Correto por construção.
+ * realmente apresentou. Cena ociosa não gera amostra nenhuma — logo não gera
+ * transição nenhuma. Correto por construção.
  *
  * Contrato de captura: sob automação (`navigator.webdriver`) o controlador nasce
  * TRAVADO no tier 0 — o harness de screenshots (tools/shoot.mjs) precisa de saída
@@ -47,7 +47,6 @@ export interface AdaptiveQualityHandle {
   lock(tier: AdaptiveTier): void
   /** Volta a medir e degradar a partir do estado atual. */
   unlock(): void
-  dispose(): void
 }
 
 /** Janela de amostras (~1,5 s a 60 fps) sobre a qual o p75 é avaliado. */
@@ -68,73 +67,52 @@ const FLOOR_HEADROOM = 1.35
 const DISCARD_AFTER_DISTURBANCE = 30
 /** Delta acima disto é um stall de sistema (GC, troca de app), não um quadro típico. */
 const STALL_MS = 200
-/** Tempo mínimo entre transições — cada uma realoca buffers do composer. */
+/** Tempo mínimo entre transições — cada uma realoca buffers do pós-processamento. */
 const COOLDOWN_MS = 2000
 
 export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQualityHandle {
   let tier: AdaptiveTier = 0
   let locked = navigator.webdriver
-  let disposed = false
 
-  const samples: number[] = []
+  let samples: number[] = []
   let discard = DISCARD_AFTER_DISTURBANCE
   let cooldownUntil = 0
-  let lastSampledPresentation = 0
+  let presentedAt = 0
   /** Menor p10 de janela já observado — a cadência que a plataforma alcança. */
-  let sessionFloorMs = Number.POSITIVE_INFINITY
+  let sessionFloorMs = Infinity
   /**
    * Pixel ratio EFETIVO no momento em que a escada entra nos degraus de resolução —
-   * já composto com `maxPixelRatio` do Engine (num DPR 3 com teto 2, 0,75 × DPR
+   * já composto com o teto permanente do Engine (num DPR 3 com teto 2, 0,75 × DPR
    * seria 2,25: um degrau no-op que gastaria rung, cooldown e realocação sem
    * reduzir carga nenhuma). Reamostrado a cada entrada vinda de tier ≤ 2.
    */
   let resolutionBase: number | null = null
 
   function applyTier(next: AdaptiveTier): void {
-    if (next >= 3 && resolutionBase === null) resolutionBase = engine.renderer.getPixelRatio()
-    if (next < 3) resolutionBase = null
     tier = next
     postFX.setQuality(next === 0 ? 'high' : 'low')
     postFX.passes.ao.enabled = next < 2
     // Teto ABSOLUTO derivado do ratio efetivo do momento da transição; não persegue
     // mudanças de tela depois disso — quem arrasta a janela para outro monitor no
     // meio de uma sessão já degradada fica com o teto antigo até recarregar.
-    const base = resolutionBase ?? engine.renderer.getPixelRatio()
+    resolutionBase = next < 3 ? null : resolutionBase ?? engine.renderer.getPixelRatio()
     // O Engine ignora um teto efetivo igual ao atual: um resize redundante dispararia o
     // callback abaixo, que zera `sessionFloorMs`.
-    engine.setAdaptivePixelRatioCap(next >= 3 ? base * (next === 3 ? 0.75 : 0.5) : null)
+    engine.setAdaptivePixelRatioCap(resolutionBase === null ? Infinity : resolutionBase * (next === 3 ? 0.75 : 0.5))
   }
 
   function reset(): void {
-    samples.length = 0
+    samples = []
     discard = DISCARD_AFTER_DISTURBANCE
   }
 
-  function percentileOfWindow(fraction: number): number {
-    const sorted = [...samples].sort((a, b) => a - b)
-    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))] ?? 0
-  }
-
-  engine.onFrame(() => {
-    if (disposed) return
-    const presentedAt = engine.lastPresentedAt
-    if (presentedAt <= 0 || presentedAt === lastSampledPresentation) return
-
+  engine.onPresented((at) => {
     // Relógio próprio: o dt do Engine é limitado a 1/4 s e mascararia a
-    // severidade real de um quadro de 600 ms. `lastPresentedAt` só avança depois
-    // de render bem-sucedido, então ticks pulados pelo teto de 60 Hz não entram.
-    const now = performance.now()
-    const delta = lastSampledPresentation > 0 ? presentedAt - lastSampledPresentation : 0
-    lastSampledPresentation = presentedAt
-
-    const candidate =
-      !locked &&
-      delta > 0 &&
-      delta < STALL_MS &&
-      now >= cooldownUntil &&
-      document.visibilityState === 'visible'
-
-    if (!candidate) return
+    // severidade real de um quadro de 600 ms.
+    const delta = at - presentedAt
+    const first = presentedAt === 0
+    presentedAt = at
+    if (first || locked || delta >= STALL_MS || at < cooldownUntil || document.visibilityState !== 'visible') return
     if (discard > 0) {
       discard -= 1
       return
@@ -142,42 +120,37 @@ export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQ
 
     samples.push(delta)
     if (samples.length < WINDOW) return
-
-    const p75 = percentileOfWindow(0.75)
-    const p10 = percentileOfWindow(0.1)
+    const sorted = samples.sort((a, b) => a - b)
+    const p75 = sorted[Math.floor(WINDOW * 0.75)]!
+    const p10 = sorted[Math.floor(WINDOW * 0.1)]!
+    // Janela saudável, cadência ambígua (piso alto) ou piso da escada: descarta e mede a próxima.
+    samples = []
     sessionFloorMs = Math.min(sessionFloorMs, p10)
     const threshold = Math.max(DEGRADE_MS, sessionFloorMs * FLOOR_HEADROOM)
     // Janela quase uniforme = cadência travada (throttle/vsync), não GPU sofrendo:
     // carga real produz jitter; um rAF limitado produz deltas idênticos. Cobre o
     // Energy Saver que liga NO MEIO da sessão, quando o piso de 60 Hz já não vale.
     const cadenceLocked = p75 - p10 < 3
+    if (p75 <= threshold || cadenceLocked || tier === 4) return
 
-    if (p75 > threshold && !cadenceLocked && tier < 4) {
-      const next = (tier + 1) as AdaptiveTier
-      console.info(
-        `[AdaptiveQuality] p75 ${p75.toFixed(1)} ms > ${threshold.toFixed(1)} ms — ` +
-          `degrau ${tier} → ${next}.`,
-      )
-      applyTier(next)
-      cooldownUntil = now + COOLDOWN_MS
-      reset()
-    } else {
-      // Janela saudável, cadência ambígua (piso alto) ou piso da escada: descarta
-      // e mede a próxima.
-      samples.length = 0
-    }
+    const next = (tier + 1) as AdaptiveTier
+    console.info(
+      `[AdaptiveQuality] p75 ${p75.toFixed(1)} ms > ${threshold.toFixed(1)} ms — degrau ${tier} → ${next}.`,
+    )
+    applyTier(next)
+    cooldownUntil = at + COOLDOWN_MS
+    reset()
   })
 
   engine.onResize(() => {
     // Janela arrastada para outro monitor muda cadência E DPR: o piso da tela
     // anterior deixa de valer como referência.
-    sessionFloorMs = Number.POSITIVE_INFINITY
+    sessionFloorMs = Infinity
     reset()
   })
-  const onVisibility = (): void => {
+  document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') reset()
-  }
-  document.addEventListener('visibilitychange', onVisibility)
+  })
 
   return {
     get tier(): AdaptiveTier {
@@ -196,10 +169,6 @@ export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQ
     unlock(): void {
       locked = false
       reset()
-    },
-    dispose(): void {
-      disposed = true
-      document.removeEventListener('visibilitychange', onVisibility)
     },
   }
 }
