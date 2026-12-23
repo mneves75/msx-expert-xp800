@@ -1,161 +1,95 @@
 /**
- * Monitor CRT de época: geometria-base de ~14", ampliada globalmente para ~21,4"
- * nesta composição — o display que o Gradiente Expert XP-800 aciona.
+ * Monitor CRT de época: geometria-base de ~14", ampliada para ~21,4" nesta composição.
  *
- * O que faz um tubo parecer um tubo, e por que cada peça existe aqui:
- *
- *  1. **A curvatura está na GEOMETRIA, não num shader.** A face é uma superfície
- *     abaulada real (sagita de ~24 mm do centro ao canto). É a silhueta que
- *     denuncia um "CRT falso": um plano com barril no fragment shader lê como
- *     adesivo assim que a câmera sai da normal.
- *  2. **Fósforo e vidro são malhas separadas**, 13 mm de paralaxe entre elas. Esse
- *     deslocamento é o que dá profundidade ao raster quando a câmera orbita — o
- *     efeito mais barato e mais convincente do conjunto.
- *  3. **O vidro reflete o ambiente** (SPEC §5.8, inegociável): faceplate
- *     não-transmissiva com clearcoat sobre a IBL procedural do estúdio.
- *  4. **A moldura afunila até o vidro.** O anel interno do bezel segue a sagita da
- *     face ponto a ponto, então o funil é fundo nos cantos (~21 mm) e raso no topo
- *     (~7 mm) — exatamente como uma moldura injetada em cima de um tubo real.
- *  5. **A tela emite luz de verdade** na cena, via `LightingRig.setScreenLight()`,
- *     com rampa de aquecimento (SPEC §8: nunca liga instantaneamente).
- *
- * Geometria e texturas 100 % procedurais (AGENTS.md §2). Nada é baixado.
- *
- * Contrato para os outros módulos: importe `crtMonitorModule` (a mesma instância
- * que o `main.ts` registra) e use `screenMesh` / `setScreenTexture()` para plugar
- * o framebuffer do emulador, e `setPower()` para a sequência de energia.
+ *  - **A curvatura está na geometria, não num shader** (sagita de ~24 mm do centro ao
+ *    canto): um plano com barril no fragment shader lê como adesivo fora da normal.
+ *  - **Fósforo e vidro são malhas separadas**, com 13 mm de paralaxe entre elas.
+ *  - **O vidro reflete o ambiente** (SPEC §5.8): folha não-transmissiva sobre a IBL.
+ *  - **A moldura afunila até o vidro** e segue a sagita da face ponto a ponto: ~21 mm de
+ *    fundo nos cantos, ~7 mm no topo.
+ *  - **A tela emite luz na cena** (`core/Lighting.ts`), com rampa de aquecimento (SPEC §8:
+ *    nunca liga instantaneamente).
  */
 
 import * as THREE from 'three'
-import { clamp01, smoothstep } from '../core/util'
-
+import { clamp, clamp01, smoothstep } from '../core/util'
 import { yieldToMain } from '../core/cooperative'
-import type {
-  InteractiveUserData,
-  MaterialLibrary,
-  ModuleContext,
-  PowerState,
-  SceneModule,
-} from '../core/types'
+import type { InteractiveUserData, ModuleContext, PartId, PowerState, SceneModule } from '../core/types'
+import { derive, type MaterialLibrary } from '../core/Materials'
 import { lightingModule } from '../core/Lighting'
 import { catenary } from '../interaction/Physics'
-import { dustAccumulationAsync, silkscreenDecalAsync } from '../textures/procedural'
+import { dustMap, retile, silkscreenDecal } from '../textures/procedural'
 
 // ---------------------------------------------------------------------------
-// Dimensões (m). SPEC §1: 1 unidade = 1 m, Y para cima, mesa em y = 0.
+// Dimensões
 // ---------------------------------------------------------------------------
 
 /**
- * Todas as medidas do gabinete vivem no **referencial H**: origem no centro da
- * face frontal do bezel, +Z para o observador, +Y para cima. O grupo `tilt`
- * leva esse referencial para a mesa.
+ * Medidas em metros (SPEC §1), no **referencial H**: origem no centro da face frontal do
+ * bezel, +Z para o observador, +Y para cima. O grupo `tilt` leva esse referencial para a
+ * mesa, que fica em y = 0.
  */
 const DIM = {
   /** Frente do gabinete = contorno externo do bezel. */
   front: { halfW: 0.186, halfH: 0.15, corner: 0.02 },
-  /** Profundidade da carcaça, da face frontal até a tampa traseira. */
+  /** Da face frontal até a tampa traseira. */
   depth: 0.365,
   /** Quanto o traseiro encolhe em relação à frente. Traseira ≈ 63 % da frente. */
   taper: { width: 0.068, top: 0.042, bottom: 0.022, cornerGain: 0.018, knee: 0.1 },
   /** Abertura do bezel — o buraco por onde se vê o tubo. */
   aperture: { halfW: 0.143, halfH: 0.108, corner: 0.03, offsetY: 0.018 },
-  /** Raster visível (4:3, ~13,2" na diagonal). É o que recebe a textura. */
-  raster: { halfW: 0.134, halfH: 0.1005 },
+  /** Raster visível (4:3, ~13,2" na diagonal). `corner` vale para o shader e para a máscara. */
+  raster: { halfW: 0.134, halfH: 0.1005, corner: 0.019 },
   /** Faceplate: o vidro extrapola a abertura e some atrás do bezel. */
   glass: { halfW: 0.152, halfH: 0.117, corner: 0.038, apexZ: 0.002, thickness: 0.013 },
   /**
-   * Curvatura da face. Raios em m; `rim` acelera a queda junto à borda (um
-   * faceplate real não é esfera pura). Calibrado para ~24 mm de sagita do centro
-   * ao canto da abertura, ~15 mm no meio da lateral e ~9 mm no topo — a barriga
-   * de um tubo de 14" de 1985.
-   *
-   * Os dois raios são **iguais** e isso não é preguiça: a face de um TRC é
-   * esférica, e com 0,70 × 0,95 a sagita horizontal ficava 2,4× a vertical. Como
-   * a barriga da malha é o que curva a borda projetada do raster, o resultado
-   * media 7 % de arqueamento vertical contra 1,9 % de horizontal e o tubo lia
-   * como um cilindro dobrado no eixo horizontal, não como um bulbo.
+   * Curvatura da face; `rim` acelera a queda junto à borda. Calibrada para um tubo de 14"
+   * de 1985: ~24 mm de sagita no canto da abertura, ~15 mm na lateral e ~9 mm no topo.
+   * O raio é um só porque a face de um TRC é esférica: com 0,70 × 0,95 o raster media 7 %
+   * de arqueamento vertical contra 1,9 % de horizontal e o tubo lia como um cilindro.
    */
-  face: { radiusX: 0.77, radiusY: 0.77, rim: 0.1 },
+  face: { radius: 0.77, rim: 0.1 },
   /**
-   * Pedestal giratório. `top` = altura da base do gabinete acima da mesa;
-   * dimensionada para o queixo (e os botões) passarem por cima da unidade
-   * principal, que tem 0,092 m — senão os controles somem numa vista frontal.
+   * Pedestal giratório. `top` é a altura do gabinete sobre a mesa: o queixo e os botões têm
+   * de passar por cima da unidade principal (0,092 m) numa vista frontal.
    */
   base: { halfW: 0.148, halfD: 0.142, corner: 0.018, slab: 0.026, footH: 0.004, top: 0.07 },
   /** Bacia de ventilação no tampo. */
   vent: { zFront: -0.135, zBack: -0.29, halfW: 0.128, depth: 0.0062, ribs: 15 },
-  /**
-   * Junção moldura/casca. `z` é onde a fresta corre (bem atrás da face, onde a
-   * concha frontal termina), `width` a largura da ranhura e `depth` o recuo.
-   */
+  /** Fresta entre a moldura e a casca: onde corre, largura e recuo. */
   seam: { z: -0.062, width: 0.0009, depth: 0.00045 },
-  /** Inclinação para cima do conjunto, em graus (base tilt-swivel). */
-  tiltDeg: 3,
-  /** Pivô da inclinação, no referencial do módulo (mesa em y = 0). */
+  /** Inclinação para cima do conjunto (base tilt-swivel), em radianos. */
+  tilt: THREE.MathUtils.degToRad(3),
+  /** Pivô da inclinação, no referencial do módulo. */
   pivot: { y: 0.048, z: -0.145 },
   /**
-   * Posição na cena: atrás da unidade principal, na mesa.
-   *
-   * A unidade principal termina em z = −0.2275 (0,305 m de profundidade nominal
-   * a partir de z = +0.0775), e o cabo de força sai por trás dela até −0.297.
-   * A −0.30 o vidro do monitor ficava a 5 cm da traseira do console — o cabo
-   * passava rente ao gabinete e não sobrava vão nenhum para olhar o painel
-   * traseiro. A −0.44 o vão livre é de ~19 cm: o cabo tem por onde sair, a
-   * câmera cabe entre as duas peças e a mesa lê como uma mesa de verdade.
+   * Atrás da unidade principal, que termina em z = −0,2275 e cujo cabo chega a −0,297. O
+   * vão deixa o cabo sair e a câmera caber entre as duas peças.
    */
-  place: { x: 0, y: 0, z: -0.465 },
-  /**
-   * Escala global do conjunto (pedido do usuário: monitor 40% maior para leitura).
-   * 1,624 é exatamente 40 % acima da calibração anterior de 1,16: leva o tubo de
-   * ~15,3" para ~21,4" e a frente de ~0,43 m para ~0,60 m. A origem no nível da
-   * mesa e na face frontal mantém os pés e o vão para o console ancorados.
-   */
+  placeZ: -0.465,
+  /** 40 % acima da calibração de 1,16, a pedido, para leitura: frente de ~0,43 m para ~0,60 m. */
   scale: 1.624,
 } as const
 
+/** Faixa da moldura sob a abertura. As peças e a serigrafia dividem estas posições. */
+const CHIN_TOP = DIM.aperture.offsetY - DIM.aperture.halfH
+const CHIN_BOTTOM = -DIM.front.halfH
+const KNOB_Y = CHIN_BOTTOM + (CHIN_TOP - CHIN_BOTTOM) * 0.52
+const CHIN_X = { power: -0.146, led: -0.121, brightness: 0.108, contrast: 0.148 } as const
+
 /** Segmentos ao redor do perímetro. Governa o facetamento dos cantos arredondados. */
 const PERIM_SEGMENTS = 288
-/** Resolução da grade da face curva (vidro e fósforo). */
+/** Células da grade da face curva (vidro e fósforo). */
 const FACE_GRID = { x: 80, y: 60 } as const
-/** Ladrilhos de textura por metro — calibrado com `Materials.ts` (repeat 6 em 0,40 m). */
-const TILES_PER_METRE = 15
 
 /** Superexploração do raster: um CRT sempre corta um pouco da borda do quadro. */
 const OVERSCAN = { u: 0.988, v: 0.982 } as const
 
-/** Constantes de tempo da sequência de energia (s). */
-const WARMUP = { rise: 1.45, fall: 0.16 } as const
-
 /**
- * Ganho do derramamento da tela sobre o que o rig de iluminação chama de "1".
- *
- * `BASE.screen` do rig vale 4,5 nits sobre 0,027 m² de raster, contra 10,6 nits
- * sobre 0,96 m² da luz principal: 1,2 % do fluxo. Um tubo de 14" de verdade
- * marca 80–150 cd/m², e num set escuro ele é uma fonte de primeira grandeza —
- * daí a medição da revisão de que "o TRC não é uma fonte de luz". Este ganho
- * recoloca a proporção física sem mexer no rig, que é de outro módulo.
+ * Ganho do derramamento da tela sobre o que o rig de iluminação chama de "1". Lá a tela vale
+ * 4,5 nits contra 10,6 da luz principal, e um tubo de 14" de verdade marca 80–150 cd/m².
  */
 const SCREEN_LIGHT_GAIN = 6.0
-
-/** Inclinação do emissor da tela, em radianos. Ver `parkScreenLight`. */
-const SCREEN_LIGHT_TILT = 0.28
-
-interface FrameAverage {
-  r: number
-  g: number
-  b: number
-}
-
-/** Média de quadro nula — devolvida quando ainda não há leitura da GPU. */
-const ZERO_AVERAGE: Readonly<FrameAverage> = Object.freeze({ r: 0, g: 0, b: 0 })
-
-// ---------------------------------------------------------------------------
-// Utilidades numéricas
-// ---------------------------------------------------------------------------
-
-function at(array: Float32Array, index: number): number {
-  return array[index] ?? 0
-}
 
 // ---------------------------------------------------------------------------
 // Contornos e superfícies
@@ -167,291 +101,201 @@ interface Segment {
 }
 
 /**
- * Amostra o contorno de um retângulo arredondado **em comprimento de arco
- * constante**, começando no meio da aresta direita e girando no sentido
- * anti-horário. Amostrar por ângulo deixaria os cantos facetados; por arco, a
- * densidade é uniforme e o canto fica liso com poucos segmentos.
- *
- * O último ponto repete o primeiro: a costura de UV precisa de duas colunas.
+ * Contorno de um retângulo arredondado em passos de **comprimento de arco constante**
+ * (por ângulo, os cantos sairiam facetados), do meio da aresta direita em sentido
+ * anti-horário. O último ponto repete o primeiro: a costura de UV precisa de duas colunas.
  */
-function roundedRectRing(
-  halfW: number,
-  halfH: number,
-  radius: number,
-  segments: number,
-  centreY = 0,
-): Float32Array {
-  const r = Math.max(0, Math.min(radius, Math.min(halfW, halfH) - 1e-5))
+function roundedRectRing(halfW: number, halfH: number, r: number, centreY = 0): Float32Array {
   const ax = halfW - r
   const ay = halfH - r
-  const quarter = (Math.PI * r) / 2
-  const arc = (from: number): Segment => ({
-    len: quarter,
-    point: (u: number) => {
+  const arc = (from: number, cx: number, cy: number): Segment => ({
+    len: (Math.PI * r) / 2,
+    point: (u) => {
       const a = from + (u * Math.PI) / 2
-      const cx = Math.cos(from + Math.PI / 4) >= 0 ? ax : -ax
-      const cy = Math.sin(from + Math.PI / 4) >= 0 ? ay : -ay
       return [cx + r * Math.cos(a), cy + r * Math.sin(a)]
     },
   })
-
-  const segs: readonly Segment[] = [
+  const segments: readonly Segment[] = [
     { len: ay, point: (u) => [halfW, u * ay] },
-    arc(0),
+    arc(0, ax, ay),
     { len: 2 * ax, point: (u) => [ax - u * 2 * ax, halfH] },
-    arc(Math.PI / 2),
+    arc(Math.PI / 2, -ax, ay),
     { len: 2 * ay, point: (u) => [-halfW, ay - u * 2 * ay] },
-    arc(Math.PI),
+    arc(Math.PI, -ax, -ay),
     { len: 2 * ax, point: (u) => [-ax + u * 2 * ax, -halfH] },
-    arc(1.5 * Math.PI),
+    arc(1.5 * Math.PI, ax, -ay),
     { len: ay, point: (u) => [halfW, -ay + u * ay] },
   ]
+  const total = segments.reduce((sum, segment) => sum + segment.len, 0)
 
-  let total = 0
-  for (const s of segs) total += s.len
-
-  const out = new Float32Array((segments + 1) * 2)
+  const ring = new Float32Array((PERIM_SEGMENTS + 1) * 2)
   let index = 0
-  let base = 0
-  for (let i = 0; i <= segments; i++) {
-    const d = (i / segments) * total
-    while (index < segs.length - 1) {
-      const seg = segs[index]
-      if (seg === undefined) break
-      if (base + seg.len >= d - 1e-9) break
-      base += seg.len
+  let start = 0
+  for (let i = 0; i <= PERIM_SEGMENTS; i++) {
+    const d = (i / PERIM_SEGMENTS) * total
+    while (index < segments.length - 1 && start + segments[index]!.len < d - 1e-9) {
+      start += segments[index]!.len
       index++
     }
-    const seg = segs[index] ?? segs[segs.length - 1]
-    if (seg === undefined) break
-    const u = seg.len > 1e-9 ? clamp01((d - base) / seg.len) : 0
-    const [x, y] = seg.point(u)
-    out[i * 2] = x
-    out[i * 2 + 1] = y + centreY
+    const segment = segments[index]!
+    const [x, y] = segment.point(clamp01((d - start) / segment.len))
+    ring[i * 2] = x
+    ring[i * 2 + 1] = y + centreY
   }
-  return out
+  return ring
 }
 
 /** Interpola dois anéis com a mesma contagem de colunas. */
 function lerpRing(a: Float32Array, b: Float32Array, t: number): Float32Array {
-  const out = new Float32Array(a.length)
-  for (let i = 0; i < a.length; i++) out[i] = at(a, i) + (at(b, i) - at(a, i)) * t
+  return a.map((from, i) => from + (b[i]! - from) * t)
+}
+
+/** Eleva um anel 2D (xy) para 3D. A função de profundidade recebe também a coluna. */
+function raise(ring: Float32Array, z: (x: number, y: number, column: number) => number): Float32Array {
+  const cols = ring.length / 2
+  const out = new Float32Array(cols * 3)
+  for (let c = 0; c < cols; c++) {
+    const x = ring[c * 2]!
+    const y = ring[c * 2 + 1]!
+    out[c * 3] = x
+    out[c * 3 + 1] = y
+    out[c * 3 + 2] = z(x, y, c)
+  }
   return out
 }
 
 /**
- * Sagita da face do tubo: quanto a superfície **recua** em relação ao ápice.
- * Aproximação paraxial de dois raios + um termo de 4ª ordem que acelera a queda
- * junto à borda, como num faceplate real (a curvatura não é esférica pura).
+ * Sagita da face do tubo: quanto a superfície **recua** em relação ao ápice. Esfera em
+ * aproximação paraxial, mais um termo de 4ª ordem que acelera a queda junto à borda.
  */
 function faceSag(x: number, y: number): number {
-  const base = (x * x) / (2 * DIM.face.radiusX) + (y * y) / (2 * DIM.face.radiusY)
+  const { radius, rim } = DIM.face
+  const sphere = (x * x) / (2 * radius) + (y * y) / (2 * radius)
   const nx = x / DIM.glass.halfW
   const ny = y / DIM.glass.halfH
-  const rim = DIM.face.rim * (nx * nx * nx * nx + ny * ny * ny * ny)
-  return base * (1 + rim)
+  return sphere * (1 + rim * (nx * nx * nx * nx + ny * ny * ny * ny))
 }
 
-/** Z da superfície externa do vidro (`y` já relativo ao centro da abertura). */
-function glassZ(x: number, yLocal: number): number {
-  return DIM.glass.apexZ - faceSag(x, yLocal)
-}
+/** Z da superfície externa do vidro (`y` relativo ao centro da abertura). */
+const glassZ = (x: number, y: number): number => DIM.glass.apexZ - faceSag(x, y)
 
-/** Z da superfície interna (plano do fósforo). O paralaxe que vende o tubo. */
-function phosphorZ(x: number, yLocal: number): number {
-  return glassZ(x, yLocal) - DIM.glass.thickness
-}
+/** Z do plano do fósforo, atrás do vidro. O paralaxe que vende o tubo. */
+const phosphorZ = (x: number, y: number): number => glassZ(x, y) - DIM.glass.thickness
 
 // ---------------------------------------------------------------------------
 // Construtores de malha
 // ---------------------------------------------------------------------------
 
+function indexedGeometry(position: Float32Array, uv: Float32Array, index: number[]): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  geometry.setIndex(index)
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+/** Distância entre o vértice `i` de um anel e o vértice `j` de outro. */
+function vertexDistance(a: Float32Array, i: number, b: Float32Array, j: number): number {
+  const dx = a[i * 3]! - b[j * 3]!
+  const dy = a[i * 3 + 1]! - b[j * 3 + 1]!
+  const dz = a[i * 3 + 2]! - b[j * 3 + 2]!
+  return Math.sqrt(dx * dx + dy * dy + dz * dz)
+}
+
 /**
  * Costura uma pilha de anéis (mesma contagem de colunas) numa casca.
  *
- * UVs são **métricos** — u = comprimento de arco, v = distância percorrida entre
- * anéis, ambos em metros. Isso mantém a densidade do grão constante em peças de
- * tamanhos muito diferentes; os materiais compensam com `retile()`.
+ * UVs são **métricos** — u = comprimento de arco, v = distância percorrida entre anéis,
+ * ambos em metros. Isso mantém a densidade do grão constante em peças de tamanhos muito
+ * diferentes; quem compensa é o material, na densidade que `derive()` recebe.
  */
 function loft(rings: readonly Float32Array[]): THREE.BufferGeometry {
   const rows = rings.length
-  const first = rings[0]
-  if (first === undefined || rows < 2) return new THREE.BufferGeometry()
-  const cols = first.length / 3
-
+  const cols = rings[0]!.length / 3
   const position = new Float32Array(rows * cols * 3)
   const uv = new Float32Array(rows * cols * 2)
-  const vAcc = new Float32Array(cols)
+  const travelled = new Float32Array(cols)
 
-  for (let r = 0; r < rows; r++) {
-    const ring = rings[r]
-    if (ring === undefined) continue
-    const prev = r > 0 ? rings[r - 1] : undefined
+  rings.forEach((ring, r) => {
+    position.set(ring, r * cols * 3)
+    const previous = rings[r - 1]
     let arc = 0
     for (let c = 0; c < cols; c++) {
-      const x = at(ring, c * 3)
-      const y = at(ring, c * 3 + 1)
-      const z = at(ring, c * 3 + 2)
-      if (c > 0) {
-        const dx = x - at(ring, (c - 1) * 3)
-        const dy = y - at(ring, (c - 1) * 3 + 1)
-        const dz = z - at(ring, (c - 1) * 3 + 2)
-        arc += Math.sqrt(dx * dx + dy * dy + dz * dz)
-      }
-      if (prev !== undefined) {
-        const dx = x - at(prev, c * 3)
-        const dy = y - at(prev, c * 3 + 1)
-        const dz = z - at(prev, c * 3 + 2)
-        vAcc[c] = at(vAcc, c) + Math.sqrt(dx * dx + dy * dy + dz * dz)
-      }
-      const i = r * cols + c
-      position[i * 3] = x
-      position[i * 3 + 1] = y
-      position[i * 3 + 2] = z
-      uv[i * 2] = arc
-      uv[i * 2 + 1] = at(vAcc, c)
+      if (c > 0) arc += vertexDistance(ring, c, ring, c - 1)
+      if (previous !== undefined) travelled[c] = travelled[c]! + vertexDistance(ring, c, previous, c)
+      uv[(r * cols + c) * 2] = arc
+      uv[(r * cols + c) * 2 + 1] = travelled[c]!
     }
-  }
+  })
 
   const index: number[] = []
   for (let r = 0; r < rows - 1; r++) {
     for (let c = 0; c < cols - 1; c++) {
       const a = r * cols + c
-      const b = a + 1
-      const d = a + cols
-      const e = d + 1
-      index.push(a, d, b, b, d, e)
+      index.push(a, a + cols, a + 1, a + 1, a + cols, a + cols + 1)
     }
   }
-
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geometry.setIndex(index)
-  geometry.computeVertexNormals()
-  geometry.computeBoundingSphere()
-  return geometry
-}
-
-/** Eleva um anel 2D (xy) para 3D aplicando uma função de profundidade. */
-function raise(ring2d: Float32Array, z: (x: number, y: number) => number): Float32Array {
-  const cols = ring2d.length / 2
-  const out = new Float32Array(cols * 3)
-  for (let c = 0; c < cols; c++) {
-    const x = at(ring2d, c * 2)
-    const y = at(ring2d, c * 2 + 1)
-    out[c * 3] = x
-    out[c * 3 + 1] = y
-    out[c * 3 + 2] = z(x, y)
-  }
-  return out
+  return indexedGeometry(position, uv, index)
 }
 
 /**
- * Grade retangular abaulada — a face do tubo. `zAt` recebe coordenadas locais
- * relativas ao centro da abertura.
+ * A face do tubo: grade abaulada, centrada na abertura do bezel. `zAt` recebe coordenadas
+ * relativas a esse centro; `uvSpan` é a fração da textura que a grade mostra.
  */
 function bulgedGrid(
   halfW: number,
   halfH: number,
-  segX: number,
-  segY: number,
   zAt: (x: number, y: number) => number,
-  uvOverscan: { readonly u: number; readonly v: number } | null,
+  uvSpan: { readonly u: number; readonly v: number } = { u: 1, v: 1 },
 ): THREE.BufferGeometry {
-  const cols = segX + 1
-  const rows = segY + 1
+  const cols = FACE_GRID.x + 1
+  const rows = FACE_GRID.y + 1
   const position = new Float32Array(cols * rows * 3)
   const uv = new Float32Array(cols * rows * 2)
-
   for (let j = 0; j < rows; j++) {
-    const sy = j / segY
-    const y = (sy - 0.5) * 2 * halfH
+    const sy = j / FACE_GRID.y - 0.5
+    const y = sy * 2 * halfH
     for (let i = 0; i < cols; i++) {
-      const sx = i / segX
-      const x = (sx - 0.5) * 2 * halfW
+      const sx = i / FACE_GRID.x - 0.5
+      const x = sx * 2 * halfW
       const k = j * cols + i
       position[k * 3] = x
       position[k * 3 + 1] = y
       position[k * 3 + 2] = zAt(x, y)
-      if (uvOverscan !== null) {
-        uv[k * 2] = 0.5 + (sx - 0.5) * uvOverscan.u
-        uv[k * 2 + 1] = 0.5 + (sy - 0.5) * uvOverscan.v
-      } else {
-        uv[k * 2] = sx
-        uv[k * 2 + 1] = sy
-      }
+      uv[k * 2] = 0.5 + sx * uvSpan.u
+      uv[k * 2 + 1] = 0.5 + sy * uvSpan.v
     }
   }
 
   // Enrolamento anti-horário visto de +Z: a face olha para o observador.
   const index: number[] = []
-  for (let j = 0; j < segY; j++) {
-    for (let i = 0; i < segX; i++) {
+  for (let j = 0; j < FACE_GRID.y; j++) {
+    for (let i = 0; i < FACE_GRID.x; i++) {
       const a = j * cols + i
-      const b = a + 1
-      const c = a + cols
-      const d = c + 1
-      index.push(a, b, c, b, d, c)
+      index.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols)
     }
   }
-
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geometry.setIndex(index)
-  geometry.computeVertexNormals()
-  geometry.computeBoundingSphere()
-  return geometry
+  return indexedGeometry(position, uv, index).translate(0, DIM.aperture.offsetY, 0)
 }
 
 /**
- * Tampa um anel com um leque de triângulos até o centro informado.
- * `flip` inverte o enrolamento — a tampa traseira olha para −Z, ao contrário do
- * anel, que é gerado no sentido anti-horário visto de +Z.
+ * Faixa entre dois contornos sobre a face do tubo, centrada na abertura do bezel. `steps` diz
+ * onde passam os anéis: 0 em `inner`, 1 em `outer`.
  */
-function capRing(
-  ring3d: Float32Array,
-  cx: number,
-  cy: number,
-  cz: number,
-  flip: boolean,
+function faceBand(
+  inner: Float32Array,
+  outer: Float32Array,
+  steps: readonly number[],
+  zAt: (x: number, y: number, t: number) => number,
 ): THREE.BufferGeometry {
-  const cols = ring3d.length / 3
-  const position = new Float32Array((cols + 1) * 3)
-  const uv = new Float32Array((cols + 1) * 2)
-  position[0] = cx
-  position[1] = cy
-  position[2] = cz
-  uv[0] = 0
-  uv[1] = 0
-  for (let c = 0; c < cols; c++) {
-    const x = at(ring3d, c * 3)
-    const y = at(ring3d, c * 3 + 1)
-    position[(c + 1) * 3] = x
-    position[(c + 1) * 3 + 1] = y
-    position[(c + 1) * 3 + 2] = at(ring3d, c * 3 + 2)
-    uv[(c + 1) * 2] = x - cx
-    uv[(c + 1) * 2 + 1] = y - cy
-  }
-  const index: number[] = []
-  for (let c = 0; c < cols - 1; c++) {
-    if (flip) index.push(0, c + 2, c + 1)
-    else index.push(0, c + 1, c + 2)
-  }
-
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geometry.setIndex(index)
-  geometry.computeVertexNormals()
-  geometry.computeBoundingSphere()
-  return geometry
+  const rings = steps.map((t) => raise(lerpRing(inner, outer, t), (x, y) => zAt(x, y, t)))
+  return loft(rings).translate(0, DIM.aperture.offsetY, 0)
 }
 
-/** `Shape` de retângulo arredondado, para peças extrudadas (base, molduras). */
-function roundedShape(halfW: number, halfH: number, radius: number): THREE.Shape {
-  const r = Math.max(0, Math.min(radius, Math.min(halfW, halfH) - 1e-5))
+/** `Shape` de retângulo arredondado, para peças extrudadas. */
+function roundedShape(halfW: number, halfH: number, r: number): THREE.Shape {
   const shape = new THREE.Shape()
   shape.moveTo(-halfW + r, -halfH)
   shape.lineTo(halfW - r, -halfH)
@@ -465,43 +309,30 @@ function roundedShape(halfW: number, halfH: number, radius: number): THREE.Shape
   return shape
 }
 
-/**
- * Placa de cantos arredondados e arestas chanfradas, deitada no plano XZ
- * (espessura em Y, base em y = 0).
- */
-function roundedSlab(
-  halfW: number,
-  halfD: number,
-  height: number,
-  corner: number,
+/** Extrusão com chanfro de mesma largura e profundidade nas duas faces. */
+function extrude(
+  shape: THREE.Shape,
+  depth: number,
   bevel: number,
-): THREE.BufferGeometry {
-  const b = Math.min(bevel, height / 2 - 1e-4)
-  const geometry = new THREE.ExtrudeGeometry(roundedShape(halfW - b, halfD - b, corner), {
-    depth: height - 2 * b,
-    bevelEnabled: true,
-    bevelThickness: b,
-    bevelSize: b,
-    bevelSegments: 3,
-    curveSegments: 16,
-    steps: 1,
+  bevelSegments: number,
+  curveSegments: number,
+): THREE.ExtrudeGeometry {
+  return new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments,
+    curveSegments,
   })
-  geometry.rotateX(-Math.PI / 2)
-  geometry.translate(0, b, 0)
-  geometry.computeVertexNormals()
-  return geometry
 }
 
-/**
- * Botão estriado de época: cilindro com ondulação radial (as estrias que o dedo
- * pega), topo levemente rebaixado e um flange na base.
- */
+/** Botão estriado de época: estrias radiais na saia, topo rebaixado e um flange na base. */
 function knobGeometry(radius: number, height: number, flutes: number): THREE.BufferGeometry {
   const segments = flutes * 4
-  const profile: Array<readonly [number, number]> = [
+  const profile: ReadonlyArray<readonly [number, number]> = [
     [radius * 0.62, 0],
-    [radius * 1.0, 0.0012],
-    [radius * 1.0, height * 0.16],
+    [radius, 0.0012],
+    [radius, height * 0.16],
     [radius * 0.94, height * 0.22],
     [radius * 0.94, height * 0.86],
     [radius * 0.9, height * 0.95],
@@ -509,149 +340,102 @@ function knobGeometry(radius: number, height: number, flutes: number): THREE.Buf
     [radius * 0.66, height * 0.965],
     [0, height * 0.955],
   ]
-
-  const rings: Float32Array[] = []
-  for (const step of profile) {
-    const [pr, py] = step
+  const rings = profile.map(([pr, py]) => {
+    // Estrias só na saia do botão; o topo permanece liso.
+    const fluteDepth = 0.055 * smoothstep(height * 0.9, height * 0.2, py)
     const ring = new Float32Array((segments + 1) * 3)
     for (let s = 0; s <= segments; s++) {
       const a = (s / segments) * Math.PI * 2
-      // Estrias só na saia do botão; o topo permanece liso.
-      const fluteMix = smoothstep(height * 0.9, height * 0.2, py)
-      const ripple = 1 + 0.055 * fluteMix * Math.cos(a * flutes)
+      const ripple = 1 + fluteDepth * Math.cos(a * flutes)
       ring[s * 3] = Math.cos(a) * pr * ripple
       ring[s * 3 + 1] = py
       ring[s * 3 + 2] = Math.sin(a) * pr * ripple
     }
-    rings.push(ring)
-  }
-  const geometry = loft(rings)
-  geometry.computeVertexNormals()
-  return geometry
+    return ring
+  })
+  return loft(rings)
 }
 
 // ---------------------------------------------------------------------------
-// Perfil da carcaça
+// Perfil da carcaça, em função da profundidade `z`
 // ---------------------------------------------------------------------------
 
 /** 0 na frente, 1 no fundo. */
-function taperEase(t: number): number {
-  return smoothstep(DIM.taper.knee, 1, t)
-}
+const taperEase = (z: number): number => smoothstep(DIM.taper.knee, 1, -z / DIM.depth)
+const shellTop = (z: number): number => DIM.front.halfH - DIM.taper.top * taperEase(z)
+const shellBottom = (z: number): number => -DIM.front.halfH + DIM.taper.bottom * taperEase(z)
+const shellHalfW = (z: number): number => DIM.front.halfW - DIM.taper.width * taperEase(z)
+const shellCorner = (z: number): number => DIM.front.corner + DIM.taper.cornerGain * taperEase(z)
+/** Meia-largura útil da bacia de ventilação. */
+const ventHalfW = (z: number): number => Math.min(DIM.vent.halfW, shellHalfW(z) - 0.02)
 
-function shellTop(t: number): number {
-  return DIM.front.halfH - DIM.taper.top * taperEase(t)
-}
-
-function shellBottom(t: number): number {
-  return -DIM.front.halfH + DIM.taper.bottom * taperEase(t)
-}
-
-function shellHalfW(t: number): number {
-  return DIM.front.halfW - DIM.taper.width * taperEase(t)
-}
-
-function shellCorner(t: number): number {
-  return DIM.front.corner + DIM.taper.cornerGain * taperEase(t)
-}
-
-/** Meia-largura útil da bacia de ventilação naquela profundidade. */
-function ventHalfW(t: number): number {
-  return Math.min(DIM.vent.halfW, shellHalfW(t) - 0.02)
-}
+const REAR_CENTRE_Y = (shellTop(-DIM.depth) + shellBottom(-DIM.depth)) / 2
 
 /**
- * Recuo radial da **linha de junção** entre a moldura frontal e a casca
- * traseira, em metros.
- *
- * Nenhum gabinete de TRC injetado em 1985 era uma peça só: eram duas conchas
- * atarraxadas, e a fresta entre elas corre em volta de todo o perímetro. Sem ela
- * o monitor lê como um bloco fresado — foi o que a revisão chamou de "nada aqui
- * tem 41 anos". A fresta é geometria de verdade (0,7 mm de largura, 0,45 mm de
- * fundo), então recebe AO e sombra em vez de ser uma linha pintada.
+ * Recuo da **linha de junção** entre a moldura frontal e a casca traseira: gabinetes
+ * injetados de 1985 eram duas conchas atarraxadas. A fresta é geometria, com perfil em V
+ * de fundo chato, para receber AO e sombra.
  */
 function partingSeamInset(z: number): number {
   const half = DIM.seam.width / 2
-  const d = Math.abs(z - DIM.seam.z)
-  if (d >= half) return 0
-  // Perfil em V com fundo chato: é o que uma fresta de duas conchas mostra.
-  return DIM.seam.depth * smoothstep(half, half * 0.35, d)
-}
-
-/** Inclinação do tampo (dy/dz) — usada para assentar as aletas rentes à casca. */
-function deckSlope(z: number): number {
-  const h = 0.002
-  const t0 = clamp01(-(z + h) / DIM.depth)
-  const t1 = clamp01(-(z - h) / DIM.depth)
-  return (shellTop(t1) - shellTop(t0)) / (2 * h)
+  return DIM.seam.depth * smoothstep(half, half * 0.35, Math.abs(z - DIM.seam.z))
 }
 
 /**
- * Rebaixo do tampo onde ficam as fendas de ventilação. Em vez de furar a casca
- * (caro e frágil), afundamos a aresta superior numa bacia rasa: as aletas
- * atravessam por cima e as frestas mostram o fundo escuro 6 mm abaixo. Do lado
- * de fora é indistinguível de fendas usinadas — e ninguém enxerga o interior de
- * um monitor mesmo.
+ * Rebaixo do tampo sob as aletas de ventilação. Em vez de furar a casca (caro e frágil),
+ * uma bacia rasa mostra o fundo escuro 6 mm abaixo; de fora, lê como fendas usinadas.
  */
-function ventBasinDrop(x: number, y: number, z: number, t: number): number {
-  const top = shellTop(t)
+function ventBasinDrop(x: number, y: number, z: number): number {
+  const { zFront, zBack, depth } = DIM.vent
+  const top = shellTop(z)
+  const half = ventHalfW(z)
   const topness = smoothstep(top - 0.013, top - 0.002, y)
-  if (topness <= 0) return 0
-  const half = ventHalfW(t)
   const acrossX = smoothstep(half, half - 0.008, Math.abs(x))
-  const alongZ =
-    smoothstep(DIM.vent.zFront, DIM.vent.zFront - 0.006, z) *
-    smoothstep(DIM.vent.zBack, DIM.vent.zBack + 0.006, z)
-  return DIM.vent.depth * topness * acrossX * alongZ
+  const alongZ = smoothstep(zFront, zFront - 0.006, z) * smoothstep(zBack, zBack + 0.006, z)
+  return depth * topness * acrossX * alongZ
+}
+
+/** Seção da casca em `z`, já com a fresta de junção e a bacia de ventilação. */
+function shellRing(z: number): Float32Array {
+  const seam = partingSeamInset(z)
+  const top = shellTop(z) - seam
+  const bottom = shellBottom(z) + seam
+  const halfH = (top - bottom) / 2
+  const outline = roundedRectRing(shellHalfW(z) - seam, halfH, shellCorner(z), (top + bottom) / 2)
+  const ring = raise(outline, () => z)
+  for (let i = 0; i < ring.length; i += 3) {
+    const y = ring[i + 1]!
+    ring[i + 1] = y - ventBasinDrop(ring[i]!, y, z)
+  }
+  return ring
+}
+
+/** Tampa traseira: um leque do último anel até o centro, enrolado para olhar para −Z. */
+function rearCap(ring: Float32Array): THREE.BufferGeometry {
+  const cols = ring.length / 3
+  const position = new Float32Array((cols + 1) * 3)
+  const uv = new Float32Array((cols + 1) * 2)
+  position.set([0, REAR_CENTRE_Y, -DIM.depth])
+  position.set(ring, 3)
+  for (let c = 0; c < cols; c++) {
+    uv[(c + 1) * 2] = ring[c * 3]!
+    uv[(c + 1) * 2 + 1] = ring[c * 3 + 1]! - REAR_CENTRE_Y
+  }
+  const index: number[] = []
+  for (let c = 0; c < cols - 1; c++) index.push(0, c + 2, c + 1)
+  return indexedGeometry(position, uv, index)
 }
 
 // ---------------------------------------------------------------------------
 // Shader da tela
 // ---------------------------------------------------------------------------
 
-interface ScreenUniforms {
-  readonly uBrightness: { value: number }
-  readonly uContrast: { value: number }
-  readonly uWarmth: { value: number }
-  readonly uVignette: { value: number }
-  /** Profundidade da máscara de sombra, 0..1. */
-  readonly uMask: { value: number }
-  /** Tríades RGB ao longo da largura do raster (passo físico da máscara). */
-  readonly uMaskTriads: { value: number }
-  /** Profundidade das linhas de varredura, 0..1. */
-  readonly uScan: { value: number }
-  /** Linhas do campo ao longo da altura do raster. */
-  readonly uScanLines: { value: number }
-  /** Granulação do fósforo, 0..1. */
-  readonly uGrain: { value: number }
-  /** Pincushion do jugo — o **mesmo** valor do passe de tubo, ver `uWarp`. */
-  readonly uWarp: { value: number }
-  /** `renderer.toneMappingExposure`, lido a cada frame. */
-  readonly uExposure: { value: number }
-  /** Compensação da transmitância do faceplate (>1). Calibrada por medição. */
-  readonly uThroughGlass: { value: number }
-  /** Meia-extensão física (m) que o UV 0..1 cobre — para o SDF de canto. */
-  readonly uRasterHalf: { value: THREE.Vector2 }
-  /** Raio do canto do raster, em metros. */
-  readonly uRasterCorner: { value: number }
-  /** Nível de preto do fósforo apagado, em espaço de exibição (sRGB 0..1). */
-  readonly uDeadFloor: { value: THREE.Color }
-}
-
 /**
- * Estrutura do fósforo — a parte do pipeline (SPEC §5.3–5.4) que **precisa**
- * morar aqui e não no alvo fora de tela: máscara e varredura são grades finas,
- * e uma grade só pode ser desenhada sem moiré se o shader souber quantos pixels
- * de tela sobram para cada período dela. Isso é `fwidth( vMapUv )`, que existe
- * na superfície e não existe num passe fullscreen cujo resultado ainda vai ser
- * reduzido para a área do monitor.
- *
- * O critério de desenho é o mesmo que a física impõe: abaixo de ~1,3 px por
- * tríade a máscara vira ruído, então ela some — que é exatamente o que
- * acontece quando você se afasta de um tubo de verdade. Os dois padrões são
- * normalizados pela própria média, então acender a estrutura não escurece a
- * imagem: redistribui a mesma luz em picos e vales, e os picos passam de 1.0
- * para alimentar o bloom.
+ * Estrutura do fósforo (SPEC §5.3–5.4). Mora aqui e não no alvo fora de tela porque máscara
+ * e varredura são grades finas: só na superfície o `fwidth( vMapUv )` diz quantos pixels
+ * sobram para cada período. Abaixo de 1,5 px por tríade a máscara viraria ruído, então
+ * some. Os dois padrões são normalizados pela própria média: redistribuem a mesma luz em
+ * picos que passam de 1.0 e alimentam o bloom.
  */
 const SCREEN_UNIFORMS = /* glsl */ `
 uniform float uBrightness;
@@ -906,1434 +690,689 @@ const SCREEN_PATCH = /* glsl */ `
 #endif
 `
 
-/**
- * Pluga brilho / contraste / rampa de aquecimento no material da tela.
- * Idempotente: chamar de novo no mesmo material não empilha patches.
- */
-function attachScreenShader(material: THREE.MeshBasicMaterial, uniforms: ScreenUniforms): void {
-  const tagged = material as THREE.MeshBasicMaterial & { userData: Record<string, unknown> }
-  if (tagged.userData['crtPatched'] === true) return
-  tagged.userData['crtPatched'] = true
-  // Publicado no material para quem precisar inspecionar ou dirigir o tubo sem
-  // passar pelo módulo (ferramenta de captura, camada de pós-processamento).
-  tagged.userData['crtUniforms'] = uniforms
+type ScreenMesh = THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+
+/** Pluga brilho, contraste e a rampa de aquecimento no material da tela. */
+function attachScreenShader(material: THREE.MeshBasicMaterial, uniforms: Record<string, THREE.IUniform>): void {
+  // Publicados para inspecionar ou dirigir o tubo sem passar pelo módulo.
+  Object.assign(material.userData, { crtPatched: true, crtUniforms: uniforms })
   material.onBeforeCompile = (shader) => {
-    shader.uniforms['uBrightness'] = uniforms.uBrightness
-    shader.uniforms['uContrast'] = uniforms.uContrast
-    shader.uniforms['uWarmth'] = uniforms.uWarmth
-    shader.uniforms['uVignette'] = uniforms.uVignette
-    shader.uniforms['uMask'] = uniforms.uMask
-    shader.uniforms['uMaskTriads'] = uniforms.uMaskTriads
-    shader.uniforms['uScan'] = uniforms.uScan
-    shader.uniforms['uScanLines'] = uniforms.uScanLines
-    shader.uniforms['uGrain'] = uniforms.uGrain
-    shader.uniforms['uWarp'] = uniforms.uWarp
-    shader.uniforms['uExposure'] = uniforms.uExposure
-    shader.uniforms['uThroughGlass'] = uniforms.uThroughGlass
-    shader.uniforms['uRasterHalf'] = uniforms.uRasterHalf
-    shader.uniforms['uRasterCorner'] = uniforms.uRasterCorner
-    shader.uniforms['uDeadFloor'] = uniforms.uDeadFloor
+    Object.assign(shader.uniforms, uniforms)
     shader.fragmentShader = shader.fragmentShader
-      .replace(/void main\s*\(\s*\)\s*\{/, `${SCREEN_UNIFORMS}\nvoid main() {`)
+      .replace('#include <common>', `#include <common>\n${SCREEN_UNIFORMS}`)
       .replace('#include <map_fragment>', `#include <map_fragment>${SCREEN_PATCH}`)
   }
   material.customProgramCacheKey = () => 'crt-screen-v3'
-  material.needsUpdate = true
 }
 
-/** Fósforo apagado: cinza-esverdeado muito escuro, com leve variação. */
+/** Fósforo apagado: cinza-esverdeado muito escuro, que ainda escurece rumo à borda. */
 function darkPhosphorTexture(): THREE.DataTexture {
   const size = 16
   const data = new Uint8Array(size * size * 4)
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
-      const k = (j * size + i) * 4
-      const radial = 1 - 0.35 * ((i / size - 0.5) ** 2 + (j / size - 0.5) ** 2) * 4
-      const v = 9 * radial
-      data[k] = Math.round(v * 0.82)
-      data[k + 1] = Math.round(v)
-      data[k + 2] = Math.round(v * 0.9)
-      data[k + 3] = 255
+      const v = 9 * (1 - 0.35 * ((i / size - 0.5) ** 2 + (j / size - 0.5) ** 2) * 4)
+      data.set([Math.round(v * 0.82), Math.round(v), Math.round(v * 0.9), 255], (j * size + i) * 4)
     }
   }
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
-  texture.colorSpace = THREE.SRGBColorSpace
-  texture.minFilter = THREE.LinearFilter
-  texture.magFilter = THREE.LinearFilter
-  texture.needsUpdate = true
+  const texture = new THREE.DataTexture(data, size, size)
   texture.name = 'crt-fosforo-apagado'
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.minFilter = texture.magFilter = THREE.LinearFilter
+  texture.needsUpdate = true
   return texture
 }
 
 // ---------------------------------------------------------------------------
-// Materiais
+// Peças
 // ---------------------------------------------------------------------------
 
-interface Retiler {
-  retile(
-    material: THREE.MeshPhysicalMaterial,
-    repeatU: number,
-    repeatV: number,
-  ): THREE.MeshPhysicalMaterial
+function namedGroup(name: string): THREE.Group {
+  const group = new THREE.Group()
+  group.name = name
+  return group
+}
+
+function makeMesh<M extends THREE.Material>(
+  name: string,
+  geometry: THREE.BufferGeometry,
+  material: M,
+  shadows: 'none' | 'cast' | 'receive' | 'both',
+  position: readonly [number, number, number] = [0, 0, 0],
+): THREE.Mesh<THREE.BufferGeometry, M> {
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = name
+  mesh.position.set(...position)
+  mesh.castShadow = shadows === 'cast' || shadows === 'both'
+  mesh.receiveShadow = shadows === 'receive' || shadows === 'both'
+  return mesh
+}
+
+/** Matriz de uma instância girada em torno de X e esticada ao longo dele. */
+function instanceMatrix(x: number, y: number, z: number, angle: number, stretch = 1): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle),
+    new THREE.Vector3(stretch, 1, 1),
+  )
+}
+
+function makeInstances(
+  name: string,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  matrices: readonly THREE.Matrix4[],
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, matrices.length)
+  mesh.name = name
+  mesh.castShadow = true
+  matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix))
+  mesh.computeBoundingBox()
+  mesh.computeBoundingSphere()
+  return mesh
+}
+
+function buildShell(material: THREE.Material): THREE.Group {
+  // Anéis a cada 14 mm, com refino onde a casca muda de direção depressa: as bordas da
+  // bacia de ventilação e a fresta de 0,9 mm.
+  const depths = new Set<number>()
+  for (let i = 0; i <= 26; i++) depths.add(-(i / 26) * DIM.depth)
+  for (const edge of [DIM.vent.zFront, DIM.vent.zBack]) {
+    for (const d of [-0.009, -0.004, 0, 0.004, 0.009]) depths.add(edge + d)
+  }
+  for (const d of [-0.0011, -0.00055, -0.0002, 0, 0.0002, 0.00055, 0.0011]) depths.add(DIM.seam.z + d)
+  const rings = [...depths].sort((a, b) => b - a).map(shellRing)
+
+  return namedGroup('monitor-carcaca').add(
+    makeMesh('monitor-carcaca-casca', loft(rings), material, 'both'),
+    makeMesh('monitor-carcaca-tampa', rearCap(rings.at(-1)!), material, 'both'),
+  )
+}
+
+function buildBezel(material: THREE.Material): THREE.Mesh {
+  const { halfW, halfH, corner, offsetY } = DIM.aperture
+  const inner = roundedRectRing(halfW, halfH, corner, offsetY)
+  const outer = roundedRectRing(DIM.front.halfW, DIM.front.halfH, DIM.front.corner)
+
+  // O funil ocupa a metade interna da faixa e chega à face plana com derivada zero; a
+  // metade externa é a aba lisa. É o que dá o degrau nítido de uma peça injetada em vez
+  // de um travesseiro.
+  const rings = [0, 0.025, 0.05, 0.09, 0.14, 0.2, 0.27, 0.35, 0.44, 0.54, 0.7, 0.85, 1].map((t) => {
+    const lip = t <= 0.05 ? 0 : t >= 0.54 ? 1 : 1 - Math.pow(1 - (t - 0.05) / 0.49, 1.9)
+    // Leve abaulamento na aba externa: molduras de época não são réguas.
+    const crown = 0.0007 * Math.sin(Math.PI * clamp01((t - 0.5) / 0.5))
+    return raise(lerpRing(inner, outer, t), (_x, _y, column) => {
+      // Profundidade do vidro na borda da abertura, não no ponto atual: a moldura
+      // acompanha a curvatura do tubo mesmo depois de sair dele.
+      const zInner = glassZ(inner[column * 2]!, inner[column * 2 + 1]! - offsetY) + 0.0009
+      return zInner * (1 - lip) + crown * lip
+    })
+  })
+  return makeMesh('monitor-moldura', loft(rings), material, 'both')
+}
+
+function buildScreen(uniforms: Record<string, THREE.IUniform>): ScreenMesh {
+  const material = new THREE.MeshBasicMaterial({
+    name: 'crt-screen',
+    map: darkPhosphorTexture(),
+    fog: false,
+    // A tela **já entrega** a radiância que a AgX do pós transforma na cor de exibição
+    // pretendida (ver `SCREEN_UNIFORMS`); no renderer, a curva rodaria duas vezes.
+    toneMapped: false,
+  })
+  attachScreenShader(material, uniforms)
+
+  const face = bulgedGrid(DIM.raster.halfW, DIM.raster.halfH, phosphorZ, OVERSCAN)
+  const mesh = makeMesh('crt-screen', face, material, 'none')
+  mesh.userData = {
+    partId: 'crt-screen',
+    label: 'Tela do monitor — clique para focar',
+    cursor: 'pointer',
+  } satisfies InteractiveUserData
+  return mesh
 }
 
 /**
- * Nossas UVs são métricas; os materiais compartilhados são calibrados para UVs
- * 0..1 de face. `retile()` reconcilia os dois. Se a biblioteca não expuser o
- * utilitário (fallback do `main.ts`), seguimos com o material original.
+ * A faixa preta entre o raster e a borda da abertura, 13 mm atrás do vidro. Fica 0,3 mm
+ * **à frente** do fósforo para tapar a área que o SDF de canto apaga: atrás, a malha opaca
+ * da tela a esconderia e a quina do raster cairia para preto digital.
  */
-function metricTiling(
+function buildShroud(): THREE.Mesh {
+  const band = faceBand(
+    roundedRectRing(DIM.raster.halfW - 0.0008, DIM.raster.halfH - 0.0008, DIM.raster.corner),
+    roundedRectRing(DIM.glass.halfW, DIM.glass.halfH, DIM.glass.corner),
+    [0, 0.18, 0.4, 0.68, 1],
+    (x, y) => phosphorZ(x, y) + 0.0003,
+  )
+  // Fósforo P22 apagado, aluminizado: escuro mas **liso**, com albedo de 0,06–0,08 e viés
+  // verde-acinzentado. Sem emissão para abafar o reflexo, espelha o softbox e a moldura e
+  // assenta nos 22–40 níveis sRGB que se medem numa fotografia.
+  const material = new THREE.MeshPhysicalMaterial({
+    name: 'crt-fosforo-apagado',
+    color: new THREE.Color(0.032, 0.041, 0.036),
+    roughness: 0.11,
+    envMapIntensity: 1.25,
+  })
+  return makeMesh('monitor-mascara-tubo', band, material, 'receive')
+}
+
+/**
+ * O faceplate, uma folha **puramente refletiva** sobre o tubo, com duas decisões medidas:
+ *
+ * 1. *Nada de `transmission`.* O three amostraria o backbuffer com `textureBicubic` num LOD
+ *    derivado da rugosidade, um passa-baixa que nesta cena come 2,4× da modulação da tríade
+ *    e 2× da varredura. Perde-se só o deslocamento refrativo de ~3 mm.
+ * 2. *Rugosidade alta o bastante para haver penumbra.* Com 0,02 o softbox reflete como um
+ *    retângulo de aresta viva. Aqui vai a 0,10–0,23, modulada por um mapa de dedadas.
+ */
+async function buildGlass(): Promise<THREE.Group> {
+  const face = bulgedGrid(DIM.glass.halfW, DIM.glass.halfH, glassZ)
+  const dust = await dustMap({ coverage: 0.42, clean: 0.42, seed: 0x5c17ab })
+
+  const reflection = new THREE.MeshPhysicalMaterial({
+    name: 'crt-glass-reflexo',
+    // Sem difuso, só o lobo especular é somado; com ele viria um véu leitoso.
+    color: 0x000000,
+    roughness: 0.23,
+    roughnessMap: retile(dust, 2.1, 1.7),
+    // Vidro de TRC não é incolor: o reflexo puxa levemente para verde.
+    specularColor: new THREE.Color(0.94, 1.0, 0.96),
+    specularIntensity: 1.05,
+    envMapIntensity: 1.35,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })
+  const faceplate = makeMesh('monitor-faceplate', face, reflection, 'none', [0, 0, 0.0005])
+  faceplate.renderOrder = 2
+
+  // Aresta do vidro onde ele entra na moldura: uma faixa escura de 3 mm, o vidro visto
+  // quase de perfil, e uma lasca clara onde o softbox rasa a curvatura.
+  const { halfW, halfH, corner } = DIM.aperture
+  const band = faceBand(
+    roundedRectRing(halfW - 0.0034, halfH - 0.0034, corner - 0.003),
+    roundedRectRing(halfW - 0.0004, halfH - 0.0004, corner),
+    [0, 0.35, 0.7, 1],
+    (x, y, t) => glassZ(x, y) + 0.0004 + 0.0006 * t,
+  )
+  const edgeGlass = new THREE.MeshPhysicalMaterial({
+    name: 'crt-aresta-vidro',
+    color: new THREE.Color(0.012, 0.014, 0.013),
+    roughness: 0.34,
+    // A linha de pó de 41 anos na costura espalha o especular sem mudar o albedo.
+    roughnessMap: retile(dust, 9, 1),
+    envMapIntensity: 1.1,
+  })
+  const edge = makeMesh('monitor-aresta-vidro', band, edgeGlass, 'receive')
+  edge.renderOrder = 3
+  return namedGroup('monitor-vidro').add(faceplate, edge)
+}
+
+function buildVentRibs(material: THREE.Material): THREE.InstancedMesh {
+  const { zFront, zBack, ribs } = DIM.vent
+  const pitch = (zBack - zFront) / ribs
+  const matrices = Array.from({ length: ribs }, (_, i) => {
+    const z = zFront + (i + 0.5) * pitch
+    // Inclinação do tampo (dy/dz), para a aleta assentar rente à casca.
+    const h = 0.002
+    const slope = (shellTop(z - h) - shellTop(z + h)) / (2 * h)
+    return instanceMatrix(0, shellTop(z) - 0.004, z, Math.atan(slope), 2 * (ventHalfW(z) + 0.004))
+  })
+  const rib = new THREE.BoxGeometry(1, 0.008, Math.abs(pitch) * 0.54)
+  const mesh = makeInstances('monitor-aletas-ventilacao', rib, material, matrices)
+  mesh.receiveShadow = true
+  return mesh
+}
+
+function buildBase(shellMat: THREE.Material, darkMat: THREE.Material, rubber: THREE.Material): THREE.Group {
+  const { halfW, halfD, corner, slab, footH, top } = DIM.base
+  const z = DIM.pivot.z - 0.005
+
+  // Placa deitada no plano XZ, com a base em y = 0.
+  const bevel = 0.0035
+  const plate = extrude(roundedShape(halfW - bevel, halfD - bevel, corner), slab - 2 * bevel, bevel, 3, 16)
+  plate.rotateX(-Math.PI / 2).translate(0, bevel, 0).computeVertexNormals()
+
+  // Prato giratório: some na sombra, mas é o que explica a fresta escura sob o monitor.
+  const puckH = top - footH - slab
+  const puck = new THREE.CylinderGeometry(0.072, 0.082, puckH, 44)
+
+  const foot = new THREE.CylinderGeometry(0.0105, 0.0115, footH, 20)
+  const footX = halfW - 0.026
+  const footZ = halfD - 0.026
+  const feet = [[footX, footZ], [-footX, footZ], [footX, -footZ], [-footX, -footZ]] as const
+  return namedGroup('monitor-pedestal').add(
+    makeMesh('monitor-base', plate, shellMat, 'both', [0, footH, z]),
+    makeMesh('monitor-prato-giratorio', puck, darkMat, 'both', [0, footH + slab + puckH / 2, DIM.pivot.z]),
+    makeInstances('monitor-pes', foot, rubber, feet.map(([x, dz]) => instanceMatrix(x, footH / 2, z + dz, 0))),
+  )
+}
+
+/** As peças do queixo que se movem ou acendem. */
+interface Chin {
+  readonly brightness: THREE.Object3D
+  readonly contrast: THREE.Object3D
+  readonly rocker: THREE.Object3D
+  readonly led: THREE.MeshPhysicalMaterial
+  readonly ledLight: THREE.PointLight
+}
+
+async function buildControls(
+  bezelMat: THREE.Material,
+  darkMat: THREE.Material,
   materials: MaterialLibrary,
-  material: THREE.MeshPhysicalMaterial,
-  owned: THREE.Material[],
-): THREE.MeshPhysicalMaterial {
-  const lib = materials as unknown as Partial<Retiler>
-  if (typeof lib.retile !== 'function') return material
-  try {
-    const tiled = lib.retile(material, TILES_PER_METRE, TILES_PER_METRE)
-    owned.push(tiled)
-    return tiled
-  } catch {
-    return material
+): Promise<{ readonly group: THREE.Group; readonly chin: Chin }> {
+  const decal = await buildChinDecal()
+
+  const knobGeo = knobGeometry(0.0072, 0.0092, 22)
+  const pointerGeo = new THREE.BoxGeometry(0.0011, 0.0009, 0.0052)
+  const pointerMat = materials.keycap(0xd8d5cc, true)
+  const knobMat = materials.keycap(0x2a2825)
+  const collarGeo = new THREE.CylinderGeometry(0.0098, 0.0098, 0.0016, 28)
+  const knob = (x: number, name: string, partId: PartId, control: string): THREE.Group => {
+    const pivot = namedGroup(name)
+    pivot.position.set(x, KNOB_Y, 0.0004)
+    pivot.rotation.x = Math.PI / 2
+    const body = makeMesh(`${name}-corpo`, knobGeo, knobMat, 'both')
+    // A marca fica no topo da saia, apontando para fora do eixo do botão.
+    const pointer = makeMesh(`${name}-indicador`, pointerGeo, pointerMat, 'none', [0, 0.0088, -0.0046])
+    const collar = makeMesh(`${name}-colar`, collarGeo, darkMat, 'receive', [0, 0.0008, 0])
+    const label = `${control} — arraste na horizontal`
+    for (const part of [body, pointer]) {
+      part.userData = { partId, label, cursor: 'ew-resize' } satisfies InteractiveUserData
+    }
+    return pivot.add(body, pointer, collar)
   }
+  const brightness = knob(CHIN_X.brightness, 'crt-botao-brilho', 'crt-knob-brightness', 'Brilho')
+  const contrast = knob(CHIN_X.contrast, 'crt-botao-contraste', 'crt-knob-contrast', 'Contraste')
+
+  const frameGeo = extrude(roundedShape(0.0125, 0.0085, 0.0015), 0.0022, 0.0006, 2, 8)
+  const frame = makeMesh('crt-moldura-energia', frameGeo, bezelMat, 'both', [CHIN_X.power, KNOB_Y, -0.0004])
+  const wellGeo = new THREE.BoxGeometry(0.0206, 0.0126, 0.0018)
+  const well = makeMesh('crt-poco-energia', wellGeo, darkMat, 'none', [CHIN_X.power, KNOB_Y, 0.0002])
+  const rockerGeo = new THREE.BoxGeometry(0.0186, 0.0108, 0.0042)
+  const rockerMat = materials.keycap(0x36332f)
+  const rocker = makeMesh('crt-tecla-energia', rockerGeo, rockerMat, 'both', [CHIN_X.power, KNOB_Y, 0.0018])
+
+  const led = new THREE.MeshPhysicalMaterial({
+    name: 'crt-led',
+    color: 0x123a1a,
+    // Verde de LED de 1985 (GaP), saturado. A intensidade sobe a 16 para o miolo passar
+    // de 1,0 em linear, recortar em 250+ e alimentar o bloom: um disco verde-menta
+    // chapado denuncia um LED de mentira.
+    emissive: new THREE.Color(0.15, 1.0, 0.25),
+    emissiveIntensity: 0,
+    roughness: 0.14,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
+    ior: 1.55,
+  })
+  const lensGeo = new THREE.SphereGeometry(0.0022, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62)
+  const lens = makeMesh('crt-led-energia', lensGeo, led, 'none', [CHIN_X.led, KNOB_Y, 0.0008])
+  lens.rotation.x = Math.PI / 2
+  // Lambida verde de 6–10 mm no plástico em volta: um LED aceso a 3 mm sempre contamina.
+  const ledLight = new THREE.PointLight(0x4dff7a, 0, 0.05)
+  ledLight.name = 'crt-luz-led'
+  ledLight.position.set(CHIN_X.led, KNOB_Y, 0.004)
+
+  return {
+    group: namedGroup('monitor-controles').add(decal, brightness, contrast, frame, well, rocker, lens, ledLight),
+    chin: { brightness, contrast, rocker, led, ledLight },
+  }
+}
+
+/**
+ * Serigrafia do queixo: decalque plano a 0,6 mm da face, com relevo de tinta próprio.
+ * Serigrafia real é levemente saliente e mais brilhante que o ABS embaixo (SPEC §4).
+ */
+async function buildChinDecal(): Promise<THREE.Mesh> {
+  const width = DIM.front.halfW * 2
+  const height = CHIN_TOP - CHIN_BOTTOM
+  // ~9,6 px por milímetro: a letra de 2,3 mm do `MONITOR` recebe 22 px no atlas, o mínimo
+  // para sair legível na foto de conjunto, como a marca em `Gradiente_Logo_Detail.jpg`.
+  const canvasW = 3584
+  const canvasH = Math.round((canvasW * height) / width)
+
+  // Tudo em metros e convertido no fim: serigrafia de época tem ~2,5 mm de altura de letra.
+  const px = (metres: number): number => (metres / width) * canvasW
+  const toU = (x: number): number => px(x + DIM.front.halfW)
+  const toV = (y: number): number => px(CHIN_TOP - y)
+  const font = (size: number, weight: number): string =>
+    `${weight} ${px(size).toFixed(1)}px "Helvetica Neue", Helvetica, Arial, sans-serif`
+
+  const decal = await silkscreenDecal(
+    (c) => {
+      c.textAlign = 'center'
+      c.font = font(0.0026, 600)
+      c.fillText('BRILHO', toU(CHIN_X.brightness), toV(KNOB_Y - 0.0126))
+      c.fillText('CONTRASTE', toU(CHIN_X.contrast), toV(KNOB_Y - 0.0126))
+      c.fillText('LIGA', toU(CHIN_X.power), toV(KNOB_Y - 0.0126))
+
+      // Marca da casa: anel concêntrico e wordmark.
+      const ringR = px(0.0026)
+      const ringX = toU(-0.072)
+      const ringY = toV(KNOB_Y + 0.0012)
+      c.lineWidth = px(0.0007)
+      c.beginPath()
+      c.arc(ringX, ringY, ringR, 0, Math.PI * 2)
+      c.stroke()
+      c.beginPath()
+      c.arc(ringX, ringY, ringR * 0.4, 0, Math.PI * 2)
+      c.fill()
+
+      c.textAlign = 'left'
+      c.font = font(0.0052, 700)
+      c.fillText('gradiente', ringX + ringR * 1.5, toV(KNOB_Y - 0.0006))
+      c.font = font(0.0026, 500)
+      // Entreletra larga, como na placa original: sem ela a sublinha vira um borrão cinza.
+      c.letterSpacing = `${px(0.00055).toFixed(2)}px`
+      c.fillText('MONITOR', ringX + ringR * 1.6, toV(KNOB_Y - 0.0058))
+    },
+    { width: canvasW, height: canvasH, ink: '#dcd9d0', wear: 0.26, relief: 2.4, gloss: 0.5 },
+  )
+
+  const material = new THREE.MeshPhysicalMaterial({
+    name: 'crt-serigrafia-queixo',
+    ...decal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughness: 0.62,
+    transparent: true,
+    alphaTest: 0.02,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  })
+  const plane = new THREE.PlaneGeometry(width * 0.995, height * 0.98)
+  const centreY = (CHIN_TOP + CHIN_BOTTOM) / 2
+  return makeMesh('crt-serigrafia-queixo', plane, material, 'receive', [0, centreY, 0.0006])
+}
+
+function buildRearPanel(shellMat: THREE.Material, darkMat: THREE.Material, materials: MaterialLibrary): THREE.Group {
+  const z = -DIM.depth
+  const plateY = REAR_CENTRE_Y - 0.01
+  const jackY = REAR_CENTRE_Y - 0.008
+  const jackZ = z - 0.0035
+
+  // Placa de conectores dentro de um friso moldado. Sem o friso ela lê como adesivo colado;
+  // com ele, como rebaixo, e não é preciso furar a casca.
+  const plateGeo = new THREE.BoxGeometry(0.118, 0.052, 0.0016)
+  const plate = makeMesh('monitor-placa-conectores', plateGeo, darkMat, 'receive', [-0.02, plateY, z - 0.0008])
+  const frameShape = roundedShape(0.066, 0.033, 0.004)
+  frameShape.holes.push(roundedShape(0.059, 0.026, 0.003))
+  const frameGeo = extrude(frameShape, 0.0042, 0.0008, 2, 10)
+  const frame = makeMesh('monitor-friso-conectores', frameGeo, shellMat, 'both', [-0.02, plateY, z - 0.0042])
+
+  // Jacks RCA: casquilho metálico e miolo colorido, amarelo para vídeo e branco para áudio.
+  const jacks = makeInstances(
+    'monitor-jacks',
+    new THREE.CylinderGeometry(0.0046, 0.0046, 0.007, 20),
+    materials.metal(0x8f9295, 0.34),
+    [-0.052, -0.03].map((x) => instanceMatrix(x, jackY, jackZ, Math.PI / 2)),
+  )
+  const coreGeo = new THREE.CylinderGeometry(0.0031, 0.0031, 0.0076, 16)
+  const video = makeMesh('monitor-jack-video', coreGeo, materials.keycap(0xd9b52c), 'none', [-0.052, jackY, jackZ])
+  const audio = makeMesh('monitor-jack-audio', coreGeo, materials.keycap(0xd6d2c8), 'none', [-0.03, jackY, jackZ])
+  video.rotation.x = audio.rotation.x = Math.PI / 2
+
+  // Volume traseiro, como nos monitores compostos da época.
+  const volumeGeo = knobGeometry(0.0058, 0.0072, 18)
+  const volume = makeMesh('monitor-volume', volumeGeo, materials.keycap(0x2a2825), 'cast', [0.006, jackY, z - 0.0016])
+  volume.rotation.x = -Math.PI / 2
+
+  const inletGeo = new THREE.BoxGeometry(0.024, 0.017, 0.009)
+  const inlet = makeMesh('monitor-entrada-ac', inletGeo, darkMat, 'cast', [0.078, REAR_CENTRE_Y - 0.02, z - 0.004])
+
+  return namedGroup('monitor-painel-traseiro').add(plate, frame, jacks, video, audio, volume, inlet)
+}
+
+/**
+ * Cabo de força, em coordenadas do módulo. Desce por trás, encosta no tampo e some **sob o
+ * pedestal**: nunca termina no ar nem invade o espaço dos módulos à frente do monitor.
+ */
+function buildPowerCord(rubber: THREE.Material): THREE.Mesh {
+  // A entrada AC inclina com o gabinete: leva o ponto do referencial H para o do módulo.
+  const { tilt, pivot } = DIM
+  const y = REAR_CENTRE_Y - 0.02 + DIM.base.top + DIM.front.halfH - pivot.y
+  const z = -DIM.depth - 0.008 - pivot.z
+  const inlet = new THREE.Vector3(
+    0.078,
+    pivot.y + y * Math.cos(tilt) - z * Math.sin(tilt),
+    pivot.z + y * Math.sin(tilt) + z * Math.cos(tilt),
+  )
+  const deskTouch = new THREE.Vector3(0.03, 0.0035, -0.276)
+  const curve = new THREE.CatmullRomCurve3([
+    ...catenary(inlet, deskTouch, 0.06, 32),
+    new THREE.Vector3(0.018, 0.003, -0.215),
+  ])
+  return makeMesh('monitor-cabo-ac', new THREE.TubeGeometry(curve, 40, 0.0024, 10), rubber, 'both')
+}
+
+/**
+ * Ancora o emissor do rig na face do tubo, mirando **abaixo** do eixo: a face é convexa, e é
+ * a metade de baixo do bulbo que ilumina o queixo, o lábio da moldura e a mesa à frente. Um
+ * emissor plano apontado no eixo não entrega irradiância a nada coplanar com ele.
+ */
+function placeScreenLight(screen: THREE.Mesh): void {
+  // A geometria foi transladada: a origem da malha não é o centro do raster.
+  const y = DIM.aperture.offsetY
+  const z = phosphorZ(0, 0)
+  const reach = 0.4
+  const tilt = 0.28
+  lightingModule.placeScreenLight(
+    screen.localToWorld(new THREE.Vector3(0, y, z + 0.02)),
+    screen.localToWorld(new THREE.Vector3(0, y - reach * Math.tan(tilt), z + reach)),
+    DIM.raster.halfW * 2,
+    DIM.raster.halfH * 2,
+  )
 }
 
 // ---------------------------------------------------------------------------
 // Módulo
 // ---------------------------------------------------------------------------
 
-/** Rótulos pt-BR das peças interativas. */
-const LABELS = {
-  screen: 'Tela do monitor — clique para focar',
-  brightness: 'Brilho — arraste na horizontal',
-  contrast: 'Contraste — arraste na horizontal',
-} as const
+/** Média de um quadro sem emissão: a tela antes de o emulador plugar a sua textura. */
+const BLACK = new THREE.Color(0)
 
-export interface CrtMonitorControls {
-  /** 0..1 — posição do botão de brilho. */
-  readonly brightness: number
-  /** 0..1 — posição do botão de contraste. */
-  readonly contrast: number
-}
+export class CrtMonitorModule implements SceneModule {
+  readonly name = 'CrtMonitor'
 
-export interface CrtMonitorModule extends SceneModule {
-  /** Raiz do monitor. Null antes de `build()`. */
-  readonly group: THREE.Group | null
-  /**
-   * Superfície do fósforo. É aqui que o framebuffer do emulador entra —
-   * prefira {@link CrtMonitorModule.setScreenTexture} a trocar o material.
-   */
-  readonly screenMesh: THREE.Mesh | null
-  /** Faceplate transmissivo, à frente do fósforo. */
-  readonly glassMesh: THREE.Mesh | null
-  /** Estado de energia + rampa de aquecimento (0..1). */
-  readonly power: PowerState
-  readonly controls: CrtMonitorControls
-
-  /** Liga/desliga. O tubo aquece e esfria — nunca salta (SPEC §8). */
-  setPower(on: boolean): void
-  /** Alterna e devolve o novo estado. */
-  togglePower(): boolean
-  /** Aponta a tela para outra textura (emulador real ou fallback procedural). */
-  setScreenTexture(texture: THREE.Texture): void
-  /** 0..1. Gira o botão e muda o ganho do fósforo e a luz derramada na cena. */
-  setBrightness(value: number): void
-  /** 0..1. Gira o botão e muda o contraste do fósforo. */
-  setContrast(value: number): void
-}
-
-class CrtMonitor implements CrtMonitorModule {
-  public readonly name = 'CrtMonitor'
-
-  public group: THREE.Group | null = null
-  public screenMesh: THREE.Mesh | null = null
-  public glassMesh: THREE.Mesh | null = null
+  /** Superfície do fósforo, null antes de `build()`. Para trocar a imagem, use `setScreenTexture`. */
+  screenMesh: ScreenMesh | null = null
 
   private powerOn = false
   private warmth = 0
-  // Ponto de partida dos botões. Um monitor de vídeo de época é regulado para
-  // que o branco **estoure** e o preto continue preto: brilho contido, contraste
-  // alto. Com brilho alto e contraste baixo o azul de fundo do MSX chega perto
-  // do branco do texto, e a tela perde a hierarquia que uma foto real tem.
   private brightness = 0.5
   private contrast = 0.5
+  private chin: Chin | null = null
+  private renderer: THREE.WebGLRenderer | null = null
 
-  private screenMaterial: THREE.MeshBasicMaterial | null = null
-  private readonly screenUniforms: ScreenUniforms = {
+  private readonly uniforms = {
     uBrightness: { value: 1 },
     uContrast: { value: 1 },
     uWarmth: { value: 0 },
     uVignette: { value: 0.3 },
-    // Máscara e varredura entram **as duas** com peso alto. A revisão mediu
-    // 1,4 % de modulação horizontal (ruído de dithering, não fósforo) e cobrou
-    // tríades contáveis no macro: com 0,9 o ganho por canal oscila de 0,54 a
-    // 1,92, que é a modulação de uma grade de abertura de verdade.
+    // Profundidade da máscara e da varredura, 0..1. As duas entram com peso alto para as
+    // tríades serem contáveis no macro.
     uMask: { value: 0.9 },
-    // Passo de máscara de 0,60 mm — o valor de um tubo de consumo de 14" da
-    // época — sobre a largura do raster (0,268 m / 0,988 de UV) dá ~450 tríades.
+    // Passo de 0,60 mm, o de um tubo de consumo de 14" da época, sobre a largura do raster
+    // (0,268 m / 0,988 de UV): ~450 tríades.
     uMaskTriads: { value: 450 },
     uScan: { value: 1 },
-    // 240 linhas: o campo NTSC visível, que é exatamente a altura do
-    // framebuffer do WebMSX. Casar os dois números é o que impede batimento
-    // entre a linha de varredura desenhada aqui e a linha de pixels da fonte.
+    // O campo NTSC visível, até a fonte dizer a sua altura (ver `update`).
     uScanLines: { value: 240 },
     uGrain: { value: 0.05 },
+    // Pincushion do jugo: o **mesmo** valor do passe de tubo em `CrtShader.ts`.
     uWarp: { value: 0.046 },
     uExposure: { value: 1 },
-    // Recíproco da transmitância do faceplate, medido na captura. Entra como
-    // ganho de **radiância** (e não de exibição) porque é assim que o vidro age:
-    // `final = agx(emissivo · T)`, logo o emissivo tem de ser `undo(alvo)/T`.
-    // Consequência importante: canais negativos ficam mais negativos, então um
-    // valor errado aqui não escurece a imagem — ele torce a matiz. Foi o que
-    // aconteceu com 1,36 sobre um vidro quase neutro: o campo azul virou violeta.
+    // Recíproco da transmitância do faceplate, medido na captura. É ganho de **radiância**
+    // (`final = agx(emissivo · T)`), então um valor errado não escurece a imagem: ele torce
+    // a matiz. Com 1,36 sobre um vidro quase neutro, o campo azul virou violeta.
     uThroughGlass: { value: 1.0 },
-    uRasterHalf: {
-      value: new THREE.Vector2(DIM.raster.halfW / OVERSCAN.u, DIM.raster.halfH / OVERSCAN.v),
-    },
-    uRasterCorner: { value: 0.019 },
+    // Meia-extensão física (m) que o UV 0..1 cobre, para o SDF de canto.
+    uRasterHalf: { value: new THREE.Vector2(DIM.raster.halfW / OVERSCAN.u, DIM.raster.halfH / OVERSCAN.v) },
+    uRasterCorner: { value: DIM.raster.corner },
     // Fósforo P22 apagado devolvendo a luz da sala: ~15 níveis sRGB, com o viés
     // verde-acinzentado do alumínio por trás do fósforo.
-    uDeadFloor: {
-      value: new THREE.Color().setRGB(0.052, 0.062, 0.057, THREE.LinearSRGBColorSpace),
-    },
+    uDeadFloor: { value: new THREE.Color(0.052, 0.062, 0.057) },
   }
+  private readonly screenTint = new THREE.Color()
 
-  private shellMaterial: THREE.MeshPhysicalMaterial | null = null
-  private knobBrightness: THREE.Object3D | null = null
-  private knobContrast: THREE.Object3D | null = null
-  private rocker: THREE.Object3D | null = null
-  private ledMaterial: THREE.MeshPhysicalMaterial | null = null
-  private ledLight: THREE.PointLight | null = null
-  private renderer: THREE.WebGLRenderer | null = null
-  private readonly screenTint = new THREE.Color(1, 1, 1)
-  private readonly frameAverageScratch: FrameAverage = { r: 0, g: 0, b: 0 }
-
-  private readonly ownedGeometries: THREE.BufferGeometry[] = []
-  private readonly ownedInstances: THREE.InstancedMesh[] = []
-  private readonly ownedMaterials: THREE.Material[] = []
-  private readonly ownedTextures: THREE.Texture[] = []
-
-  private lightParked = false
-  private readonly scratchPosition = new THREE.Vector3()
-  private readonly scratchTarget = new THREE.Vector3()
-
-  // -------------------------------------------------------------------------
-
-  public get power(): PowerState {
+  /** Estado de energia e rampa de aquecimento (0..1). */
+  get power(): PowerState {
     return { on: this.powerOn, warmth: this.warmth }
   }
 
-  public get controls(): CrtMonitorControls {
+  /** Posição dos botões, 0..1. */
+  get controls(): { readonly brightness: number; readonly contrast: number } {
     return { brightness: this.brightness, contrast: this.contrast }
   }
 
-  // -------------------------------------------------------------------------
-
-  public async build(ctx: ModuleContext): Promise<THREE.Group> {
-    const root = new THREE.Group()
-    root.name = 'monitor-crt'
-    root.position.set(DIM.place.x, DIM.place.y, DIM.place.z)
-    // Origem do grupo está no nível da mesa: a escala uniforme cresce o gabinete
-    // para cima e para os lados sem descolar os pés do tampo.
+  async build({ materials, renderer }: ModuleContext): Promise<THREE.Group> {
+    const root = namedGroup('monitor-crt')
+    root.position.z = DIM.placeZ
+    // A origem fica no nível da mesa: a escala cresce o gabinete sem descolar os pés do tampo.
     root.scale.setScalar(DIM.scale)
 
-    const materials = ctx.materials
-    const owned = this.ownedMaterials
-    this.renderer = ctx.renderer
+    // As UVs daqui são métricas: 15 ladrilhos por metro, calibrado com `Materials.ts`
+    // (repeat 6 em 0,40 m).
+    const metric = (material: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial =>
+      derive(material, { name: `${material.name}-x15x15` }, 15)
+    const shellMat = metric(materials.caseGraphite())
+    const bezelMat = metric(materials.caseFascia())
+    const darkMat = metric(materials.panelBlack())
 
-    const shellMat = metricTiling(materials, materials.caseGraphite(), owned)
-    this.shellMaterial = shellMat
-    const bezelMat = metricTiling(materials, materials.caseFascia(), owned)
-    const darkMat = metricTiling(materials, materials.panelBlack(), owned)
-
-    // Pedestal fica na mesa; o gabinete inclina sobre ele.
-    root.add(this.buildBase(shellMat, darkMat, materials))
-
-    const tilt = new THREE.Group()
-    tilt.name = 'monitor-inclinacao'
+    // O pedestal fica na mesa; o gabinete inclina sobre ele.
+    root.add(buildBase(shellMat, darkMat, materials.rubber()))
+    const tilt = namedGroup('monitor-inclinacao')
     tilt.position.set(0, DIM.pivot.y, DIM.pivot.z)
-    tilt.rotation.x = THREE.MathUtils.degToRad(DIM.tiltDeg)
+    tilt.rotation.x = DIM.tilt
     root.add(tilt)
 
-    const shell = new THREE.Group()
-    shell.name = 'monitor-gabinete'
     // Leva o referencial H (origem no centro da face frontal) para cima do pivô.
+    const shell = namedGroup('monitor-gabinete')
     shell.position.set(0, DIM.base.top + DIM.front.halfH - DIM.pivot.y, -DIM.pivot.z)
     tilt.add(shell)
 
-    shell.add(this.buildShell(shellMat))
+    shell.add(buildShell(shellMat))
     await yieldToMain()
-    shell.add(this.buildBezel(bezelMat))
-    shell.add(this.buildScreen(materials))
-    // Depois da tela: a máscara de fósforo apagado fica 0,3 mm **à frente** do
-    // plano do fósforo e tapa a área que o SDF de canto apaga. Antes ficava
-    // atrás, e a quina do raster caía para preto digital porque a malha da tela
-    // é opaca — era o 4,4,4 que a revisão mediu na borda morta do tubo.
-    shell.add(this.buildShroud())
-    shell.add(await this.buildGlass())
+    const bezel = buildBezel(bezelMat)
+    const screen = buildScreen(this.uniforms)
+    shell.add(bezel, screen, buildShroud(), await buildGlass())
     await yieldToMain()
-    shell.add(this.buildVentRibs(shellMat))
-    shell.add(await this.buildControls(bezelMat, darkMat, materials))
-    shell.add(this.buildRearPanel(darkMat, materials))
-    // O cabo vive no referencial da mesa, não no gabinete inclinado: assim
-    // encosta no tampo de verdade em vez de mergulhar 3° dentro dele.
-    root.add(this.buildPowerCord(materials))
+    shell.add(buildVentRibs(shellMat))
+    const controls = await buildControls(bezelMat, darkMat, materials)
+    shell.add(controls.group, buildRearPanel(shellMat, darkMat, materials))
+    // O cabo vive no referencial da mesa, não no gabinete inclinado: assim encosta no tampo
+    // em vez de mergulhar 3° dentro dele.
+    root.add(buildPowerCord(materials.rubber()))
 
-    this.group = root
+    this.screenMesh = screen
+    this.chin = controls.chin
+    this.renderer = renderer
     this.applyControlValues()
-    this.parkScreenLight()
+    placeScreenLight(screen)
     return root
   }
 
-  // -------------------------------------------------------------------------
-  // Carcaça traseira
-  // -------------------------------------------------------------------------
-
-  private shellRing(z: number): Float32Array {
-    const t = clamp01(-z / DIM.depth)
-    const seam = partingSeamInset(z)
-    const top = shellTop(t) - seam
-    const bottom = shellBottom(t) + seam
-    const halfH = (top - bottom) / 2
-    const centreY = (top + bottom) / 2
-    const ring2d = roundedRectRing(
-      shellHalfW(t) - seam,
-      halfH,
-      shellCorner(t),
-      PERIM_SEGMENTS,
-      centreY,
-    )
-
-    const cols = ring2d.length / 2
-    const out = new Float32Array(cols * 3)
-    for (let c = 0; c < cols; c++) {
-      const x = at(ring2d, c * 2)
-      const y = at(ring2d, c * 2 + 1)
-      out[c * 3] = x
-      out[c * 3 + 1] = y - ventBasinDrop(x, y, z, t)
-      out[c * 3 + 2] = z
-    }
-    return out
-  }
-
-  private buildShell(material: THREE.Material): THREE.Group {
-    const group = new THREE.Group()
-    group.name = 'monitor-carcaca'
-
-    // Amostragem em z: uniforme, com refino nas bordas da bacia de ventilação
-    // (é ali que a casca muda de direção depressa).
-    const depths = new Set<number>()
-    const steps = 26
-    for (let i = 0; i <= steps; i++) depths.add(-(i / steps) * DIM.depth)
-    for (const edge of [DIM.vent.zFront, DIM.vent.zBack]) {
-      for (const d of [-0.009, -0.004, 0, 0.004, 0.009]) {
-        const z = edge + d
-        if (z <= 0 && z >= -DIM.depth) depths.add(z)
-      }
-    }
-    // A fresta de junção precisa dos seus próprios anéis: 0,9 mm de largura não
-    // sobrevive a uma amostragem de 14 mm em z.
-    for (const d of [-0.0011, -0.00055, -0.0002, 0, 0.0002, 0.00055, 0.0011]) {
-      const z = DIM.seam.z + d
-      if (z <= 0 && z >= -DIM.depth) depths.add(z)
-    }
-    const zList = [...depths].sort((a, b) => b - a)
-    const rings = zList.map((z) => this.shellRing(z))
-
-    const geometry = loft(rings)
-    this.ownedGeometries.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = 'monitor-carcaca-casca'
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    group.add(mesh)
-
-    const last = rings[rings.length - 1]
-    if (last !== undefined) {
-      const tBack = 1
-      const centreY = (shellTop(tBack) + shellBottom(tBack)) / 2
-      const cap = capRing(last, 0, centreY, -DIM.depth, true)
-      this.ownedGeometries.push(cap)
-      const capMesh = new THREE.Mesh(cap, material)
-      capMesh.name = 'monitor-carcaca-tampa'
-      capMesh.castShadow = true
-      capMesh.receiveShadow = true
-      group.add(capMesh)
-    }
-    return group
-  }
-
-  // -------------------------------------------------------------------------
-  // Moldura frontal
-  // -------------------------------------------------------------------------
-
-  private buildBezel(material: THREE.Material): THREE.Mesh {
-    const inner = roundedRectRing(
-      DIM.aperture.halfW,
-      DIM.aperture.halfH,
-      DIM.aperture.corner,
-      PERIM_SEGMENTS,
-      DIM.aperture.offsetY,
-    )
-    const outer = roundedRectRing(
-      DIM.front.halfW,
-      DIM.front.halfH,
-      DIM.front.corner,
-      PERIM_SEGMENTS,
-      0,
-    )
-
-    // O funil sobe rápido junto ao vidro e achata nos 20 % externos, com um
-    // pequeno lábio plano rente à abertura — é o desenho de uma moldura injetada.
-    // O funil ocupa a metade interna da faixa e chega à face plana com
-    // derivada zero; a metade externa é a aba lisa da moldura. Repartir assim é
-    // o que dá o degrau nítido de uma peça injetada em vez de um travesseiro.
-    const ts = [0, 0.025, 0.05, 0.09, 0.14, 0.2, 0.27, 0.35, 0.44, 0.54, 0.7, 0.85, 1]
-    const rings = ts.map((t) => {
-      const ring2d = lerpRing(inner, outer, t)
-      const cols = ring2d.length / 2
-      const out = new Float32Array(cols * 3)
-      const lip = t <= 0.05 ? 0 : t >= 0.54 ? 1 : 1 - Math.pow(1 - (t - 0.05) / 0.49, 1.9)
-      for (let c = 0; c < cols; c++) {
-        const x = at(ring2d, c * 2)
-        const y = at(ring2d, c * 2 + 1)
-        // Profundidade do vidro medida na borda da abertura, não no ponto atual:
-        // a moldura acompanha a curvatura do tubo mesmo depois de sair dele.
-        const ax = at(inner, c * 2)
-        const ay = at(inner, c * 2 + 1) - DIM.aperture.offsetY
-        const zInner = glassZ(ax, ay) + 0.0009
-        // Leve abaulamento na aba externa: molduras de época não são réguas.
-        const crown = 0.0007 * Math.sin(Math.PI * clamp01((t - 0.5) / 0.5))
-        out[c * 3] = x
-        out[c * 3 + 1] = y
-        out[c * 3 + 2] = zInner * (1 - lip) + crown * lip
-      }
-      return out
-    })
-
-    const geometry = loft(rings)
-    this.ownedGeometries.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = 'monitor-moldura'
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    return mesh
-  }
-
-  /**
-   * Máscara interna do tubo: a faixa preta entre o raster e a borda da abertura,
-   * desenhada **na superfície do fósforo**, 13 mm atrás do vidro. É ela que
-   * aparece deslocada quando a câmera orbita — o paralaxe do faceplate.
-   */
-  private buildShroud(): THREE.Mesh {
-    const innerRing = roundedRectRing(
-      DIM.raster.halfW - 0.0008,
-      DIM.raster.halfH - 0.0008,
-      // Casa com `uRasterCorner` do shader da tela: é a mesma quina.
-      0.019,
-      PERIM_SEGMENTS,
-      0,
-    )
-    const outerRing = roundedRectRing(
-      DIM.glass.halfW,
-      DIM.glass.halfH,
-      DIM.glass.corner,
-      PERIM_SEGMENTS,
-      0,
-    )
-    const ts = [0, 0.18, 0.4, 0.68, 1]
-    const rings = ts.map((t) =>
-      raise(lerpRing(innerRing, outerRing, t), (x, y) => phosphorZ(x, y) + 0.0003),
-    )
-
-    const geometry = loft(rings)
-    geometry.translate(0, DIM.aperture.offsetY, 0)
-    this.ownedGeometries.push(geometry)
-    const mesh = new THREE.Mesh(geometry, this.deadPhosphorMaterial())
-    mesh.name = 'monitor-mascara-tubo'
-    mesh.receiveShadow = true
-    return mesh
-  }
-
-  /**
-   * Fósforo P22 **apagado**, aluminizado.
-   *
-   * A borda morta do tubo é, numa foto de TRC, a região onde a sala aparece mais
-   * claramente: não há emissão para abafar o reflexo. Renderizá-la com o preto
-   * fosco do painel (rugosidade 0,80) dava 4,4,4 — "a tela é uma textura e
-   * acaba aqui". O material real é escuro mas **liso**: albedo 0,06–0,08 com viés
-   * verde-acinzentado e rugosidade 0,12, então ele espelha o softbox e a moldura
-   * e assenta em 22–40 níveis sRGB, que é o que se mede numa fotografia.
-   */
-  private deadPhosphorMaterial(): THREE.MeshPhysicalMaterial {
-    const material = new THREE.MeshPhysicalMaterial({
-      name: 'crt-fosforo-apagado',
-      color: new THREE.Color().setRGB(0.032, 0.041, 0.036, THREE.LinearSRGBColorSpace),
-      roughness: 0.11,
-      metalness: 0,
-      envMapIntensity: 1.25,
-      specularIntensity: 1,
-      side: THREE.FrontSide,
-    })
-    this.ownedMaterials.push(material)
-    return material
-  }
-
-  // -------------------------------------------------------------------------
-  // Tela e vidro
-  // -------------------------------------------------------------------------
-
-  private buildScreen(materials: MaterialLibrary): THREE.Mesh {
-    const geometry = bulgedGrid(
-      DIM.raster.halfW,
-      DIM.raster.halfH,
-      FACE_GRID.x,
-      FACE_GRID.y,
-      phosphorZ,
-      OVERSCAN,
-    )
-    geometry.translate(0, DIM.aperture.offsetY, 0)
-    this.ownedGeometries.push(geometry)
-
-    const texture = darkPhosphorTexture()
-    this.ownedTextures.push(texture)
-    const material = materials.screenEmissive(texture)
-    // A tela **já entrega** a radiância que a AgX do pós transforma na cor de
-    // exibição pretendida (ver `SCREEN_UNIFORMS`). Se o renderer também estiver
-    // com tone mapping ligado, a curva rodaria duas vezes e a inversão viraria
-    // lixo. Desligar aqui é o que torna a cadeia à prova da ordem de montagem.
-    material.toneMapped = false
-    attachScreenShader(material, this.screenUniforms)
-    this.screenMaterial = material
-
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = 'crt-screen'
-    const userData: InteractiveUserData = {
-      partId: 'crt-screen',
-      label: LABELS.screen,
-      cursor: 'pointer',
-    }
-    mesh.userData = { ...userData }
-    this.screenMesh = mesh
-    return mesh
-  }
-
-  private async buildGlass(): Promise<THREE.Group> {
-    const group = new THREE.Group()
-    group.name = 'monitor-vidro'
-
-    const geometry = bulgedGrid(
-      DIM.glass.halfW,
-      DIM.glass.halfH,
-      FACE_GRID.x,
-      FACE_GRID.y,
-      glassZ,
-      null,
-    )
-    geometry.translate(0, DIM.aperture.offsetY, 0)
-    this.ownedGeometries.push(geometry)
-
-    // Poeira e gordura da superfície do faceplate.
-    const dust = await dustAccumulationAsync(512, { coverage: 0.42, range: [0.42, 1], seed: 0x5c17ab })
-
-    const glass = this.buildGlassReflection(geometry, dust)
-    this.glassMesh = glass
-    group.add(glass)
-    group.add(this.buildGlassEdge(dust))
-
-    return group
-  }
-
-  /**
-   * O faceplate — uma folha **puramente refletiva** sobre o tubo, e aqui moram
-   * duas correções medidas.
-   *
-   * 1. *Nada de `transmission`.* Um faceplate transmissivo faz o three amostrar o
-   *    backbuffer com `textureBicubic` num LOD derivado da rugosidade, e essa
-   *    reamostragem é um filtro passa-baixa: medido nesta cena, ela come 2,4× da
-   *    modulação da tríade e 2× da varredura. Ou seja, o vidro estava apagando
-   *    justamente o fósforo que a revisão cobrou. Sem transmissão, o raster é
-   *    visto direto e a estrutura sobrevive; o que se perde é o deslocamento
-   *    refrativo de ~3 mm, um efeito de segunda ordem, enquanto o paralaxe que
-   *    realmente se lê continua ali — as normais e o reflexo estão na superfície
-   *    do vidro, 13 mm à frente do plano do fósforo.
-   *
-   * 2. *Rugosidade própria, alta o bastante para haver penumbra.* Em
-   *    `RE_Direct_RectArea_Physical` a three escolhe o LTC por `material.roughness`.
-   *    Com 0,02 o softbox reflete como um retângulo de aresta viva a 30° — o tell
-   *    mais rápido do quadro. Aqui a rugosidade vai a 0,10–0,23 modulada por um
-   *    mapa de dedadas, e não há transmissão para ela borrar.
-   *
-   * A malha usa as normais reais da face abaulada, o que dá de graça a resposta
-   * que o crítico exigiu: a reflexão espelhada **dobra** o desvio da normal, então
-   * o reflexo comprime mais que a imagem por trás do vidro — não menos.
-   */
-  private buildGlassReflection(
-    geometry: THREE.BufferGeometry,
-    dust: THREE.DataTexture,
-  ): THREE.Mesh {
-    const smudge = dust.clone()
-    smudge.wrapS = THREE.RepeatWrapping
-    smudge.wrapT = THREE.RepeatWrapping
-    smudge.repeat.set(2.1, 1.7)
-    smudge.needsUpdate = true
-    this.ownedTextures.push(smudge)
-
-    const material = new THREE.MeshPhysicalMaterial({
-      name: 'crt-glass-reflexo',
-      // Sem difuso: só o lobo especular é somado. Um albedo qualquer aqui
-      // devolveria o véu leitoso de um vidro mal modelado.
-      color: new THREE.Color(0x000000),
-      roughness: 0.23,
-      roughnessMap: smudge,
-      metalness: 0,
-      // Vidro de TRC não é incolor: o reflexo puxa levemente para verde.
-      specularColor: new THREE.Color().setRGB(0.94, 1.0, 0.96, THREE.LinearSRGBColorSpace),
-      specularIntensity: 1.05,
-      envMapIntensity: 1.35,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.FrontSide,
-    })
-    this.ownedMaterials.push(material)
-
-    // Compartilha a geometria da face: zero memória extra, um draw call.
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = 'monitor-faceplate'
-    mesh.position.z = 0.0005
-    mesh.renderOrder = 2
-    mesh.castShadow = false
-    mesh.receiveShadow = false
-    return mesh
-  }
-
-  /**
-   * Aresta do faceplate onde ele entra na moldura.
-   *
-   * Um faceplate de 8 mm visto por dentro da abertura mostra duas coisas que a
-   * revisão cobrou e que um degrau de 1 px não tem: uma faixa escura de 3 mm (o
-   * vidro visto quase de perfil, onde o caminho óptico é longo e o alumínio do
-   * fósforo já acabou) e, do lado da luz principal, uma lasca clara de cáustica
-   * onde o softbox rasa a curvatura. Nada disso é pintado: a faixa é uma malha
-   * com material escuro e liso, e a cáustica é o especular que ela devolve.
-   */
-  private buildGlassEdge(dust: THREE.DataTexture): THREE.Mesh {
-    const outer = roundedRectRing(
-      DIM.aperture.halfW - 0.0004,
-      DIM.aperture.halfH - 0.0004,
-      DIM.aperture.corner,
-      PERIM_SEGMENTS,
-      0,
-    )
-    const inner = roundedRectRing(
-      DIM.aperture.halfW - 0.0034,
-      DIM.aperture.halfH - 0.0034,
-      DIM.aperture.corner - 0.003,
-      PERIM_SEGMENTS,
-      0,
-    )
-    const ts = [0, 0.35, 0.7, 1]
-    const rings = ts.map((t) =>
-      raise(lerpRing(inner, outer, t), (x, y) => glassZ(x, y) + 0.0004 + 0.0006 * t),
-    )
-    const geometry = loft(rings)
-    geometry.translate(0, DIM.aperture.offsetY, 0)
-    this.ownedGeometries.push(geometry)
-
-    // Poeira na costura moldura/vidro: 41 anos de sala depositam uma linha de pó
-    // exatamente nesse ângulo interno, e é a coisa mais barata que separa "objeto
-    // usado" de "peça recém-modelada". Entra como mapa de rugosidade — o pó não
-    // muda o albedo do vidro, ele espalha o especular.
-    const grime = dust.clone()
-    grime.wrapS = THREE.RepeatWrapping
-    grime.wrapT = THREE.RepeatWrapping
-    grime.repeat.set(9, 1)
-    grime.needsUpdate = true
-    this.ownedTextures.push(grime)
-
-    const material = new THREE.MeshPhysicalMaterial({
-      name: 'crt-aresta-vidro',
-      color: new THREE.Color().setRGB(0.012, 0.014, 0.013, THREE.LinearSRGBColorSpace),
-      roughness: 0.34,
-      roughnessMap: grime,
-      metalness: 0,
-      envMapIntensity: 1.1,
-      specularIntensity: 1,
-      side: THREE.FrontSide,
-    })
-    this.ownedMaterials.push(material)
-
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = 'monitor-aresta-vidro'
-    mesh.renderOrder = 3
-    mesh.receiveShadow = true
-    return mesh
-  }
-
-  // -------------------------------------------------------------------------
-  // Ventilação
-  // -------------------------------------------------------------------------
-
-  private buildVentRibs(material: THREE.Material): THREE.InstancedMesh {
-    const count = DIM.vent.ribs
-    const span = DIM.vent.zBack - DIM.vent.zFront
-    const pitch = span / count
-    const geometry = new THREE.BoxGeometry(1, 0.008, Math.abs(pitch) * 0.54)
-    this.ownedGeometries.push(geometry)
-
-    const mesh = new THREE.InstancedMesh(geometry, material, count)
-    this.ownedInstances.push(mesh)
-    mesh.name = 'monitor-aletas-ventilacao'
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-
-    const matrix = new THREE.Matrix4()
-    const quaternion = new THREE.Quaternion()
-    const position = new THREE.Vector3()
-    const scale = new THREE.Vector3()
-    const axis = new THREE.Vector3(1, 0, 0)
-
-    for (let i = 0; i < count; i++) {
-      const z = DIM.vent.zFront + (i + 0.5) * pitch
-      const t = clamp01(-z / DIM.depth)
-      const top = shellTop(t)
-      const length = 2 * (ventHalfW(t) + 0.004)
-      position.set(0, top - 0.004, z)
-      quaternion.setFromAxisAngle(axis, Math.atan(deckSlope(z)))
-      scale.set(length, 1, 1)
-      matrix.compose(position, quaternion, scale)
-      mesh.setMatrixAt(i, matrix)
-    }
-    mesh.instanceMatrix.needsUpdate = true
-    // Sem isto o culling usa a caixa da geometria unitária (1 m de largura),
-    // não a das instâncias já escaladas.
-    mesh.computeBoundingBox()
-    mesh.computeBoundingSphere()
-    return mesh
-  }
-
-  // -------------------------------------------------------------------------
-  // Pedestal
-  // -------------------------------------------------------------------------
-
-  private buildBase(
-    shellMat: THREE.Material,
-    darkMat: THREE.Material,
-    materials: MaterialLibrary,
-  ): THREE.Group {
-    const group = new THREE.Group()
-    group.name = 'monitor-pedestal'
-
-    const slab = roundedSlab(DIM.base.halfW, DIM.base.halfD, DIM.base.slab, DIM.base.corner, 0.0035)
-    this.ownedGeometries.push(slab)
-    const slabMesh = new THREE.Mesh(slab, shellMat)
-    slabMesh.name = 'monitor-base'
-    slabMesh.position.set(0, DIM.base.footH, DIM.pivot.z - 0.005)
-    slabMesh.castShadow = true
-    slabMesh.receiveShadow = true
-    group.add(slabMesh)
-
-    // Prato giratório entre a base e o gabinete — some na sombra, mas é o que
-    // explica a fresta escura sob o monitor.
-    const puckHeight = DIM.base.top - DIM.base.footH - DIM.base.slab
-    const puck = new THREE.CylinderGeometry(0.072, 0.082, puckHeight, 44, 1)
-    this.ownedGeometries.push(puck)
-    const puckMesh = new THREE.Mesh(puck, darkMat)
-    puckMesh.name = 'monitor-prato-giratorio'
-    puckMesh.position.set(0, DIM.base.footH + DIM.base.slab + puckHeight / 2, DIM.pivot.z)
-    puckMesh.castShadow = true
-    puckMesh.receiveShadow = true
-    group.add(puckMesh)
-
-    const footGeometry = new THREE.CylinderGeometry(0.0105, 0.0115, DIM.base.footH, 20, 1)
-    this.ownedGeometries.push(footGeometry)
-    const feet = new THREE.InstancedMesh(footGeometry, materials.rubber(), 4)
-    this.ownedInstances.push(feet)
-    feet.name = 'monitor-pes'
-    feet.castShadow = true
-    const matrix = new THREE.Matrix4()
-    const inset = 0.026
-    const corners: ReadonlyArray<readonly [number, number]> = [
-      [DIM.base.halfW - inset, DIM.base.halfD - inset],
-      [-(DIM.base.halfW - inset), DIM.base.halfD - inset],
-      [DIM.base.halfW - inset, -(DIM.base.halfD - inset)],
-      [-(DIM.base.halfW - inset), -(DIM.base.halfD - inset)],
-    ]
-    corners.forEach((corner, i) => {
-      const [x, dz] = corner
-      matrix.makeTranslation(x, DIM.base.footH / 2, DIM.pivot.z - 0.005 + dz)
-      feet.setMatrixAt(i, matrix)
-    })
-    feet.instanceMatrix.needsUpdate = true
-    feet.computeBoundingBox()
-    feet.computeBoundingSphere()
-    group.add(feet)
-
-    return group
-  }
-
-  // -------------------------------------------------------------------------
-  // Controles do queixo
-  // -------------------------------------------------------------------------
-
-  private async buildControls(
-    bezelMat: THREE.Material,
-    darkMat: THREE.Material,
-    materials: MaterialLibrary,
-  ): Promise<THREE.Group> {
-    const group = new THREE.Group()
-    group.name = 'monitor-controles'
-
-    const chinTop = DIM.aperture.offsetY - DIM.aperture.halfH
-    const chinBottom = -DIM.front.halfH
-    // Mesma fração usada pela serigrafia — os dois têm de casar.
-    const knobY = chinBottom + (chinTop - chinBottom) * 0.52
-
-    // ── Serigrafia do queixo ────────────────────────────────────────────────
-    group.add(await this.buildChinDecal(chinTop, chinBottom))
-
-    // ── Botões giratórios ───────────────────────────────────────────────────
-    const knobGeo = knobGeometry(0.0072, 0.0092, 22)
-    this.ownedGeometries.push(knobGeo)
-    const pointerGeo = new THREE.BoxGeometry(0.0011, 0.0009, 0.0052)
-    this.ownedGeometries.push(pointerGeo)
-    const pointerMat = materials.keycap(0xd8d5cc, true)
-    const knobMat = materials.keycap(0x2a2825)
-    const collarGeo = new THREE.CylinderGeometry(0.0098, 0.0098, 0.0016, 28, 1)
-    this.ownedGeometries.push(collarGeo)
-
-    const makeKnob = (
-      x: number,
-      partId: 'crt-knob-brightness' | 'crt-knob-contrast',
-      label: string,
-      nodeName: string,
-    ): THREE.Object3D => {
-      const pivot = new THREE.Group()
-      pivot.name = nodeName
-      pivot.position.set(x, knobY, 0.0004)
-      pivot.rotation.x = Math.PI / 2
-
-      const body = new THREE.Mesh(knobGeo, knobMat)
-      body.name = `${nodeName}-corpo`
-      body.castShadow = true
-      body.receiveShadow = true
-      const userData: InteractiveUserData = { partId, label, cursor: 'ew-resize' }
-      body.userData = { ...userData }
-      pivot.add(body)
-
-      const pointer = new THREE.Mesh(pointerGeo, pointerMat)
-      pointer.name = `${nodeName}-indicador`
-      // A marca fica no topo da saia, apontando para fora do eixo do botão.
-      pointer.position.set(0, 0.0088, -0.0046)
-      pointer.userData = { ...userData }
-      pivot.add(pointer)
-
-      const collar = new THREE.Mesh(collarGeo, darkMat)
-      collar.name = `${nodeName}-colar`
-      collar.position.y = 0.0008
-      collar.receiveShadow = true
-      pivot.add(collar)
-
-      return pivot
-    }
-
-    this.knobBrightness = makeKnob(0.108, 'crt-knob-brightness', LABELS.brightness, 'crt-botao-brilho')
-    this.knobContrast = makeKnob(0.148, 'crt-knob-contrast', LABELS.contrast, 'crt-botao-contraste')
-    group.add(this.knobBrightness, this.knobContrast)
-
-    // ── Tecla de energia ────────────────────────────────────────────────────
-    const frameGeo = new THREE.ExtrudeGeometry(roundedShape(0.0125, 0.0085, 0.0015), {
-      depth: 0.0022,
-      bevelEnabled: true,
-      bevelThickness: 0.0006,
-      bevelSize: 0.0006,
-      bevelSegments: 2,
-      curveSegments: 8,
-      steps: 1,
-    })
-    frameGeo.computeVertexNormals()
-    this.ownedGeometries.push(frameGeo)
-    const frame = new THREE.Mesh(frameGeo, bezelMat)
-    frame.name = 'crt-moldura-energia'
-    frame.position.set(-0.146, knobY, -0.0004)
-    frame.castShadow = true
-    frame.receiveShadow = true
-    group.add(frame)
-
-    const wellGeo = new THREE.BoxGeometry(0.0206, 0.0126, 0.0018)
-    this.ownedGeometries.push(wellGeo)
-    const well = new THREE.Mesh(wellGeo, darkMat)
-    well.name = 'crt-poco-energia'
-    well.position.set(-0.146, knobY, 0.0002)
-    group.add(well)
-
-    const rockerGeo = new THREE.BoxGeometry(0.0186, 0.0108, 0.0042)
-    this.ownedGeometries.push(rockerGeo)
-    const rocker = new THREE.Mesh(rockerGeo, materials.keycap(0x36332f))
-    rocker.name = 'crt-tecla-energia'
-    rocker.position.set(-0.146, knobY, 0.0018)
-    rocker.castShadow = true
-    rocker.receiveShadow = true
-    this.rocker = rocker
-    group.add(rocker)
-
-    // ── LED de energia ──────────────────────────────────────────────────────
-    const ledGeo = new THREE.SphereGeometry(0.0022, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62)
-    this.ownedGeometries.push(ledGeo)
-    const ledMaterial = new THREE.MeshPhysicalMaterial({
-      name: 'crt-led',
-      color: new THREE.Color(0x123a1a),
-      // Verde de LED de 1985 (GaP), saturado: um núcleo que **estoura** dentro de
-      // um halo verde. `emissiveIntensity` sobe a 16 justamente para o miolo
-      // passar de 1,0 em linear, recortar em 250+ e alimentar o bloom — um disco
-      // verde-menta chapado é o que denuncia um LED de mentira.
-      emissive: new THREE.Color().setRGB(0.15, 1.0, 0.25, THREE.LinearSRGBColorSpace),
-      emissiveIntensity: 0,
-      roughness: 0.14,
-      metalness: 0,
-      clearcoat: 1,
-      clearcoatRoughness: 0.04,
-      ior: 1.55,
-    })
-    this.ownedMaterials.push(ledMaterial)
-    this.ledMaterial = ledMaterial
-    const led = new THREE.Mesh(ledGeo, ledMaterial)
-    led.name = 'crt-led-energia'
-    led.position.set(-0.121, knobY, 0.0008)
-    led.rotation.x = Math.PI / 2
-    group.add(led)
-
-    // Lambida verde no plástico em volta: 6–10 mm de alcance. Sem ela o LED
-    // acende sem contaminar nada, que é impossível num plástico claro a 3 mm.
-    const ledLight = new THREE.PointLight(0x4dff7a, 0, 0.05, 2)
-    ledLight.name = 'crt-luz-led'
-    ledLight.position.set(-0.121, knobY, 0.004)
-    this.ledLight = ledLight
-    group.add(ledLight)
-
-    return group
-  }
-
-  /**
-   * Serigrafia do queixo. Um decalque plano a 0,4 mm da moldura, com relevo de
-   * tinta próprio — serigrafia real é levemente saliente e um pouco mais
-   * brilhante que o ABS embaixo (SPEC §4).
-   */
-  private async buildChinDecal(chinTop: number, chinBottom: number): Promise<THREE.Mesh> {
-    const width = DIM.front.halfW * 2
-    const height = chinTop - chinBottom
-    // 3584 px em 0,372 m dá ~9,6 px por milímetro: a letra de 2,3 mm do
-    // `MONITOR` recebe 22 px de altura no atlas, que é o mínimo para ela sair
-    // legível a 100 % na foto de conjunto (a marca é legível em
-    // `Gradiente_Logo_Detail.jpg` num enquadramento equivalente).
-    const canvasW = 3584
-    const canvasH = Math.round((canvasW * height) / width)
-    const knobY = chinBottom + height * 0.52
-
-    // Tudo em metros e convertido no fim: serigrafia de época tem ~2,5 mm de
-    // altura de letra. Dimensionar por fração de canvas foi o que produziu, na
-    // primeira volta, um logo de 2 cm — grande demais para ser levado a sério.
-    const px = (metres: number): number => (metres / width) * canvasW
-    const toU = (x: number): number => px(x + DIM.front.halfW)
-    const toV = (y: number): number => px(chinTop - y)
-    const face = (size: number, weight = 600): string =>
-      `${weight} ${px(size).toFixed(1)}px "Helvetica Neue", Helvetica, Arial, sans-serif`
-
-    const decal = await silkscreenDecalAsync(
-      (c) => {
-        c.textAlign = 'center'
-        c.font = face(0.0026)
-        c.fillText('BRILHO', toU(0.108), toV(knobY - 0.0126))
-        c.fillText('CONTRASTE', toU(0.148), toV(knobY - 0.0126))
-        c.fillText('LIGA', toU(-0.146), toV(knobY - 0.0126))
-
-        // Marca da casa: anel concêntrico + wordmark (ver Gradiente_Logo_Detail).
-        const ringR = px(0.0026)
-        const ringX = toU(-0.072)
-        const ringY = toV(knobY + 0.0012)
-        c.lineWidth = px(0.0007)
-        c.beginPath()
-        c.arc(ringX, ringY, ringR, 0, Math.PI * 2)
-        c.stroke()
-        c.beginPath()
-        c.arc(ringX, ringY, ringR * 0.4, 0, Math.PI * 2)
-        c.fill()
-
-        c.textAlign = 'left'
-        c.font = face(0.0052, 700)
-        c.fillText('gradiente', ringX + ringR * 1.5, toV(knobY - 0.0006))
-        c.font = face(0.0026, 500)
-        // Entreletra larga, como na placa original: é o que torna a sublinha
-        // legível num corpo de 2,6 mm em vez de virar um borrão cinza.
-        c.letterSpacing = `${px(0.00055).toFixed(2)}px`
-        c.fillText('MONITOR', ringX + ringR * 1.6, toV(knobY - 0.0058))
-        c.letterSpacing = '0px'
-
-        // Margem transparente: garante que nenhuma tinta (nem o ruído de desgaste
-        // que `silkscreenDecal` aplica em cima) chegue à aresta do atlas.
-        const pad = Math.round(canvasW * 0.006)
-        c.clearRect(0, 0, canvasW, pad)
-        c.clearRect(0, canvasH - pad, canvasW, pad)
-        c.clearRect(0, 0, pad, canvasH)
-        c.clearRect(canvasW - pad, 0, pad, canvasH)
-      },
-      {
-        width: canvasW,
-        height: canvasH,
-        ink: '#dcd9d0',
-        wear: 0.26,
-        relief: 2.4,
-        gloss: 0.5,
-        cacheKey: 'crt-chin-v2',
-      },
-    )
-
-    // Amostragem fixada nas bordas, para o caso de o mapa nascer com repetição:
-    // a linha âmbar fina na aresta inferior esquerda da fascia era sangramento de
-    // borda do atlas. A outra metade da correção está no `clearRect` da margem,
-    // dentro do próprio desenho.
-    for (const map of [decal.map, decal.normalMap, decal.roughnessMap]) {
-      map.wrapS = THREE.ClampToEdgeWrapping
-      map.wrapT = THREE.ClampToEdgeWrapping
-      map.needsUpdate = true
-    }
-
-    const geometry = new THREE.PlaneGeometry(width * 0.995, height * 0.98)
-    this.ownedGeometries.push(geometry)
-
-    const material = new THREE.MeshPhysicalMaterial({
-      name: 'crt-serigrafia-queixo',
-      map: decal.map,
-      normalMap: decal.normalMap,
-      normalScale: new THREE.Vector2(0.5, 0.5),
-      roughnessMap: decal.roughnessMap,
-      roughness: 0.62,
-      metalness: 0,
-      transparent: true,
-      alphaTest: 0.02,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    })
-    this.ownedMaterials.push(material)
-
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.name = 'crt-serigrafia-queixo'
-    mesh.position.set(0, (chinTop + chinBottom) / 2, 0.0006)
-    mesh.receiveShadow = true
-    return mesh
-  }
-
-  // -------------------------------------------------------------------------
-  // Traseira
-  // -------------------------------------------------------------------------
-
-  private buildRearPanel(darkMat: THREE.Material, materials: MaterialLibrary): THREE.Group {
-    const group = new THREE.Group()
-    group.name = 'monitor-painel-traseiro'
-    const zBack = -DIM.depth
-    const tBack = 1
-    const centreY = (shellTop(tBack) + shellBottom(tBack)) / 2
-
-    // Placa de conectores dentro de um friso moldado. Sem o friso a placa lê
-    // como adesivo colado; com ele, como rebaixo — e não é preciso furar a casca.
-    const plateGeo = new THREE.BoxGeometry(0.118, 0.052, 0.0016)
-    this.ownedGeometries.push(plateGeo)
-    const plate = new THREE.Mesh(plateGeo, darkMat)
-    plate.name = 'monitor-placa-conectores'
-    plate.position.set(-0.02, centreY - 0.01, zBack - 0.0008)
-    plate.receiveShadow = true
-    group.add(plate)
-
-    const frameShape = roundedShape(0.066, 0.033, 0.004)
-    frameShape.holes.push(roundedShape(0.059, 0.026, 0.003))
-    const frameGeo = new THREE.ExtrudeGeometry(frameShape, {
-      depth: 0.0042,
-      bevelEnabled: true,
-      bevelThickness: 0.0008,
-      bevelSize: 0.0008,
-      bevelSegments: 2,
-      curveSegments: 10,
-      steps: 1,
-    })
-    frameGeo.computeVertexNormals()
-    this.ownedGeometries.push(frameGeo)
-    const frame = new THREE.Mesh(frameGeo, this.shellMaterial ?? darkMat)
-    frame.name = 'monitor-friso-conectores'
-    frame.position.set(-0.02, centreY - 0.01, zBack - 0.0042)
-    frame.castShadow = true
-    frame.receiveShadow = true
-    group.add(frame)
-
-    // Jacks RCA: casquilho metálico + miolo colorido (amarelo vídeo, branco áudio).
-    const shellGeo = new THREE.CylinderGeometry(0.0046, 0.0046, 0.007, 20, 1)
-    this.ownedGeometries.push(shellGeo)
-    const shells = new THREE.InstancedMesh(shellGeo, materials.metal(0x8f9295, 0.34), 2)
-    this.ownedInstances.push(shells)
-    shells.name = 'monitor-jacks'
-    shells.castShadow = true
-    const coreGeoYellow = new THREE.CylinderGeometry(0.0031, 0.0031, 0.0076, 16, 1)
-    this.ownedGeometries.push(coreGeoYellow)
-
-    const matrix = new THREE.Matrix4()
-    const jackX = [-0.052, -0.03]
-    const jackY = centreY - 0.008
-    const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2)
-    const one = new THREE.Vector3(1, 1, 1)
-    jackX.forEach((x, i) => {
-      matrix.compose(new THREE.Vector3(x, jackY, zBack - 0.0035), rot, one)
-      shells.setMatrixAt(i, matrix)
-    })
-    shells.instanceMatrix.needsUpdate = true
-    shells.computeBoundingBox()
-    shells.computeBoundingSphere()
-    group.add(shells)
-
-    const yellow = new THREE.Mesh(coreGeoYellow, materials.keycap(0xd9b52c))
-    yellow.name = 'monitor-jack-video'
-    yellow.position.set(jackX[0] ?? -0.052, jackY, zBack - 0.0035)
-    yellow.rotation.x = Math.PI / 2
-    group.add(yellow)
-
-    const white = new THREE.Mesh(coreGeoYellow, materials.keycap(0xd6d2c8))
-    white.name = 'monitor-jack-audio'
-    white.position.set(jackX[1] ?? -0.03, jackY, zBack - 0.0035)
-    white.rotation.x = Math.PI / 2
-    group.add(white)
-
-    // Volume traseiro, como nos monitores compostos da época.
-    const volumeGeo = knobGeometry(0.0058, 0.0072, 18)
-    this.ownedGeometries.push(volumeGeo)
-    const volume = new THREE.Mesh(volumeGeo, materials.keycap(0x2a2825))
-    volume.name = 'monitor-volume'
-    volume.position.set(0.006, jackY, zBack - 0.0016)
-    volume.rotation.x = -Math.PI / 2
-    volume.castShadow = true
-    group.add(volume)
-
-    const inletGeo = new THREE.BoxGeometry(0.024, 0.017, 0.009)
-    this.ownedGeometries.push(inletGeo)
-    const inlet = new THREE.Mesh(inletGeo, darkMat)
-    inlet.name = 'monitor-entrada-ac'
-    inlet.position.set(0.078, centreY - 0.02, zBack - 0.004)
-    inlet.castShadow = true
-    group.add(inlet)
-
-    return group
-  }
-
-  /**
-   * Cabo de força, em coordenadas do módulo (mesa em y = 0). Desce por trás,
-   * encosta no tampo e some **sob o pedestal** — nunca termina no ar e nunca
-   * invade o espaço dos outros módulos, que ficam todos à frente do monitor.
-   */
-  private buildPowerCord(materials: MaterialLibrary): THREE.Mesh {
-    const start = this.shellToModule(0.078, this.rearCentreY() - 0.02, -DIM.depth - 0.008)
-    const deskTouch = new THREE.Vector3(0.03, 0.0035, -0.276)
-    const hanging = catenary(start, deskTouch, 0.06, 32)
-    const curve = new THREE.CatmullRomCurve3([
-      ...hanging,
-      new THREE.Vector3(0.018, 0.003, -0.215),
-    ], false, 'centripetal')
-    const geometry = new THREE.TubeGeometry(curve, 40, 0.0024, 10, false)
-    this.ownedGeometries.push(geometry)
-    const cord = new THREE.Mesh(geometry, materials.rubber())
-    cord.name = 'monitor-cabo-ac'
-    cord.castShadow = true
-    cord.receiveShadow = true
-    return cord
-  }
-
-  /** Y central da traseira, no referencial H. */
-  private rearCentreY(): number {
-    return (shellTop(1) + shellBottom(1)) / 2
-  }
-
-  /** Converte um ponto do referencial H (gabinete inclinado) para o do módulo. */
-  private shellToModule(x: number, y: number, z: number): THREE.Vector3 {
-    const angle = THREE.MathUtils.degToRad(DIM.tiltDeg)
-    const qy = y + DIM.base.top + DIM.front.halfH - DIM.pivot.y
-    const qz = z - DIM.pivot.z
-    return new THREE.Vector3(
-      x,
-      DIM.pivot.y + qy * Math.cos(angle) - qz * Math.sin(angle),
-      DIM.pivot.z + qy * Math.sin(angle) + qz * Math.cos(angle),
-    )
-  }
-
-  // -------------------------------------------------------------------------
-  // Runtime
-  // -------------------------------------------------------------------------
-
-  public update(dt: number): boolean {
-    // Rampa de aquecimento: sobe devagar (o catodo leva ~1,5 s), cai rápido.
-    const tau = this.powerOn ? WARMUP.rise : WARMUP.fall
+  update(dt: number): boolean {
+    // Constante de tempo (s): o catodo leva ~1,5 s para aquecer e apaga rápido.
+    const tau = this.powerOn ? 1.45 : 0.16
     const target = this.powerOn ? 1 : 0
-    const k = 1 - Math.exp(-dt / tau)
-    this.warmth += (target - this.warmth) * k
+    this.warmth += (target - this.warmth) * (1 - Math.exp(-dt / tau))
     if (!this.powerOn && this.warmth < 0.0015) this.warmth = 0
+    this.uniforms.uWarmth.value = Math.pow(this.warmth, 1.35)
 
-    this.syncScanlineCount()
-    this.syncExposure()
+    // O `CrtProcessor` carimba na textura a altura da fonte e a cor média do quadro. A grade
+    // de varredura segue essa altura: com outra contagem ela bate contra as linhas de pixel
+    // da fonte e vira moiré.
+    const stamps: Record<string, unknown> = this.screenMesh?.material.map?.userData ?? {}
+    const { crtSourceHeight: lines, crtFrameAverage: average } = stamps
+    if (typeof lines === 'number') this.uniforms.uScanLines.value = clamp(lines, 96, 400)
+    this.driveScreenLight(average instanceof THREE.Color ? average : BLACK)
 
-    this.screenUniforms.uWarmth.value = Math.pow(clamp01(this.warmth), 1.35)
-
-    if (this.ledMaterial !== null) {
-      this.ledMaterial.emissiveIntensity = 16 * clamp01(this.warmth * 1.6)
-    }
-    if (this.ledLight !== null) {
-      this.ledLight.intensity = 0.02 * clamp01(this.warmth * 1.6)
-    }
     let rockerMoving = false
-    if (this.rocker !== null) {
+    if (this.chin !== null && this.renderer !== null) {
+      const { rocker, led, ledLight } = this.chin
+      const glow = clamp01(this.warmth * 1.6)
+      led.emissiveIntensity = 16 * glow
+      ledLight.intensity = 0.02 * glow
+
       // Basculante: a metade de cima afunda quando ligado.
       const goal = this.powerOn ? -0.16 : 0.16
-      this.rocker.rotation.x += (goal - this.rocker.rotation.x) * (1 - Math.exp(-dt / 0.05))
-      // Snap: a exponencial nunca chega; 1e-4 rad é sub-pixel em qualquer pose.
-      if (Math.abs(goal - this.rocker.rotation.x) < 1e-4) this.rocker.rotation.x = goal
-      else rockerMoving = true
+      rocker.rotation.x += (goal - rocker.rotation.x) * (1 - Math.exp(-dt / 0.05))
+      // A exponencial nunca chega; 1e-4 rad é sub-pixel em qualquer pose.
+      rockerMoving = Math.abs(goal - rocker.rotation.x) >= 1e-4
+      if (rockerMoving) this.renderer.shadowMap.needsUpdate = true
+      else rocker.rotation.x = goal
+
+      // A AgX multiplica pela exposição antes de tudo, então o shader que a inverte divide.
+      this.uniforms.uExposure.value = this.renderer.toneMappingExposure
     }
-    if (rockerMoving && this.renderer !== null) this.renderer.shadowMap.needsUpdate = true
 
-    if (!this.lightParked) this.parkScreenLight()
-    this.driveScreenLight()
-
-    // Ligado (ou drenando fósforo), a tela é um vídeo — dirty por contrato. Só
-    // desligado, frio e com o basculante assentado o módulo deixa o quadro dormir.
+    // Ligado (ou drenando fósforo), a tela é um vídeo. Só desligado, frio e com o basculante
+    // assentado o módulo deixa o quadro dormir.
     return this.powerOn || this.warmth > 0 || rockerMoving
   }
 
   /**
-   * A tela como fonte de luz de verdade (SPEC §6).
-   *
-   * A cor **e** a potência saem da média do quadro, que o `CrtProcessor` publica
-   * na `userData` da textura. Isso é o que a revisão cobrou: com uma cor de
-   * fósforo fixa, o queixo da moldura media vermelho acima de azul debaixo de um
-   * raster azul — o contrário do que qualquer foto mostra.
-   *
-   * O emissor é apontado **para baixo** (ver `parkScreenLight`), e isso também é
-   * física, não ajuste: a face é convexa, então o terço inferior do bulbo tem a
-   * normal inclinada para baixo e é ele quem ilumina o queixo, o lábio interno da
-   * moldura e a mesa logo à frente. Um emissor plano e estritamente frontal não
-   * entrega irradiância nenhuma numa superfície coplanar com ele — daí a medição
-   * da revisão de que o queixo estava mais vermelho que azul.
+   * A tela como fonte de luz de verdade (SPEC §6). A cor **e** a potência saem da média do
+   * quadro: com um fósforo de cor fixa, o queixo da moldura media vermelho acima de azul
+   * debaixo de um raster azul.
    */
-  private driveScreenLight(): void {
-    const average = this.readFrameAverage()
-    const warm = clamp01(this.warmth)
-    const power = Math.pow(warm, 1.6) * (0.55 + 0.75 * this.brightness)
-    // Normaliza pelo **canal máximo**, não pela luminância. Normalizar por
-    // luminância é o que um fotômetro faria, mas num campo azul do MSX a
-    // luminância é 0,15 contra 0,8 de azul: a cor sairia com o canal azul em 5,3
-    // e a moldura inteira lavava de azul-branco, mais clara que a luz principal.
-    // Com o máximo em 1 a matiz continua exata e o nível fica limitado.
-    const peak = Math.max(average.r, average.g, average.b)
-    if (peak > 1e-4) {
-      this.screenTint.setRGB(
-        average.r / peak,
-        average.g / peak,
-        average.b / peak,
-        THREE.LinearSRGBColorSpace,
-      )
-    } else {
-      this.screenTint.setRGB(0.42, 0.62, 1.0, THREE.LinearSRGBColorSpace)
-    }
+  private driveScreenLight({ r, g, b }: THREE.Color): void {
+    // Normaliza pelo **canal máximo**, não pela luminância: num campo azul do MSX ela é 0,15
+    // contra 0,8 de azul, o canal azul sairia em 5,3 e a moldura lavaria de azul-branco.
+    const peak = Math.max(r, g, b)
+    if (peak > 1e-4) this.screenTint.setRGB(r / peak, g / peak, b / peak)
+    else this.screenTint.setRGB(0.42, 0.62, 1.0)
+    const power = Math.pow(this.warmth, 1.6) * (0.55 + 0.75 * this.brightness)
     const emission = power * Math.min(1.25, peak * 1.35 + 0.05) * SCREEN_LIGHT_GAIN
-
-    try {
-      lightingModule.setScreenLight(emission, this.screenTint)
-    } catch {
-      // Sem rig de iluminação: a cena ainda funciona, só não há luz derramada.
-    }
+    lightingModule.setScreenLight(emission, this.screenTint)
   }
 
-  /** Média do quadro publicada pelo `CrtProcessor`, ou preto se não houver. */
-  private readFrameAverage(): Readonly<FrameAverage> {
-    const map = this.screenMaterial?.map
-    if (map === null || map === undefined) return ZERO_AVERAGE
-    const stamped: unknown = (map.userData as Record<string, unknown>)['crtFrameAverage']
-    if (typeof stamped !== 'object' || stamped === null) return ZERO_AVERAGE
-    const c = stamped as { r?: unknown; g?: unknown; b?: unknown }
-    if (typeof c.r !== 'number' || typeof c.g !== 'number' || typeof c.b !== 'number') {
-      return ZERO_AVERAGE
-    }
-    if (!Number.isFinite(c.r) || !Number.isFinite(c.g) || !Number.isFinite(c.b)) {
-      return ZERO_AVERAGE
-    }
-    // `driveScreenLight()` consumes this immediately and never retains it; reusing one
-    // private record removes a per-frame allocation without exposing mutable state.
-    this.frameAverageScratch.r = c.r
-    this.frameAverageScratch.g = c.g
-    this.frameAverageScratch.b = c.b
-    return this.frameAverageScratch
-  }
-
-  /**
-   * A inversão da AgX depende da exposição fotométrica da cena: AgX multiplica
-   * por `toneMappingExposure` antes de tudo, então o shader precisa dividir pelo
-   * mesmo número. Ler do renderer a cada frame mantém a tela correta se a
-   * exposição da cena mudar em tempo de execução.
-   */
-  private syncExposure(): void {
-    const renderer = this.renderer
-    if (renderer === null) return
-    const exposure = renderer.toneMappingExposure
-    if (Number.isFinite(exposure) && exposure > 0) {
-      this.screenUniforms.uExposure.value = exposure
-    }
-  }
-
-  /**
-   * Casa a grade de varredura com a resolução do sinal.
-   *
-   * O `CrtProcessor` carimba a altura da fonte em `texture.userData`; se o
-   * WebMSX (240 linhas) entrar no lugar do renderer procedural (192) no meio da
-   * sessão, a contagem tem de acompanhar, senão a linha desenhada aqui bate
-   * contra a linha de pixel da fonte e vira moiré. Sem o carimbo, mantemos as
-   * 240 do campo NTSC — o padrão de um monitor de época.
-   */
-  private syncScanlineCount(): void {
-    const map = this.screenMaterial?.map
-    if (map === null || map === undefined) return
-    const stamped: unknown = (map.userData as Record<string, unknown>)['crtSourceHeight']
-    if (typeof stamped !== 'number' || !Number.isFinite(stamped)) return
-    const lines = Math.min(400, Math.max(96, Math.round(stamped)))
-    if (this.screenUniforms.uScanLines.value !== lines) {
-      this.screenUniforms.uScanLines.value = lines
-    }
-  }
-
-  /** Ancora o emissor de área da `LightingRig` na face real do tubo. */
-  private parkScreenLight(): void {
-    const mesh = this.screenMesh
-    const group = this.group
-    if (mesh === null || group === null) return
-    group.updateMatrixWorld(true)
-
-    // A malha da tela tem origem no referencial H, não no centro do raster:
-    // a geometria foi transladada. O centro real é o ápice do fósforo.
-    const cx = 0
-    const cy = DIM.aperture.offsetY
-    const cz = phosphorZ(0, 0)
-    this.scratchPosition.set(cx, cy, cz + 0.02)
-    mesh.localToWorld(this.scratchPosition)
-    // Mira **abaixo** do eixo. A face do tubo é convexa: a metade de baixo do
-    // bulbo tem a normal virada para baixo, e é ela que ilumina o queixo, o
-    // lábio interno da moldura e a mesa à frente. Um emissor plano apontado no
-    // eixo não entrega irradiância a nada coplanar com ele, e o resultado
-    // medido era um queixo mais vermelho que azul debaixo de um raster azul.
-    const reach = 0.4
-    this.scratchTarget.set(cx, cy - reach * Math.tan(SCREEN_LIGHT_TILT), cz + reach)
-    mesh.localToWorld(this.scratchTarget)
-
-    try {
-      lightingModule.setScreenLightSize(DIM.raster.halfW * 2, DIM.raster.halfH * 2)
-      lightingModule.setScreenLightTransform(
-        { x: this.scratchPosition.x, y: this.scratchPosition.y, z: this.scratchPosition.z },
-        { x: this.scratchTarget.x, y: this.scratchTarget.y, z: this.scratchTarget.z },
-      )
-      // Os setters do rig são no-op silencioso enquanto ele não tiver construído
-      // as luzes — só damos o emissor por ancorado quando ele existe de fato,
-      // senão um rig que chega atrasado ficaria com a luz na origem para sempre.
-      this.lightParked = lightingModule.lights !== null
-    } catch {
-      this.lightParked = false
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // API pública
-  // -------------------------------------------------------------------------
-
-  public setPower(on: boolean): void {
+  /** Liga/desliga. O tubo aquece e esfria — nunca salta (SPEC §8). */
+  setPower(on: boolean): void {
     this.powerOn = on
   }
 
-  public togglePower(): boolean {
-    this.powerOn = !this.powerOn
-    return this.powerOn
+  /** Aponta a tela para outra textura (emulador real ou fallback procedural). */
+  setScreenTexture(texture: THREE.Texture): void {
+    if (this.screenMesh === null) return
+    this.screenMesh.material.map = texture
+    this.screenMesh.material.needsUpdate = true
   }
 
-  public setScreenTexture(texture: THREE.Texture): void {
-    if (texture.colorSpace === THREE.NoColorSpace) texture.colorSpace = THREE.SRGBColorSpace
-    const material = this.screenMaterial
-    if (material === null) return
-    material.map = texture
-    material.needsUpdate = true
-  }
-
-  public setBrightness(value: number): void {
+  /** 0..1. Gira o botão e muda o nível de preto do fósforo e a luz derramada na cena. */
+  setBrightness(value: number): void {
     this.brightness = clamp01(value)
     this.applyControlValues()
   }
 
-  public setContrast(value: number): void {
+  /** 0..1. Gira o botão e muda o contraste do fósforo. */
+  setContrast(value: number): void {
     this.contrast = clamp01(value)
     this.applyControlValues()
   }
 
-  /** Traduz as posições dos botões em rotação de malha e ganho de fósforo. */
+  /** Traduz as posições dos botões em rotação de malha e resposta do fósforo. */
   private applyControlValues(): void {
-    const sweep = THREE.MathUtils.degToRad(280)
-    if (this.knobBrightness !== null) {
-      this.knobBrightness.rotation.y = (this.brightness - 0.5) * sweep
+    if (this.chin !== null) {
+      const sweep = THREE.MathUtils.degToRad(280)
+      this.chin.brightness.rotation.y = (this.brightness - 0.5) * sweep
+      this.chin.contrast.rotation.y = (this.contrast - 0.5) * sweep
     }
-    if (this.knobContrast !== null) {
-      this.knobContrast.rotation.y = (this.contrast - 0.5) * sweep
-    }
-    // CONTRASTE = ganho de vídeo, em espaço de **sinal**. O ponto de repouso é
-    // 1,0 e não é arbitrário: com ganho 1 um campo de paleta sai da tela valendo
-    // exatamente o seu hex sRGB (ver `crtDisplay`), que é o que a SPEC §5 pede.
-    // A faixa vai de meio ganho a três vezes, que é o alcance de um botão de
-    // contraste de época.
-    this.screenUniforms.uContrast.value = 0.55 + 1.9 * (this.contrast * this.contrast)
-    // BRILHO = nível de preto. Faixa pequena e centrada em zero, porque é isso
-    // que o botão faz: no mínimo o preto some no vidro, no máximo o raster
-    // inteiro ganha aquele véu cinza de monitor mal ajustado.
-    this.screenUniforms.uBrightness.value = (this.brightness - 0.42) * 0.05
-  }
-
-  // -------------------------------------------------------------------------
-
-  public dispose(): void {
-    for (const mesh of this.ownedInstances) mesh.dispose()
-    this.ownedInstances.length = 0
-    for (const geometry of this.ownedGeometries) geometry.dispose()
-    this.ownedGeometries.length = 0
-    for (const material of this.ownedMaterials) material.dispose()
-    this.ownedMaterials.length = 0
-    for (const texture of this.ownedTextures) texture.dispose()
-    this.ownedTextures.length = 0
-
-    this.ledLight?.dispose()
-
-    this.group = null
-    this.screenMesh = null
-    this.glassMesh = null
-    this.screenMaterial = null
-    this.knobBrightness = null
-    this.knobContrast = null
-    this.rocker = null
-    this.ledMaterial = null
-    this.ledLight = null
-    this.renderer = null
-    this.lightParked = false
+    // CONTRASTE = ganho do **sinal** de vídeo, de meio ganho a duas vezes e meia. No repouso
+    // vale ~1, e com ganho 1 um campo de paleta sai da tela valendo o seu hex sRGB (SPEC §5).
+    this.uniforms.uContrast.value = 0.55 + 1.9 * (this.contrast * this.contrast)
+    // BRILHO = nível de preto, numa faixa pequena em torno de zero: no mínimo o preto some no
+    // vidro, no máximo o raster inteiro ganha o véu cinza de um monitor mal ajustado.
+    this.uniforms.uBrightness.value = (this.brightness - 0.42) * 0.05
   }
 }
 
-// ---------------------------------------------------------------------------
+/** Monitor avulso, sem cena: `tools/properties.mjs` mede nele a rampa de aquecimento. */
+export const createCrtMonitor = (): CrtMonitorModule => new CrtMonitorModule()
 
-/** Cria um monitor CRT novo. */
-export function createCrtMonitor(): CrtMonitorModule {
-  return new CrtMonitor()
-}
-
-/**
- * Instância padrão — é esta que o `main.ts` descobre e registra. Outros módulos
- * devem importar **esta** referência para falar com a tela.
- */
-export const crtMonitorModule: CrtMonitorModule = createCrtMonitor()
-
-export default createCrtMonitor
+/** A instância que o `main.ts` registra e com que os outros módulos falam. */
+export const crtMonitorModule = createCrtMonitor()

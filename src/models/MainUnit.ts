@@ -1,119 +1,92 @@
 /**
  * Main unit — Gradiente Expert XP-800 "CONSOLE MOD. C-1".
  *
- * The hero object: a low, wide, hi-fi-styled slab with a stepped two-tone front,
- * two cartridge bays behind spring-loaded dust covers, and a densely silkscreened
- * back panel. Dimensions and labels come from `docs/SPEC.md` §2; everything else
- * was measured off `reference/raw/CF3000_and_XP800.jpg` and
- * `reference/raw/Gradiente_expert_XP-800_back.jpg`.
+ * Dimensions and labels come from `docs/SPEC.md` §2; everything else was measured off
+ * `reference/raw/CF3000_and_XP800.jpg` and `reference/raw/Gradiente_expert_XP-800_back.jpg`.
  *
  * Construction rules that matter for the look:
- *  - Every outer vertical edge is a *real* 5.5 mm fillet, measured from the
- *    reference front elevation and produced by extruding a
- *    rounded-rectangle profile along Y (`extrudedBox`). No fillet is faked with a
- *    normal map — sharp unfilleted edges are the single biggest CG tell.
- *  - The upper shell overhangs the fascia by 3 mm, so the fascia lives in the
- *    shell's contact shadow. That thin dark line is a signature read of the object.
- *  - Silkscreen is a separate, slightly raised decal layer (SPEC §4), never baked
- *    into the substrate albedo.
- *  - Case plastic always comes from `ctx.materials`. Locally built materials are
- *    limited to decal layers, lenses and label stock, which the library does not
- *    cover.
+ *  - Every outer vertical edge is a *real* 5.5 mm fillet (`extrudedBox`), never a normal map:
+ *    sharp edges are the single biggest CG tell.
+ *  - The upper shell overhangs the fascia by 3 mm. The thin dark line of its contact shadow is
+ *    a signature read of the object.
+ *  - Silkscreen is a separate, slightly raised decal layer (SPEC §4), never baked into the
+ *    substrate albedo.
+ *  - Case plastic always comes from `ctx.materials`. Locally built materials are limited to
+ *    decal layers, lenses and label stock, which the library does not cover.
  */
 
 import * as THREE from 'three'
 
-import { yieldToMain } from '../core/cooperative'
 import {
   mergeGeometries,
   mergeVertices,
   toCreasedNormals,
 } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { PALETTE } from '../core/Materials'
+import { yieldToMain } from '../core/cooperative'
+import { derive, PALETTE, type MaterialLibrary } from '../core/Materials'
 import { catenary } from '../interaction/Physics'
-import { createRng, silkscreenDecalAsync, type DecalMaps } from '../textures/procedural'
-import type { InteractiveUserData, ModuleContext, SceneModule } from '../core/types'
-import {
-  circlePath,
-  planarUV as projectPlanarUV,
-  roundedRectHole as roundedRectPath,
-  roundedRectShape,
-} from './geom'
-
-// ---------------------------------------------------------------------------
-// Units
-// ---------------------------------------------------------------------------
-
-/** Millimetres → metres. Every literal below is written in mm for readability. */
-const mm = (v: number): number => v / 1000
+import { createRng, silkscreenDecal, type DecalDraw } from '../textures/procedural'
+import type { InteractiveUserData, ModuleContext, PowerState, SceneModule } from '../core/types'
+import { clamp01 } from '../core/util'
+import { circlePath, planarUV, roundedRectHole, roundedRectShape, roundRectPath } from './geom'
 
 // ---------------------------------------------------------------------------
 // Master dimensions (SPEC §2)
 // ---------------------------------------------------------------------------
 
+/** Millimetres → metres. Every literal below is written in mm for readability. */
+const mm = (v: number): number => v / 1000
+
 const BODY_W = mm(400)
 const BODY_D = mm(305)
-const FOOT_H = mm(6)
 
 /**
- * Fascia band, recalibrated from the original 34 mm estimate now recorded in SPEC §2.
- *
- * Measured off `CF3000_and_XP800.jpg`: the front elevation is dominated by the
- * black panel, with only a thin brown lid lip above it — the black band runs
- * ~68 % of the 92 mm height, not 37 %. Getting this ratio wrong is what makes a
- * render read as a generic 1980s AV component instead of specifically an XP-800,
- * so the photograph wins over the spec table here.
+ * Fascia band: in the front elevation of `CF3000_and_XP800.jpg` the black panel runs ~68 % of
+ * the 92 mm height under a thin brown lid lip. That ratio is what makes a render read as an
+ * XP-800 instead of a generic 1980s AV component.
  */
 const FASCIA_H = mm(61)
-/** The lid overhangs the black panel by this much. SPEC §2's "signature" shadow line. */
-const FASCIA_RECESS = mm(3)
 
 /**
- * Nominal upper-shell (lid) height before the rear rise is sheared in. The rise
- * drops the front lip by REAR_RISE / 2, so the *visible* front band is ~27 mm.
+ * Upper-shell (lid) height before the rear rise is sheared in. The rise drops the front lip by
+ * REAR_RISE / 2, so the *visible* front band is ~27 mm.
  */
 const SHELL_H = mm(31)
 
 /**
- * Rear rise. SPEC calls for ~1.5° across the 305 mm depth (≈8 mm). It is applied
- * as a shear pivoting about the shell's mid-depth, so the body reads 92 mm tall
- * overall: 88 mm at the front lip, 96 mm at the back.
+ * Rear rise: SPEC's ~1.5° across the 305 mm depth (≈8 mm), sheared about the shell's mid-depth
+ * so the body reads 92 mm tall overall: 88 mm at the front lip, 96 mm at the back.
  */
 const REAR_RISE = BODY_D * Math.tan((1.5 * Math.PI) / 180)
 
-const Y_BODY_BOTTOM = FOOT_H
+/** The body stands on 6 mm feet. */
+const Y_BODY_BOTTOM = mm(6)
 const Y_FASCIA_TOP = Y_BODY_BOTTOM + FASCIA_H
-const Y_SHELL_TOP_NOMINAL = Y_FASCIA_TOP + SHELL_H
 
 /**
- * Z planes, front positive. Four distinct depths across the front elevation —
- * that stepping is what produces the value ladder the reference photograph has
- * (mid-value lid → blown lip highlight → near-black panel):
+ * Z planes, front positive. The front elevation steps through four depths, which produces the
+ * value ladder of the reference photograph (mid-value lid → bright lip → near-black panel):
  *
  *   Z_SHELL_FRONT        lid, the frontmost plane
  *   Z_RAIL_FRONT         −0.5 mm  case rail + the plain right-hand block
- *   Z_FASCIA_FRONT       −3.0 mm  the black insert panel
+ *   Z_FASCIA_FRONT       −3.0 mm  the black insert panel, in the lid's shadow
  *   Z_CHASSIS_FRONT      −9.0 mm  chassis moulding the panel is set into
  *
- * The chassis has to clear the *deepest* front feature, not just the panel: the
- * cartridge recess floor lands at −5.5 mm and the POWER strip floor at −4.5 mm.
- * Leave the chassis too far forward and its brown front face shows through every
- * opening in the panel, which is exactly how a near-black cartridge bay ends up
- * rendering as light brown.
+ * The chassis has to clear the *deepest* front feature, not just the panel: the cartridge
+ * recess floor lands at −5.5 mm and the POWER strip floor at −4.5 mm. Any further forward and
+ * its brown face shows through every opening in the panel.
  */
 const Z_SHELL_FRONT = BODY_D / 2
 const Z_RAIL_FRONT = Z_SHELL_FRONT - mm(0.5)
-const Z_FASCIA_FRONT = Z_SHELL_FRONT - FASCIA_RECESS
+const Z_FASCIA_FRONT = Z_SHELL_FRONT - mm(3)
 const Z_CHASSIS_FRONT = Z_SHELL_FRONT - mm(9)
 const Z_BACK_OUTER = -BODY_D / 2
 const Z_PLATE_FACE = Z_BACK_OUTER + mm(2)
 const Z_BODY_BACK = Z_BACK_OUTER + mm(4)
 
 /**
- * Fillets. Non-uniform on purpose: a moulded ABS shell never carries one radius
- * on every edge, and "same bevel everywhere" is the fastest read that a form was
- * modelled rather than tooled. Vertical corners are generous, the horizontal lid
- * edges much tighter, the fascia lip tighter still.
+ * Fillets, non-uniform on purpose: a moulded ABS shell never carries one radius on every edge,
+ * and the same bevel everywhere reads as modelled rather than tooled.
  */
 const CORNER_R = mm(5.5)
 const LID_EDGE_BEVEL = mm(1.4)
@@ -121,88 +94,87 @@ const LIP_FILLET = mm(1)
 /** Side-wall draft, degrees. Mould release taper — the walls are not parallel. */
 const DRAFT_DEG = 1.2
 
-/** Back plate opening. */
+/** Back plate, and the top of the frame round it. */
 const PLATE_W = mm(394)
 const PLATE_H = mm(84)
 const Y_PLATE_TOP = mm(93)
+const Y_PLATE_MID = Y_PLATE_TOP - PLATE_H / 2
 const Y_FRAME_TOP = mm(102)
 
-// --- Front fascia layout, millimetres from the left edge / from the fascia top.
-// Every number is measured off `CF3000_and_XP800.jpg`; see FASCIA_H above.
+// --- Front fascia layout, in millimetres from the left edge and down from the fascia top.
+// Every number is measured off `CF3000_and_XP800.jpg`.
 
 /** The black insert panel stops here; the rest of the front is plain case moulding. */
 const PANEL_R_MM = 290
-/** Inset of the panel inside the case rail. */
-const PANEL_INSET = mm(1.6)
 
-/** Recessed cartridge zone, with the signature diagonal leading edge on its left. */
-const RECESS = {
-  xTop: 58,
-  xBottom: 86,
-  xRight: 286,
-  yTop: 13,
-  yBottom: 55,
-  depth: mm(2.5),
+/** The opening the insert fills: 1.6 mm inside the case rail, 1.2 mm below the lid. In metres. */
+const PANEL_OPENING = {
+  w: mm(PANEL_R_MM) - mm(1.6),
+  h: Y_FASCIA_TOP - mm(1.2) - (Y_BODY_BOTTOM + mm(1.6)),
+  cx: -BODY_W / 2 + (mm(1.6) + mm(PANEL_R_MM)) / 2,
+  cy: (Y_BODY_BOTTOM + mm(1.6) + (Y_FASCIA_TOP - mm(1.2))) / 2,
 } as const
 
-/** Cartridge bays inside the recess. */
+/** Adds the size and centre to a front-panel rectangle. */
+const rect = (r: { x0: number; x1: number; y0: number; y1: number }) => ({
+  ...r,
+  w: r.x1 - r.x0,
+  h: r.y1 - r.y0,
+  cx: (r.x0 + r.x1) / 2,
+  cy: (r.y0 + r.y1) / 2,
+})
+
+/** Recessed cartridge zone. Its left edge is the signature diagonal, `x0` → `x0Bottom`. */
+const RECESS = { ...rect({ x0: 58, x1: 286, y0: 13, y1: 55 }), x0Bottom: 86, depth: mm(2.5) }
+const Z_RECESS_FLOOR = Z_FASCIA_FRONT - RECESS.depth
+
+/** Cartridge bays inside the recess. The cover size already leaves out the parting gap. */
 const COVER_W = mm(106)
 const COVER_H = mm(29)
+const COVER_TOP_MM = 22
+const COVER_MID_MM = 36.5
 const BAY_A_X_MM = 62
 const BAY_B_X_MM = 176
-/** Fascia-local Y of the cover's top edge, in mm measured down from the fascia top. */
-const COVER_TOP_MM = 22
 /** Cover front face, in the hinge pivot's local frame (recess floor at z = 0). */
-const COVER_FACE_Z = mm(2.5) - mm(0.8)
+const COVER_FACE_Z = RECESS.depth - mm(0.8)
 
-/** Glossy recessed POWER strip. */
-const POWER_STRIP = { x0: 4, x1: 56, y0: 13, y1: 27, depth: mm(1.5) } as const
+/** Glossy recessed POWER strip. Its floor is at `z`. */
+const POWER_STRIP = { ...rect({ x0: 4, x1: 56, y0: 13, y1: 27 }), z: Z_FASCIA_FRONT - mm(1.5) }
 
-/** Ten pushbuttons, 2 rows × 5 columns, in a shallow bezel. */
+/** Ten pushbuttons, 2 rows × 5 columns, in a shallow bezel whose floor is at `z`. */
 const BUTTONS = {
-  bezel: { x0: 8, x1: 42, y0: 32, y1: 52 },
+  bezel: { ...rect({ x0: 8, x1: 42, y0: 32, y1: 52 }), z: Z_FASCIA_FRONT - mm(0.9) },
   x0: 10.6,
   pitch: 5.6,
   capW: 4.5,
   capH: 2.5,
   rowY: [39.4, 46.2],
-  proud: mm(0.8),
-} as const
-
-/**
- * UV scale for the case grain: one texture tile every 10 mm of surface.
- *
- * The pebble field's coarse Worley cell is ~18 px of a 1024² map, so a 10 mm tile
- * puts the grain cell at **0.176 mm** — inside the 0.10–0.40 mm band real
- * Mold-Tech tooling grain occupies. The previous 0.4 m tile put it at 2.0 mm,
- * which is why every plastic surface read as pebbled vinyl rather than ABS.
- */
-const GRAIN_TILE = 0.01
+}
 
 /** UV scale: planar projection unit for the case geometry. */
 const UV_SCALE = 0.4
 
 /**
- * Back-plate paint albedo. Warm khaki-silver, NOT a cool grey.
+ * Case grain repeat: one texture tile every 10 mm of surface. The pebble field's coarse Worley
+ * cell is ~18 px of a 1024² map, so the grain cell lands at **0.176 mm**, inside the
+ * 0.10–0.40 mm band of real Mold-Tech tooling grain. Ten times coarser reads as pebbled vinyl.
+ */
+const GRAIN_REPEAT = UV_SCALE / 0.01
+
+/**
+ * Back-plate paint albedo. Warm khaki-silver, NOT a cool grey: the reference plate samples
+ * srgb(178,179,161) lit / srgb(140,143,122) shaded, hue ≈ 65°. The rim strip is the only strong
+ * source reaching this face and drifts a neutral albedo cool, so the value is biased warm to
+ * land the *rendered* pixel on R ≥ G > B with B/R ≈ 0.89.
  *
- * The reference plate samples srgb(178,179,161) lit / srgb(140,143,122) shaded —
- * R ≈ G with B suppressed ~12 %, hue ≈ 65°. The rim strip is the only strong
- * source reaching this face, so a neutral albedo drifts cool here; the value is
- * biased warm to land the *rendered* pixel on R ≥ G > B with B/R ≈ 0.89 —
- * verified by sampling the render, not the swatch.
- *
- * Luminance is the part that matters for legibility. The r2 value (0xd0ceb4,
- * 0.62 linear) was a bright-paint fudge that compensated for the dim rear light,
- * and it cost the whole panel: silkscreen ink tops out near 0.8 linear, so a
- * 0.62 plate leaves the legends at 1.05× the background — measured p95 113 over
- * a plate median of 107, which is *invisible*. The reference plate is a real
- * mid-grey paint (0.40 linear against near-white ink, ~1.7× on the photo), so
- * the albedo drops to that and the contrast comes back. Hue ratios unchanged.
+ * Its luminance carries the legends. Silkscreen ink tops out near 0.8 linear, so a bright paint
+ * (0.62 linear) left them at 1.05× the background, *invisible*. The real plate is a mid-grey,
+ * 0.40 linear, which gives the ~1.7× of the photograph.
  */
 const PLATE_ALBEDO = 0xaba995
 
 // ---------------------------------------------------------------------------
-// Coordinate helpers
+// Coordinate, geometry and mesh helpers
 // ---------------------------------------------------------------------------
 
 /** Front-face X from a millimetre offset measured left→right as photographed. */
@@ -214,69 +186,64 @@ const bx = (v: number): number => PLATE_W / 2 - mm(v)
 /** Back-plate Y, millimetres down from the plate's top edge. */
 const by = (v: number): number => Y_PLATE_TOP - mm(v)
 
-// ---------------------------------------------------------------------------
-// Geometry helpers
-// ---------------------------------------------------------------------------
-
-const planarUV = (input: THREE.BufferGeometry, scale = UV_SCALE): THREE.BufferGeometry =>
-  projectPlanarUV(input, scale)
-
-/** Normalise any primitive into the merge-compatible shape (non-indexed, planar UVs). */
+/** Normalises any primitive into the merge-compatible shape: non-indexed, planar UVs. */
 function prep(geo: THREE.BufferGeometry, scale = UV_SCALE): THREE.BufferGeometry {
   const out = planarUV(geo, scale)
-  for (const name of Object.keys(out.attributes)) {
-    if (name !== 'position' && name !== 'normal' && name !== 'uv') out.deleteAttribute(name)
-  }
   out.clearGroups()
   return out
 }
 
-interface ExtrudedBoxOptions {
-  /** Radius of the four vertical fillets. */
-  readonly cornerRadius: number
-  /** Chamfer/round applied to the top and bottom horizontal edges. */
-  readonly edgeBevel: number
-  readonly curveSegments?: number
+interface ExtrudeOptions {
+  readonly depth: number
+  /** Round on both rims. Square-cut unless given. */
+  readonly bevel?: number
   readonly bevelSegments?: number
-  /** Crease angle for normal smoothing, degrees. */
-  readonly creaseDeg?: number
+  readonly curveSegments: number
+}
+
+function extrude(shape: THREE.Shape, o: ExtrudeOptions): THREE.BufferGeometry {
+  const bevel = o.bevel ?? 0
+  return new THREE.ExtrudeGeometry(shape, {
+    depth: o.depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: o.bevelSegments ?? 2,
+    curveSegments: o.curveSegments,
+  })
+}
+
+/** Welds an extrusion, smooths the normals of edges flatter than `creaseDeg`, projects UVs. */
+function finish(geo: THREE.BufferGeometry, creaseDeg: number): THREE.BufferGeometry {
+  geo.deleteAttribute('normal')
+  geo.deleteAttribute('uv')
+  return prep(toCreasedNormals(mergeVertices(geo, 1e-6), THREE.MathUtils.degToRad(creaseDeg)))
+}
+
+/** A finished extrusion of an upright profile, from `z` towards +Z. */
+function extrudeZ(
+  shape: THREE.Shape,
+  z: number,
+  creaseDeg: number,
+  o: ExtrudeOptions,
+): THREE.BufferGeometry {
+  const geo = extrude(shape, o)
+  geo.translate(0, 0, z)
+  return finish(geo, creaseDeg)
 }
 
 /**
- * A box whose four vertical edges carry a true radius. Built by extruding a
- * rounded-rectangle profile (in XZ) along Y, with a bevel closing the top and
- * bottom. Result is centred on the origin, `w × h × d`.
- *
- * three.js ships `RoundedBoxGeometry`, but it rounds every edge with one radius
- * and gives no control over the profile density, which is exactly what a case
- * moulding needs. Hence this helper.
+ * A full-width case moulding, `BODY_W × h × d` centred on the origin: a rounded-rectangle profile
+ * (in XZ) extruded along Y, with a bevel closing the top and bottom. `RoundedBoxGeometry` rounds
+ * every edge with one radius, which is exactly what a case moulding does not have.
  */
-function extrudedBox(
-  w: number,
-  h: number,
-  d: number,
-  opts: ExtrudedBoxOptions,
-): THREE.BufferGeometry {
-  const bevel = Math.min(opts.edgeBevel, h / 2 - 1e-5)
-  const shape = roundedRectShape(w - 2 * bevel, d - 2 * bevel, Math.max(opts.cornerRadius - bevel, 1e-4))
-  let geo: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: h - 2 * bevel,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: 0,
-    bevelSegments: opts.bevelSegments ?? 3,
-    curveSegments: opts.curveSegments ?? 6,
-    steps: 1,
-  })
+function extrudedBox(h: number, d: number, bevel: number, bevelSegments: number): THREE.BufferGeometry {
+  const shape = roundedRectShape(BODY_W - 2 * bevel, d - 2 * bevel, CORNER_R - bevel)
+  const geo = extrude(shape, { depth: h - 2 * bevel, bevel, bevelSegments, curveSegments: 9 })
   // Shape plane (XY, extruded +Z) → world (XZ profile, extruded +Y).
   geo.rotateX(-Math.PI / 2)
   geo.translate(0, bevel - h / 2, 0)
-  geo.deleteAttribute('normal')
-  geo.deleteAttribute('uv')
-  geo = mergeVertices(geo, 1e-6)
-  geo = toCreasedNormals(geo, THREE.MathUtils.degToRad(opts.creaseDeg ?? 46))
-  return prep(geo)
+  return finish(geo, 46)
 }
 
 /** Axis-aligned box positioned by its centre. */
@@ -286,152 +253,22 @@ function boxAt(w: number, h: number, d: number, x: number, y: number, z: number)
   return prep(g)
 }
 
-/** Cylinder lying along Z (i.e. sticking out of a vertical panel). */
-function cylZ(
-  rTop: number,
-  rBottom: number,
-  len: number,
-  x: number,
-  y: number,
-  zFace: number,
-  segments = 24,
-): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, len, segments, 1, false)
-  g.rotateX(Math.PI / 2)
-  // `zFace` is the outward (−Z) face of the port; grow inward from there.
-  g.translate(x, y, zFace + len / 2)
-  return prep(g)
+function makeMesh<M extends THREE.Material>(
+  name: string,
+  geometry: THREE.BufferGeometry,
+  material: M,
+  shadows: 'none' | 'cast' | 'receive' | 'both',
+): THREE.Mesh<THREE.BufferGeometry, M> {
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.name = name
+  mesh.castShadow = shadows === 'cast' || shadows === 'both'
+  mesh.receiveShadow = shadows === 'receive' || shadows === 'both'
+  return mesh
 }
 
-/** Disc facing −Z, used for recessed connector faces and pin fields. */
-function discZ(r: number, x: number, y: number, z: number, segments = 24): THREE.BufferGeometry {
-  const g = new THREE.CircleGeometry(r, segments)
-  g.rotateY(Math.PI)
-  g.translate(x, y, z)
-  return prep(g)
-}
-
-/**
- * Turns a surface inside out: winding is reversed *and* normals are negated, so
- * the result shades correctly when you are looking at what used to be its back.
- * This is what makes a bore read as a hole rather than as a peg.
- */
-function invert(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  const g = geo.index === null ? geo : geo.toNonIndexed()
-  const pos = g.getAttribute('position')
-  const nor = g.getAttribute('normal')
-  for (let i = 0; i < pos.count; i += 3) {
-    const bx1 = pos.getX(i + 1)
-    const by1 = pos.getY(i + 1)
-    const bz1 = pos.getZ(i + 1)
-    pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2))
-    pos.setXYZ(i + 2, bx1, by1, bz1)
-    if (nor !== undefined) {
-      const nx1 = nor.getX(i + 1)
-      const ny1 = nor.getY(i + 1)
-      const nz1 = nor.getZ(i + 1)
-      nor.setXYZ(i + 1, nor.getX(i + 2), nor.getY(i + 2), nor.getZ(i + 2))
-      nor.setXYZ(i + 2, nx1, ny1, nz1)
-    }
-  }
-  if (nor !== undefined) {
-    for (let i = 0; i < nor.count; i++) {
-      nor.setXYZ(i, -nor.getX(i), -nor.getY(i), -nor.getZ(i))
-    }
-    nor.needsUpdate = true
-  }
-  pos.needsUpdate = true
-  return g
-}
-
-/**
- * Inward-facing cylindrical wall — the side of a drilled hole. `zFace` is the
- * mouth; the bore runs `len` further into the panel (towards +Z).
- */
-function boreZ(
-  r: number,
-  len: number,
-  x: number,
-  y: number,
-  zFace: number,
-  segments = 20,
-): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(r, r, len, segments, 1, true)
-  g.rotateX(Math.PI / 2)
-  g.translate(x, y, zFace + len / 2)
-  return prep(invert(g))
-}
-
-/**
- * Open-ended cylinder along Z — a tube wall with no end caps.
- *
- * `cylZ` is capped, and a cap on a connector flange sits flat across the mouth
- * and hides everything inside it. That is precisely how the first rebuild of the
- * DIN sockets ended up back at "featureless black disc" despite having a bore, a
- * shield ring, an insulator and thirteen pin sockets modelled behind it.
- */
-function tubeZ(
-  rFar: number,
-  rNear: number,
-  len: number,
-  x: number,
-  y: number,
-  zFace: number,
-  segments = 24,
-): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rFar, rNear, len, segments, 1, true)
-  g.rotateX(Math.PI / 2)
-  g.translate(x, y, zFace + len / 2)
-  return prep(g)
-}
-
-/**
- * The two long walls of a punched louvre, lined in cavity black.
- *
- * The plate's own extrusion walls carry the *painted plate* material, so under a
- * grazing key they render brighter than the plate face and every slot reads as a
- * bright-edged groove instead of a hole — the "flat dark bars with a single bright
- * left wall" the review measured. Real louvres are the darkest thing on the panel:
- * their walls see almost no sky. Two 0.16 mm blades set just inside the bore fix
- * the value without touching the plate's own tooling.
- */
-function slotWalls(
-  w: number,
-  h: number,
-  depth: number,
-  x: number,
-  y: number,
-  zFace: number,
-): THREE.BufferGeometry[] {
-  const t = mm(0.16)
-  const z = zFace + depth / 2
-  return [
-    boxAt(t, h, depth, x - w / 2 + t / 2, y, z),
-    boxAt(t, h, depth, x + w / 2 - t / 2, y, z),
-    boxAt(w, t, depth, x, y + h / 2 - t / 2, z),
-  ]
-}
-
-/** Flat annulus facing −Z: connector flanges, washers, chassis-nut rings. */
-function ringZ(
-  rInner: number,
-  rOuter: number,
-  x: number,
-  y: number,
-  z: number,
-  segments = 24,
-): THREE.BufferGeometry {
-  const g = new THREE.RingGeometry(rInner, rOuter, segments)
-  g.rotateY(Math.PI)
-  g.translate(x, y, z)
-  return prep(g)
-}
-
-function mergeAll(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeometry | null {
-  if (parts.length === 0) return null
-  const merged = mergeGeometries(parts as THREE.BufferGeometry[], false)
-  for (const p of parts) p.dispose()
-  return merged
+/** Makes `object` a part the visitor can point at. */
+function tag(object: THREE.Object3D, data: InteractiveUserData): void {
+  Object.assign(object.userData, data)
 }
 
 // ---------------------------------------------------------------------------
@@ -440,22 +277,48 @@ function mergeAll(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeometry 
 
 const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif'
 
-interface TextOptions {
-  readonly size: number
-  readonly weight?: string
-  /** Extra letter spacing, in pixels. Gradiente's silkscreen is widely tracked. */
-  readonly tracking?: number
-  readonly align?: 'left' | 'center' | 'right'
-  /** Horizontal squeeze; < 1 gives the condensed grotesk of the real panel. */
-  readonly condense?: number
-  readonly color?: string
-  readonly italic?: boolean
+type Points = readonly (readonly [number, number])[]
+
+/** Starts a path of separate open polylines, their points in units of `s` pixels. */
+function trace(ctx: CanvasRenderingContext2D, s: number, ...lines: readonly Points[]): void {
+  ctx.beginPath()
+  for (const line of lines) {
+    line.forEach(([x, y], i) => {
+      if (i === 0) ctx.moveTo(x * s, y * s)
+      else ctx.lineTo(x * s, y * s)
+    })
+  }
 }
 
+/** `steps + 1` points about `(cx, cy)`; `at` maps 0–1 to an angle and a radius. */
+function polar(
+  cx: number,
+  cy: number,
+  steps: number,
+  at: (t: number) => readonly [angle: number, radius: number],
+): Points {
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const [angle, radius] = at(i / steps)
+    return [cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius] as const
+  })
+}
+
+interface TextOptions {
+  readonly size: number
+  readonly weight: string
+  /** Extra letter spacing. Gradiente's silkscreen is widely tracked. */
+  readonly tracking?: number
+  /** Left unless given. */
+  readonly align?: 'center' | 'right'
+  /** Horizontal squeeze; < 1 gives the condensed grotesk of the real panel. */
+  readonly condense?: number
+}
+
+/** Selects the font and returns the width `drawText` will take. */
 function measureText(ctx: CanvasRenderingContext2D, str: string, o: TextOptions): number {
   const condense = o.condense ?? 1
   const tracking = o.tracking ?? 0
-  ctx.font = `${o.italic === true ? 'italic ' : ''}${o.weight ?? 'normal'} ${o.size}px ${SANS}`
+  ctx.font = `${o.weight} ${o.size}px ${SANS}`
   let total = 0
   for (const ch of str) total += ctx.measureText(ch).width * condense + tracking
   return total - tracking
@@ -472,11 +335,7 @@ function drawText(
   const condense = o.condense ?? 1
   const tracking = o.tracking ?? 0
   const width = measureText(ctx, str, o)
-  const align = o.align ?? 'left'
-  let cursor = align === 'center' ? x - width / 2 : align === 'right' ? x - width : x
-  const previous = ctx.fillStyle
-  if (o.color !== undefined) ctx.fillStyle = o.color
-  ctx.font = `${o.italic === true ? 'italic ' : ''}${o.weight ?? 'normal'} ${o.size}px ${SANS}`
+  let cursor = o.align === 'center' ? x - width / 2 : o.align === 'right' ? x - width : x
   for (const ch of str) {
     const w = ctx.measureText(ch).width
     ctx.save()
@@ -486,128 +345,88 @@ function drawText(
     ctx.restore()
     cursor += w * condense + tracking
   }
-  ctx.fillStyle = previous
   return width
 }
 
-/** Rounded-rectangle path. Hand-rolled: `ctx.roundRect` is not universally typed. */
-function rrPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const radius = Math.min(r, w / 2, h / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + radius, y)
-  ctx.lineTo(x + w - radius, y)
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius)
-  ctx.lineTo(x + w, y + h - radius)
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h)
-  ctx.lineTo(x + radius, y + h)
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius)
-  ctx.lineTo(x, y + radius)
-  ctx.quadraticCurveTo(x, y, x + radius, y)
-  ctx.closePath()
-}
-
-interface GroupBoxOptions {
+/** A labelled outline on the back plate, in plate millimetres. */
+interface GroupBox {
   readonly x: number
   readonly y: number
   readonly w: number
   readonly h: number
-  readonly radius: number
-  readonly lineWidth: number
   readonly label: readonly string[]
-  readonly labelSize: number
-  /** Where the label interrupts the outline, in px from `x`. */
+  /** Where the label interrupts the outline, from `x`. */
   readonly labelX: number
-  /** Which edge the label sits on. */
-  readonly edge?: 'top' | 'bottom'
-  readonly tracking?: number
-  readonly condense?: number
-  /** Gradiente's panel legends are a bold condensed grotesk, never book weight. */
-  readonly weight?: string
+  readonly labelSize?: number
+  /** Which edge the label sits on: the top one unless given. */
+  readonly edge?: 'bottom'
 }
 
 /**
- * The panel's characteristic group outline: a rounded rectangle whose top (or
- * bottom) rule is interrupted by its legend. Drawn by stroking the full outline
- * and punching the legend's footprint back out, which keeps the joins clean.
+ * The panel's characteristic group outline: a rounded rectangle whose rule is interrupted by
+ * its legend. The full outline is stroked and the legend's footprint punched back out, which
+ * keeps the joins clean. `s` is pixels per millimetre.
  */
-function groupBox(ctx: CanvasRenderingContext2D, o: GroupBoxOptions): void {
-  const edge = o.edge ?? 'top'
-  const lineY = edge === 'top' ? o.y : o.y + o.h
-  ctx.save()
-  ctx.lineWidth = o.lineWidth
-  rrPath(ctx, o.x, o.y, o.w, o.h, o.radius)
-  ctx.stroke()
-
-  const opts: TextOptions = {
-    size: o.labelSize,
-    weight: o.weight ?? '700',
-    tracking: o.tracking ?? o.labelSize * 0.07,
-    condense: o.condense ?? 0.9,
-  }
-  let widest = 0
-  for (const line of o.label) widest = Math.max(widest, measureText(ctx, line, opts))
-
-  const pad = o.labelSize * 0.34
-  const blockH = o.labelSize * 1.18 * o.label.length
+function groupBox(ctx: CanvasRenderingContext2D, s: number, o: GroupBox): void {
+  const x = o.x * s
+  const y = o.y * s
+  const size = (o.labelSize ?? 3.2) * s
+  // Gradiente's panel legends are a bold condensed grotesk, never book weight.
+  const legend: TextOptions = { size, weight: '700', tracking: size * 0.07, condense: 0.9 }
+  const blockH = size * 1.18 * o.label.length
   // Top legends hang above their rule; bottom legends drop below it.
-  const top = edge === 'top' ? lineY - blockH + o.labelSize * 0.28 : lineY - o.labelSize * 0.24
+  const top = o.edge === 'bottom' ? y + o.h * s - size * 0.24 : y - blockH + size * 0.28
+
+  ctx.save()
+  roundRectPath(ctx, x, y, o.w * s, o.h * s, 1.4 * s)
+  ctx.stroke()
+  const widest = Math.max(...o.label.map((line) => measureText(ctx, line, legend)))
+  const pad = size * 0.34
   ctx.globalCompositeOperation = 'destination-out'
   ctx.fillStyle = '#000'
-  ctx.fillRect(o.x + o.labelX - pad, top - o.labelSize * 0.2, widest + pad * 2, blockH + o.labelSize * 0.3)
+  ctx.fillRect(x + o.labelX * s - pad, top - size * 0.2, widest + pad * 2, blockH + size * 0.3)
   ctx.restore()
 
-  ctx.save()
-  for (let i = 0; i < o.label.length; i++) {
-    const line = o.label[i]
-    if (line === undefined) continue
-    drawText(ctx, line, o.x + o.labelX, top + o.labelSize * (i + 0.82) * 1.18 - o.labelSize * 0.18, opts)
-  }
-  ctx.restore()
+  o.label.forEach((line, i) => {
+    drawText(ctx, line, x + o.labelX * s, top + size * (i + 0.82) * 1.18 - size * 0.18, legend)
+  })
 }
 
-/** Text laid along an arc — the FINAL INSPECTION seal. */
+/** Bold text along an arc: over the top of the circle, or upright along its bottom (`flip`). */
 function arcText(
   ctx: CanvasRenderingContext2D,
   str: string,
   cx: number,
   cy: number,
   radius: number,
-  centreAngle: number,
   size: number,
   flip: boolean,
 ): void {
+  const dir = flip ? -1 : 1
+  const advance = (ch: string): number => ctx.measureText(ch).width + size * 0.1
   ctx.save()
   ctx.font = `bold ${size}px ${SANS}`
   ctx.textAlign = 'center'
   let total = 0
-  for (const ch of str) total += ctx.measureText(ch).width + size * 0.1
-  const span = total / radius
-  let angle = centreAngle - (flip ? -span / 2 : span / 2)
+  for (const ch of str) total += advance(ch)
+  let angle = (-dir * Math.PI) / 2 - (dir * (total / radius)) / 2
   for (const ch of str) {
-    const w = ctx.measureText(ch).width + size * 0.1
-    const step = w / radius
-    angle += flip ? -step / 2 : step / 2
+    const halfStep = (dir * (advance(ch) / radius)) / 2
+    angle += halfStep
     ctx.save()
     ctx.translate(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius)
-    ctx.rotate(angle + (flip ? -Math.PI / 2 : Math.PI / 2))
+    ctx.rotate(angle + (dir * Math.PI) / 2)
     ctx.fillText(ch, 0, 0)
     ctx.restore()
-    angle += flip ? -step / 2 : step / 2
+    angle += halfStep
   }
   ctx.restore()
 }
 
 /**
- * The `⊚gradiente` badge: a ring enclosing a two-turn spiral, then the wordmark
- * in a heavy geometric lowercase (`reference/raw/Gradiente_Logo_Detail.jpg`).
- * Drawn from `x` at cap-height `size`; returns the total width.
+ * The `⊚gradiente` badge: a solid roundel with a dark eye, then the wordmark in a heavy
+ * geometric lowercase (`reference/raw/Gradiente_Logo_Detail.jpg`). Drawn from `x` at
+ * cap-height `size`; returns the total width.
  */
 function gradienteBadge(
   ctx: CanvasRenderingContext2D,
@@ -619,29 +438,16 @@ function gradienteBadge(
   const cy = baseline - size * 0.36
   const cx = x + r
   ctx.save()
-  // Three heavy concentric arcs, not a hairline spiral: on the real badge the
-  // mark reads as a *solid* roundel with a dark eye, and a thin crescent renders
-  // as a plain lower-case "c" at silkscreen size.
   ctx.beginPath()
   ctx.arc(cx, cy, r, 0, Math.PI * 2)
   ctx.fill()
+  // A thin spiral cut leaves three fat rings joined into one stroke, as in the photograph.
+  // Drawing the spiral itself instead reads as a lower-case "c" at silkscreen size.
   ctx.globalCompositeOperation = 'destination-out'
   ctx.lineCap = 'butt'
   ctx.lineJoin = 'round'
-  // Two thin cuts leave three fat rings; the gap rotates so the rings connect
-  // into one continuous stroke, exactly as in Gradiente_Logo_Detail.jpg.
   ctx.lineWidth = Math.max(1, r * 0.14)
-  ctx.beginPath()
-  const steps = 72
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps
-    const a = -Math.PI * 0.42 + t * 2.1 * Math.PI * 2
-    const rr = r * (0.86 - 0.54 * t)
-    const px = cx + Math.cos(a) * rr
-    const py = cy + Math.sin(a) * rr
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
+  trace(ctx, 1, polar(cx, cy, 72, (t) => [-Math.PI * 0.42 + t * 2.1 * Math.PI * 2, r * (0.86 - 0.54 * t)]))
   ctx.stroke()
   // The dark eye at the centre.
   ctx.beginPath()
@@ -649,103 +455,49 @@ function gradienteBadge(
   ctx.fill()
   ctx.restore()
 
-  // Reference: the wordmark starts almost against the roundel — a tenth of the
-  // cap height, not the quarter-em a naive layout gives.
-  const wordX = x + r * 2 + size * 0.1
-  const w = drawText(ctx, 'gradiente', wordX, baseline, {
-    size: size * 1.16,
-    weight: 'bold',
-    tracking: -size * 0.035,
-    condense: 0.9,
+  // Reference: the wordmark starts a tenth of the cap height after the roundel.
+  const gap = size * 0.1
+  const wordmark = drawText(ctx, 'gradiente', x + r * 2 + gap, baseline, {
+    size: size * 1.16, weight: 'bold', tracking: -size * 0.035, condense: 0.9,
   })
-  return r * 2 + size * 0.1 + w
+  return r * 2 + gap + wordmark
 }
 
+/** Strokes of the MSX logotype in a unit box: x right, y down from the cap line. */
+const MSX_GLYPHS: readonly { readonly path: Points; readonly advance: number }[] = [
+  // M — two peaks, drawn bottom-left → up → down → up → down.
+  { path: [[0, 1], [0.3, 0.06], [0.6, 1], [0.9, 0.06], [1.2, 1]], advance: 1.34 },
+  // S — angular: flat top bar, long diagonal, flat bottom bar.
+  { path: [[0.94, 0.08], [0.1, 0.08], [0.78, 0.92], [-0.04, 0.92]], advance: 1.06 },
+  // X — two strokes that genuinely cross, so neither gets a mitre at the join.
+  { path: [[0, 0.06], [0.92, 1]], advance: 0 },
+  { path: [[0.92, 0.06], [0, 1]], advance: 0.92 },
+]
+
 /**
- * The MSX logotype, drawn as vector paths.
- *
- * It is *not* a font: the mark is built from heavy angular chevrons — an M as
- * two peaks, an angular S, and an X of two crossed strokes — with mitred joins
- * and a slight forward slant. Substituting a bold italic sans is the single most
- * obvious tell on the cartridge covers, and no installed face is close enough.
- *
- * `cx`/`baseline` position the mark; `size` is its cap height.
+ * The MSX logotype. It is *not* a font but heavy angular chevrons with mitred joins and a
+ * slight forward slant; no installed face is close enough, and a bold italic sans is the most
+ * obvious tell on the covers. `cx`/`baseline` position the mark; `size` is its cap height.
  */
-function msxLogotype(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  baseline: number,
-  size: number,
-  colour: string,
-): void {
-  const stroke = size * 0.26
+function msxLogotype(ctx: CanvasRenderingContext2D, cx: number, baseline: number, size: number): void {
   const slant = 0.16
-  // Glyph outlines in a unit box: x right, y down from the cap line.
-  interface Glyph {
-    readonly path: readonly (readonly [number, number])[]
-    /** Pen movement after this stroke, in cap heights. */
-    readonly advance: number
-  }
-  const glyphs: readonly Glyph[] = [
-    // M — two peaks, drawn bottom-left → up → down → up → down.
-    {
-      path: [
-        [0, 1],
-        [0.3, 0.06],
-        [0.6, 1],
-        [0.9, 0.06],
-        [1.2, 1],
-      ],
-      advance: 1.34,
-    },
-    // S — angular: flat top bar, long diagonal, flat bottom bar.
-    {
-      path: [
-        [0.94, 0.08],
-        [0.1, 0.08],
-        [0.78, 0.92],
-        [-0.04, 0.92],
-      ],
-      advance: 1.06,
-    },
-    // X — two strokes that genuinely cross, so neither gets a mitre at the join.
-    {
-      path: [
-        [0, 0.06],
-        [0.92, 1],
-      ],
-      advance: 0,
-    },
-    {
-      path: [
-        [0.92, 0.06],
-        [0, 1],
-      ],
-      advance: 0.92,
-    },
-  ]
+  const width = MSX_GLYPHS.reduce((sum, glyph) => sum + glyph.advance, 0)
+  const left = cx - (width * size) / 2
   ctx.save()
-  ctx.strokeStyle = colour
-  ctx.lineWidth = stroke
+  ctx.strokeStyle = 'rgba(96,93,88,0.85)'
+  ctx.lineWidth = size * 0.26
   ctx.lineJoin = 'miter'
   ctx.lineCap = 'butt'
   ctx.miterLimit = 6
-
-  let totalUnits = 0
-  for (const g of glyphs) totalUnits += g.advance
-  const left = cx - (totalUnits * size) / 2
   let pen = 0
-  for (const glyph of glyphs) {
-    ctx.beginPath()
-    glyph.path.forEach(([gx, gy], k) => {
-      // +y is down from the cap line; the slant leans the top of the mark right.
-      const px = left + (pen + gx + (1 - gy) * slant) * size
-      const py = baseline - size + gy * size
-      if (k === 0) ctx.moveTo(px, py)
-      else ctx.lineTo(px, py)
-    })
+  for (const { path, advance } of MSX_GLYPHS) {
+    // The slant leans the top of the mark right.
+    const points = path.map(
+      ([x, y]) => [left + (pen + x + (1 - y) * slant) * size, baseline - size + y * size] as const,
+    )
+    trace(ctx, 1, points)
     ctx.stroke()
-    pen += glyph.advance
+    pen += advance
   }
   ctx.restore()
 }
@@ -776,32 +528,18 @@ function dustBlob(
 // Decal artwork — front
 // ---------------------------------------------------------------------------
 
-/** Canvas resolutions. Aspect always matches the physical face, so type never stretches. */
-const FASCIA_DECAL_PX = { w: 2560, h: 390 } as const // 400 × 61 mm
-const RECESS_DECAL_PX = { w: 2048, h: 376 } as const // 228 × 42 mm
-const POWER_DECAL_PX = { w: 768, h: 207 } as const // 52 × 14 mm
-const BEZEL_DECAL_PX = { w: 768, h: 452 } as const // 34 × 20 mm
-const COVER_DECAL_PX = { w: 1024, h: 280 } as const // 106 × 29 mm
-// 394 × 84 mm. 4096 px across is the floor for the back panel: below it the
-// 0.5 mm silkscreen rules and the accents in ATENÇÃO / INSTRUÇÕES mip-collapse
-// into grey mush at any oblique angle.
-const BACK_DECAL_PX = { w: 4096, h: 872 } as const
-const TOP_DECAL_PX = { w: 1024, h: 780 } as const // 400 × 305 mm
-
 const INK_WHITE = '#E6E3DA'
 /**
- * Back-plate silkscreen. Brighter and cooler than the front ink so it keeps a
- * real contrast ratio against the warm khaki plate (reference measures ≈1.6:1;
- * the r1 render managed 1.15:1 and was unreadable).
+ * Back-plate silkscreen: brighter and cooler than the front ink, to keep a real contrast ratio
+ * against the warm khaki plate (the reference measures ≈1.6:1).
  */
 const INK_BACK = '#FBFAF4'
 const INK_BLUE = '#2E7CC8'
 const INK_AMBER = '#C9A55E'
 
 /**
- * Illegible micro-legend: at 1.2 mm cap height the pad print on the real machine
- * resolves to nothing but stroke rhythm, so that is exactly what is drawn. No
- * label is invented — inventing one would be worse than printing texture.
+ * Illegible micro-legend: at 1.2 mm cap height the pad print on the real machine resolves to
+ * nothing but stroke rhythm, so that is what is drawn. No label is invented.
  */
 function microLegend(
   ctx: CanvasRenderingContext2D,
@@ -813,42 +551,28 @@ function microLegend(
 ): void {
   let x = cx - width / 2
   const end = cx + width / 2
-  ctx.save()
   while (x < end) {
     const glyph = height * (0.45 + rng() * 0.5)
     if (x + glyph > end) break
     ctx.fillRect(x, y, glyph, height)
     x += glyph + height * (0.28 + rng() * 0.3)
   }
-  ctx.restore()
 }
 
 /**
- * The black insert panel: the `⊚gradiente  PERSONAL COMPUTER` lockup along the
- * top, plus the grime that collects in the lid seam and around the openings.
- *
- * Everything that lives at a *different depth* (POWER strip, cartridge recess,
- * button bezel) gets its own decal plane parked on its own floor, so no legend
- * ever floats a millimetre in front of the surface it is printed on.
+ * The black insert panel: the `⊚gradiente  PERSONAL COMPUTER` lockup hard against the lid
+ * seam, plus the grime along the seam and the bottom rail.
  */
-function drawFasciaPanel(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+function drawFasciaPanel(ctx: CanvasRenderingContext2D, w: number): void {
   const s = w / (PANEL_R_MM - 1.6) // px per mm
   const rng = createRng(0x4c1d77)
-  ctx.fillStyle = INK_WHITE
-
-  // Lockup sits high on the panel, hard against the lid seam.
   const baseline = 9.6 * s
   const badgeW = gradienteBadge(ctx, 9 * s, baseline, 4.6 * s)
-  // Reference: PERSONAL COMPUTER starts ~0.5 em of cap height after the wordmark
-  // and is set far tighter than a default tracking would give.
+  // Reference: starts ~0.5 em of cap height after the wordmark, set far tighter than default.
   drawText(ctx, 'PERSONAL COMPUTER', 9 * s + badgeW + 2.3 * s, baseline - 0.3 * s, {
-    size: 2.5 * s,
-    weight: '600',
-    tracking: 0.34 * s,
-    condense: 0.8,
+    size: 2.5 * s, weight: '600', tracking: 0.34 * s, condense: 0.8,
   })
 
-  // Dust in the lid seam along the whole top edge, and along the bottom rail.
   for (let i = 0; i < 26; i++) {
     dustBlob(ctx, (i / 25) * w, 0.8 * s, 22 + rng() * 40, 1.4 * s, 0.02)
   }
@@ -857,26 +581,19 @@ function drawFasciaPanel(ctx: CanvasRenderingContext2D, w: number, _h: number): 
   }
 }
 
-/** Glossy POWER strip: the legend and its small secondary line beneath. */
-function drawPowerStrip(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  const s = w / (POWER_STRIP.x1 - POWER_STRIP.x0)
-  ctx.fillStyle = INK_WHITE
-  // Reference: POWER is small and tightly tracked, roughly half the cap height a
-  // naive layout gives it, and sits left of the strip's centre.
+/** Glossy POWER strip: the legend, small and left of centre, and its secondary line beneath. */
+function drawPowerStrip(ctx: CanvasRenderingContext2D, w: number): void {
+  const s = w / POWER_STRIP.w
   drawText(ctx, 'POWER', 16 * s, 6.6 * s, {
-    size: 2.4 * s,
-    weight: '600',
-    tracking: 0.18 * s,
-    condense: 0.86,
+    size: 2.4 * s, weight: '600', tracking: 0.18 * s, condense: 0.86,
   })
-  const rng = createRng(0x9911ab)
-  microLegend(ctx, 21 * s, 9.0 * s, 9 * s, 1.1 * s, rng)
+  microLegend(ctx, 21 * s, 9.0 * s, 9 * s, 1.1 * s, createRng(0x9911ab))
 }
 
 /** Micro-legend rows above each button row. */
-function drawButtonBezel(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
+function drawButtonBezel(ctx: CanvasRenderingContext2D, w: number): void {
   const bz = BUTTONS.bezel
-  const s = w / (bz.x1 - bz.x0)
+  const s = w / bz.w
   ctx.fillStyle = 'rgba(226,223,214,0.62)'
   const rng = createRng(0x33ce07)
   for (const rowY of BUTTONS.rowY) {
@@ -888,109 +605,72 @@ function drawButtonBezel(ctx: CanvasRenderingContext2D, w: number, _h: number): 
 }
 
 /**
- * Floor of the cartridge recess: the two blue `CARTRIDGE` label strips, each
- * tapering into a thin rule that terminates in a boxed slot letter.
- *
- * The box is a crisp *square* outline sitting on the end of that rule, tight
- * against the bay — not a rounded badge floating clear of it.
+ * Floor of the cartridge recess: the two blue `CARTRIDGE` label strips, each tapering into a
+ * thin rule that ends in a boxed slot letter. The box is a crisp *square* outline, ~1.4× the
+ * rule's height, tight against the bay.
  */
-function drawRecess(ctx: CanvasRenderingContext2D, w: number, _h: number): void {
-  const s = w / (RECESS.xRight - RECESS.xTop) // px per mm
-  const bays: readonly (readonly [number, string])[] = [
-    [BAY_A_X_MM, 'A'],
-    [BAY_B_X_MM, 'B'],
-  ]
-  for (const [x0, letter] of bays) {
+function drawRecess(ctx: CanvasRenderingContext2D, w: number): void {
+  const s = w / RECESS.w // px per mm
+  ctx.lineWidth = Math.max(1, 0.26 * s)
+  ctx.lineJoin = 'miter'
+  for (const [x0, letter] of [[BAY_A_X_MM, 'A'], [BAY_B_X_MM, 'B']] as const) {
     // Local millimetres inside the recess.
-    const l = x0 - RECESS.xTop
+    const l = x0 - RECESS.x0
     const r = l + 106
     ctx.fillStyle = INK_BLUE
-    ctx.beginPath()
-    ctx.moveTo(l * s, 1.6 * s)
-    ctx.lineTo((l + 26) * s, 1.6 * s)
-    ctx.lineTo((l + 29.5) * s, 3.4 * s)
-    ctx.lineTo((r - 8.2) * s, 3.4 * s)
-    ctx.lineTo((r - 8.2) * s, 4.5 * s)
-    ctx.lineTo(l * s, 4.5 * s)
+    trace(ctx, s, [[l, 1.6], [l + 26, 1.6], [l + 29.5, 3.4], [r - 8.2, 3.4], [r - 8.2, 4.5], [l, 4.5]])
     ctx.closePath()
     ctx.fill()
 
     ctx.fillStyle = INK_WHITE
     drawText(ctx, 'CARTRIDGE', (l + 3.4) * s, 3.8 * s, {
-      size: 2.2 * s,
-      weight: '600',
-      tracking: 0.24 * s,
-      condense: 0.8,
+      size: 2.2 * s, weight: '600', tracking: 0.24 * s, condense: 0.8,
     })
-
-    // Square hairline box, scaled to ~1.4× the thin rule's height, terminating
-    // the rule rather than floating to its right.
-    const boxH = 5.4 * s
     const boxX = (r - 8.2) * s
     const boxY = 0.9 * s
-    ctx.save()
-    ctx.strokeStyle = INK_WHITE
-    ctx.lineWidth = Math.max(1, 0.26 * s)
-    ctx.lineJoin = 'miter'
+    const boxH = 5.4 * s
     ctx.strokeRect(boxX, boxY, boxH, boxH)
-    ctx.restore()
     drawText(ctx, letter, boxX + boxH / 2, boxY + boxH * 0.79, {
-      size: 3.6 * s,
-      weight: 'bold',
-      align: 'center',
-      condense: 0.88,
+      size: 3.6 * s, weight: 'bold', align: 'center', condense: 0.88,
     })
   }
 }
 
 /**
- * Cartridge dust-cover face. Only the `MSX` logotype is printed here — and it is
- * printed in a *dark* grey on dark grey plastic, at roughly 1.5:1 contrast.
- *
- * On the real machine the mark is barely legible: what makes it readable is the
- * specular difference of the raised ink at grazing angles, not albedo. Rendering
- * it as the brightest element on the fascia is backwards.
+ * Cartridge dust-cover face. Only the `MSX` logotype is printed here, in a *dark* grey on dark
+ * grey plastic at roughly 1.5:1 contrast: on the real machine it is the specular difference of
+ * the raised ink at grazing angles that makes it readable, not albedo.
  */
 function drawCoverFace(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const s = w / 106 // px per mm
-  msxLogotype(ctx, 56 * s, h * 0.62, 4.0 * s, 'rgba(96,93,88,0.85)')
+  msxLogotype(ctx, 56 * s, h * 0.62, 4.0 * s)
   // A cover pushed a few thousand times picks up finger grime along the lip.
   dustBlob(ctx, 53 * s, h * 0.92, w * 0.42, 2.4 * s, 0.02)
 }
 
 /**
- * Top surface wear. Micro-scratches and an amber service decal — nothing else.
- *
- * The soft 60–100 mm blotches this used to carry read as water staining or a
- * low-resolution dirt bake, not as use. Real ABS does not stain in that pattern;
- * it collects fine directional scuffing from being wiped down, and it collects
+ * Top surface wear: micro-scratches and an amber service decal, nothing else. Real ABS does not
+ * stain in soft blotches; it collects fine directional scuffing from being wiped down, and
  * whatever the service shop stuck to it.
  */
 function drawTopWear(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const rnd = createRng(0x51f3c7)
   const s = w / 400 // px per mm
 
-  // Fine directional scuffs, front-to-back: how a machine gets wiped down.
-  ctx.save()
-  ctx.lineCap = 'round'
+  // Front-to-back scuffs, denser towards the front third, where hands and cloths actually land.
   for (let i = 0; i < 420; i++) {
     const x = rnd() * w
-    // Denser towards the front third, where hands and cloths actually land.
     const y = h * (0.35 + Math.pow(rnd(), 0.65) * 0.65)
     const len = 8 + rnd() * 70
     const drift = (rnd() - 0.5) * 10
     ctx.strokeStyle = `rgba(228,224,214,${0.010 + rnd() * 0.016})`
     ctx.lineWidth = 0.5 + rnd() * 0.8
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + drift, y + len)
+    trace(ctx, 1, [[x, y], [x + drift, y + len]])
     ctx.stroke()
   }
-  ctx.restore()
 
-  // ── Amber service decal (SPEC §2.2). Reference: a ~45 × 14 mm strip on the
-  // top shell, left of centre and about 60 mm back from the front lip, ink long
-  // since faded, one corner lifted.
+  // Amber service decal (SPEC §2.2). Reference: a ~45 × 14 mm strip on the top shell, left of
+  // centre and about 60 mm back from the front lip, ink long since faded, one corner lifted.
   const sx = 34 * s
   const sy = h - 78 * s
   const sw = 45 * s
@@ -999,11 +679,7 @@ function drawTopWear(ctx: CanvasRenderingContext2D, w: number, h: number): void 
   ctx.translate(sx, sy)
   ctx.rotate(-0.018)
   ctx.fillStyle = INK_AMBER
-  ctx.beginPath()
-  ctx.moveTo(0, 0)
-  ctx.lineTo(sw, 0.6)
-  ctx.lineTo(sw - 1.5, sh)
-  ctx.lineTo(1.2, sh - 0.4)
+  trace(ctx, 1, [[0, 0], [sw, 0.6], [sw - 1.5, sh], [1.2, sh - 0.4]])
   ctx.closePath()
   ctx.fill()
   // Sun-bleached: the right end has lost most of its pigment.
@@ -1023,91 +699,84 @@ function drawTopWear(ctx: CanvasRenderingContext2D, w: number, h: number): void 
 }
 
 // ---------------------------------------------------------------------------
-// Decal artwork — back panel
+// Decal artwork — back panel. Every table is in plate millimetres.
 // ---------------------------------------------------------------------------
 
-/** Vent slot bank descriptors, shared by the artwork and the recess geometry. */
-interface VentBank {
-  readonly x0: number
-  readonly x1: number
-  readonly y0: number
-  readonly y1: number
-  readonly pitch: number
-  readonly slotW: number
-  /** Seeds the ±3 % length jitter. Punched slots are never array-modifier perfect. */
-  readonly seed: number
-}
-
-const VENT_BANKS: readonly VentBank[] = [
+/**
+ * Every punched vent slot, shared by the artwork and the geometry. Each bank's seed drives a
+ * ±3 % length jitter: punched slots are never array-modifier perfect, and a bank of identical
+ * ones is a loud CG tell.
+ */
+const VENT_SLOTS = [
   { x0: 1, x1: 157, y0: 2, y1: 16, pitch: 3.7, slotW: 1.7, seed: 0x11a3 },
-  // Traced off the reference at 2.6×: the second row does *not* stop under the
-  // SPEAKER LEVEL group, it runs on to just short of the earth post.
+  // Traced off the reference at 2.6×: the second row runs on to just short of the earth post.
   { x0: 2, x1: 106, y0: 19, y1: 33, pitch: 3.7, slotW: 1.7, seed: 0x22b7 },
   { x0: 317, x1: 386, y0: 1, y1: 19, pitch: 3.7, slotW: 1.7, seed: 0x33c1 },
   { x0: 296, x1: 312, y0: 39, y1: 41, pitch: 4.2, slotW: 15.6, seed: 0x44d5 },
   { x0: 296, x1: 312, y0: 43, y1: 45, pitch: 4.2, slotW: 15.6, seed: 0x55e9 },
-]
-
-/** One punched slot, in plate millimetres. */
-interface VentSlot {
-  readonly x: number
-  readonly y0: number
-  readonly y1: number
-  readonly w: number
-}
-
-/**
- * Expands a bank into individual slots. Length varies ±3 % about the nominal so
- * the bank never reads as a single primitive stamped N times — that perfect
- * regularity is one of the loudest CG tells on a punched steel panel.
- */
-function ventSlots(bank: VentBank): VentSlot[] {
+].flatMap((bank) => {
   const rng = createRng(bank.seed)
   const cy = (bank.y0 + bank.y1) / 2
-  const h = bank.y1 - bank.y0
-  const out: VentSlot[] = []
+  const slots = []
   for (let x = bank.x0; x <= bank.x1 - bank.slotW + 1e-9; x += bank.pitch) {
-    const hh = h * (1 + (rng() - 0.5) * 0.06)
-    out.push({ x, y0: cy - hh / 2, y1: cy + hh / 2, w: bank.slotW })
+    const h = (bank.y1 - bank.y0) * (1 + (rng() - 0.5) * 0.06)
+    slots.push({ x, y0: cy - h / 2, y1: cy + h / 2, w: bank.slotW })
   }
-  return out
-}
+  return slots
+})
 
-/** Round apertures that need a contact-AO halo painted round their mouth. */
-interface PortMark {
-  readonly x: number
-  readonly y: number
-  readonly r: number
-}
-
-const PORT_MARKS: readonly PortMark[] = [
-  { x: 29.5, y: 63, r: 8.4 },
-  { x: 54, y: 57, r: 6.4 },
-  { x: 54, y: 70.5, r: 6.4 },
-  { x: 80, y: 66, r: 9.6 },
-  { x: 107, y: 66, r: 9.6 },
-  { x: 92, y: 31, r: 5.6 },
-  { x: 246, y: 25, r: 10.6 },
-  { x: 330, y: 66, r: 5.8 },
-  { x: 386, y: 70, r: 6.8 },
-]
-
-/** Rectangular apertures — same treatment, different outline. */
-const PORT_RECTS: readonly { x: number; y: number; w: number; h: number }[] = [
-  { x: 161.5, y: 31, w: 96, h: 17 },
-  { x: 295, y: 30, w: 54, h: 16 },
-  { x: 348, y: 65, w: 15, h: 29 },
-  { x: 367, y: 65, w: 15, h: 29 },
+/**
+ * Round ports. The artwork paints a contact-AO `halo` round each mouth. The sockets also need a
+ * real `hole` in the plate: without it they are modelled *into* 4 mm of solid steel, and render
+ * as an empty ring.
+ */
+const ROUND_PORTS = [
+  { x: 29.5, y: 63, halo: 8.4 },
+  { x: 54, y: 57, halo: 6.4, hole: 2.5 },
+  { x: 54, y: 70.5, halo: 6.4, hole: 2.5 },
+  { x: 80, y: 66, halo: 9.6, hole: 5.5 },
+  { x: 107, y: 66, halo: 9.6, hole: 5.5 },
+  { x: 92, y: 31, halo: 5.6 },
+  { x: 246, y: 25, halo: 10.6, hole: 6.4 },
+  { x: 330, y: 66, halo: 5.8 },
+  { x: 386, y: 70, halo: 6.8 },
 ]
 
 /**
- * Grime, oxidation and contact occlusion, painted *under* the silkscreen.
- *
- * This is the layer the reference plate is drowning in and the render had none
- * of: dark staining along the bottom edge, a soot halo at the mouth of every
- * aperture (which reads as the contact AO no SSAO radius is small enough to
- * catch), oxidation bleeding out of the earth post and out of every screw, and
- * dust settled in the bottom third of the vent slots.
+ * Rectangular ports, likewise. The holes of the two shrouded headers leave a ~2 mm gap round the
+ * housing, which reads as a dark line rather than as a decal.
+ */
+const RECT_PORTS = [
+  { x: 161.5, y: 31, halo: { w: 96, h: 17 }, hole: { w: 92.4, h: 15.0 } },
+  { x: 295, y: 30, halo: { w: 54, h: 16 }, hole: { w: 52.4, h: 13.8 } },
+  { x: 348, y: 65, halo: { w: 15, h: 29 } },
+  { x: 367, y: 65, halo: { w: 15, h: 29 } },
+]
+
+/** The screws that hold the plate to the chassis. */
+const CHASSIS_SCREWS = [
+  { x: 4, y: 50, r: 2.4 },
+  { x: 4, y: 76, r: 2.4 },
+  { x: 390, y: 60, r: 2.4 },
+  { x: 390, y: 78, r: 2.4 },
+  { x: 197, y: 79, r: 2.4 },
+] as const
+
+/** Every screw on the panel, connector fixings included. */
+const PANEL_SCREWS = [
+  ...CHASSIS_SCREWS,
+  { x: 80, y: 52.5, r: 1.9 },
+  { x: 107, y: 52.5, r: 1.9 },
+  { x: 230, y: 25, r: 2.1 },
+  { x: 262, y: 25, r: 2.1 },
+  { x: 359, y: 42.5, r: 2.1 },
+  { x: 389, y: 42.5, r: 2.1 },
+] as const
+
+/**
+ * Grime, oxidation and contact occlusion, painted *under* the silkscreen: staining along the
+ * bottom edge, a soot halo at the mouth of every aperture (the contact AO no SSAO radius is
+ * small enough to catch), rust round the earth post, and dust in the bottom of the vent slots.
  */
 function paintPanelGrime(ctx: CanvasRenderingContext2D, s: number, w: number, h: number): void {
   const smudge = (cx: number, cy: number, rx: number, ry: number, a: number, tint: string): void => {
@@ -1133,11 +802,11 @@ function paintPanelGrime(ctx: CanvasRenderingContext2D, s: number, w: number, h:
   ctx.fillRect(0, h * 0.7, w, h * 0.3)
 
   // Contact occlusion + plug-scuff halo at every aperture.
-  for (const p of PORT_MARKS) {
-    smudge(p.x * s, p.y * s, p.r * 1.9 * s, p.r * 1.9 * s, 0.30, '16,16,13')
+  for (const { x, y, halo } of ROUND_PORTS) {
+    smudge(x * s, y * s, halo * 1.9 * s, halo * 1.9 * s, 0.30, '16,16,13')
   }
-  for (const r of PORT_RECTS) {
-    smudge(r.x * s, r.y * s, (r.w * 0.75) * s, (r.h * 1.5) * s, 0.26, '16,16,13')
+  for (const { x, y, halo } of RECT_PORTS) {
+    smudge(x * s, y * s, halo.w * 0.75 * s, halo.h * 1.5 * s, 0.26, '16,16,13')
   }
 
   // The earth post is the one place bare steel meets paint — it rusts outward.
@@ -1151,33 +820,27 @@ function paintPanelGrime(ctx: CanvasRenderingContext2D, s: number, w: number, h:
     smudge(cx, cy, (6 + rng() * 26) * s, (4 + rng() * 14) * s, 0.05 + rng() * 0.07, '26,26,22')
   }
 
-  // Dust in the bottom third of every slot, plus a dark lip at the mouth.
-  for (const bank of VENT_BANKS) {
-    for (const slot of ventSlots(bank)) {
-      const sh = slot.y1 - slot.y0
-      ctx.fillStyle = 'rgba(148,146,128,0.12)'
-      ctx.fillRect(slot.x * s, (slot.y1 - sh * 0.3) * s, slot.w * s, sh * 0.3 * s)
-      ctx.fillStyle = 'rgba(16,14,10,0.28)'
-      ctx.fillRect((slot.x - 0.25) * s, (slot.y0 - 0.25) * s, (slot.w + 0.5) * s, 0.5 * s)
-      ctx.fillRect((slot.x - 0.25) * s, (slot.y1 - 0.25) * s, (slot.w + 0.5) * s, 0.5 * s)
+  // Dust in the bottom third of every slot, plus a dark lip at both ends of the mouth.
+  for (const slot of VENT_SLOTS) {
+    const sh = slot.y1 - slot.y0
+    ctx.fillStyle = 'rgba(148,146,128,0.12)'
+    ctx.fillRect(slot.x * s, (slot.y1 - sh * 0.3) * s, slot.w * s, sh * 0.3 * s)
+    ctx.fillStyle = 'rgba(16,14,10,0.28)'
+    for (const y of [slot.y0, slot.y1]) {
+      ctx.fillRect((slot.x - 0.25) * s, (y - 0.25) * s, (slot.w + 0.5) * s, 0.5 * s)
     }
   }
 
   // Horizontal micro-scratch band: only ever seen at grazing incidence.
-  ctx.save()
-  ctx.lineCap = 'round'
   for (let i = 0; i < 260; i++) {
     const x = rng() * w
     const y = rng() * h
     const len = (4 + rng() * 40) * s
     ctx.strokeStyle = `rgba(232,228,214,${(0.02 + rng() * 0.05).toFixed(3)})`
     ctx.lineWidth = 0.4 + rng() * 0.9
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + len, y + len * 0.17)
+    trace(ctx, 1, [[x, y], [x + len, y + len * 0.17]])
     ctx.stroke()
   }
-  ctx.restore()
 
   // Rub-through where hands grip the plate edges: paint thins, albedo lifts.
   const edge = ctx.createLinearGradient(0, 0, 0, h)
@@ -1192,55 +855,32 @@ function rustRing(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numb
   const g = ctx.createRadialGradient(cx, cy, r * 0.6, cx, cy, r * 1.7)
   g.addColorStop(0, 'rgba(104,64,32,0.20)')
   g.addColorStop(1, 'rgba(104,64,32,0)')
-  ctx.save()
   ctx.fillStyle = g
   ctx.beginPath()
   ctx.arc(cx, cy, r * 1.9, 0, Math.PI * 2)
   ctx.fill()
-  ctx.restore()
 }
-
-/** Plate-millimetre positions of every chassis screw, shared with the geometry. */
-const PANEL_SCREWS: readonly { x: number; y: number; r: number }[] = [
-  { x: 4, y: 50, r: 2.4 },
-  { x: 4, y: 76, r: 2.4 },
-  { x: 390, y: 60, r: 2.4 },
-  { x: 390, y: 78, r: 2.4 },
-  { x: 197, y: 79, r: 2.4 },
-  { x: 80, y: 52.5, r: 1.9 },
-  { x: 107, y: 52.5, r: 1.9 },
-  { x: 230, y: 25, r: 2.1 },
-  { x: 262, y: 25, r: 2.1 },
-  { x: 359, y: 42.5, r: 2.1 },
-  { x: 389, y: 42.5, r: 2.1 },
-]
 
 /** The full back-panel silkscreen. `w` maps to 394 mm, `h` to 84 mm. */
 function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const s = w / 394
-  // SPEC §2.2 rules measure ~0.5 mm on the reference plate; the old 0.24 mm
-  // collapsed to sub-pixel the moment the texture mipped down.
+  // SPEC §2.2 rules measure ~0.5 mm on the reference plate; 0.24 mm goes sub-pixel in the mips.
   const line = Math.max(1.6, 0.5 * s)
-  const rr = 1.4 * s
-  const LBL = 3.2 * s
+  /** `drawText` with every length in plate millimetres. */
+  const text = (str: string, x: number, y: number, o: TextOptions): void => {
+    drawText(ctx, str, x * s, y * s, { ...o, size: o.size * s, tracking: (o.tracking ?? 0) * s })
+  }
 
   paintPanelGrime(ctx, s, w, h)
 
-  // INK_BACK, not INK_WHITE: `makeDecal` is handed `ink: INK_BACK` for this
-  // layer and pre-sets it on the context, but `paintPanelGrime` above leaves a
-  // gradient in `fillStyle`, so it has to be restated — and restating it with
-  // the fascia's ink silently threw away the back plate's own, brighter value.
+  // The context arrives with this ink set, but `paintPanelGrime` leaves its own styles behind.
   ctx.fillStyle = INK_BACK
   ctx.strokeStyle = INK_BACK
   ctx.lineWidth = line
 
   // ── Left audio / video cluster ───────────────────────────────────────────
-  groupBox(ctx, {
-    x: 19 * s, y: 47 * s, w: 23 * s, h: 32 * s, radius: rr, lineWidth: line,
-    label: ['SPEAKER', 'LEVEL'], labelSize: LBL, labelX: 1.5 * s,
-  })
-  // Travel arc: on the reference this is a broad printed ring segment around the
-  // knob, not a hairline — it is the brightest mark in the whole left cluster.
+  groupBox(ctx, s, { x: 19, y: 47, w: 23, h: 32, label: ['SPEAKER', 'LEVEL'], labelX: 1.5 })
+  // Travel arc: on the reference a broad printed ring segment round the knob, not a hairline.
   ctx.save()
   ctx.lineWidth = 1.5 * s
   ctx.lineCap = 'butt'
@@ -1248,108 +888,65 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   ctx.arc(29.5 * s, 63 * s, 7.4 * s, Math.PI * 0.12, Math.PI * 0.88, false)
   ctx.stroke()
   ctx.restore()
-  drawText(ctx, '−', 22.6 * s, 76.2 * s, { size: 3.6 * s, weight: '700', align: 'center' })
-  drawText(ctx, '+', 36.4 * s, 76.4 * s, { size: 3.6 * s, weight: '700', align: 'center' })
+  text('−', 22.6, 76.2, { size: 3.6, weight: '700', align: 'center' })
+  text('+', 36.4, 76.4, { size: 3.6, weight: '700', align: 'center' })
 
-  groupBox(ctx, {
-    x: 43 * s, y: 47 * s, w: 23 * s, h: 33 * s, radius: rr, lineWidth: line,
-    label: ['AUDIO'], labelSize: LBL, labelX: 1.5 * s,
-  })
-  groupBox(ctx, {
-    x: 43 * s, y: 47 * s, w: 23 * s, h: 33 * s, radius: rr, lineWidth: line,
-    label: ['VIDEO', 'MONOC'], labelSize: LBL, labelX: 1.5 * s, edge: 'bottom',
-  })
+  groupBox(ctx, s, { x: 43, y: 47, w: 23, h: 33, label: ['AUDIO'], labelX: 1.5 })
+  groupBox(ctx, s, { x: 43, y: 47, w: 23, h: 33, label: ['VIDEO', 'MONOC'], labelX: 1.5, edge: 'bottom' })
   // The reference splits AUDIO from VIDEO MONOC with a rule between the jacks.
-  ctx.beginPath()
-  ctx.moveTo(43 * s, 63.8 * s)
-  ctx.lineTo(66 * s, 63.8 * s)
+  trace(ctx, s, [[43, 63.8], [66, 63.8]])
   ctx.stroke()
-  groupBox(ctx, {
-    x: 67 * s, y: 47 * s, w: 26 * s, h: 33 * s, radius: rr, lineWidth: line,
-    label: ['DATA', 'CORDER'], labelSize: LBL, labelX: 1.5 * s,
-  })
-  groupBox(ctx, {
-    x: 94 * s, y: 47 * s, w: 26 * s, h: 33 * s, radius: rr, lineWidth: line,
-    label: ['RGB'], labelSize: LBL, labelX: 1.5 * s,
-  })
+  groupBox(ctx, s, { x: 67, y: 47, w: 26, h: 33, label: ['DATA', 'CORDER'], labelX: 1.5 })
+  groupBox(ctx, s, { x: 94, y: 47, w: 26, h: 33, label: ['RGB'], labelX: 1.5 })
 
   // ── Ground post ──────────────────────────────────────────────────────────
   // Centred on the bus connector's own centre line, as on the reference plate.
-  drawText(ctx, 'GND', 92 * s, 24.4 * s, {
-    size: LBL, weight: '700', tracking: 0.25 * s, condense: 0.9, align: 'center',
-  })
+  text('GND', 92, 24.4, { size: 3.2, weight: '700', tracking: 0.25, condense: 0.9, align: 'center' })
   // IEC earth symbol ⏚: stem over three shortening rules.
   ctx.save()
   ctx.lineWidth = line * 1.05
-  ctx.beginPath()
-  ctx.moveTo(92 * s, 36.2 * s)
-  ctx.lineTo(92 * s, 38.6 * s)
-  ctx.moveTo(88.2 * s, 38.9 * s)
-  ctx.lineTo(95.8 * s, 38.9 * s)
-  ctx.moveTo(89.5 * s, 40.5 * s)
-  ctx.lineTo(94.5 * s, 40.5 * s)
-  ctx.moveTo(90.8 * s, 42.0 * s)
-  ctx.lineTo(93.2 * s, 42.0 * s)
+  trace(
+    ctx,
+    s,
+    [[92, 36.2], [92, 38.6]],
+    [[88.2, 38.9], [95.8, 38.9]],
+    [[89.5, 40.5], [94.5, 40.5]],
+    [[90.8, 42.0], [93.2, 42.0]],
+  )
   ctx.stroke()
   ctx.restore()
 
   // ── Bus expansion + the Gradiente-only warning ───────────────────────────
-  groupBox(ctx, {
-    x: 115 * s, y: 22 * s, w: 96 * s, h: 32 * s, radius: rr, lineWidth: line,
-    label: ['BUS EXPANSION'], labelSize: LBL, labelX: 62 * s,
-  })
-  drawText(ctx, 'ATENÇÃO', 121 * s, 44.6 * s, {
-    size: 3.1 * s, weight: '700', tracking: 0.3 * s, condense: 0.92,
-  })
-  drawText(ctx, 'CONECTE APENAS A EQUIPAMENTOS GRADIENTE.', 141 * s, 44.6 * s, {
-    size: 2.9 * s, weight: '600', tracking: 0.14 * s, condense: 0.9,
-  })
-  drawText(ctx, 'CONSULTE O MANUAL DE INSTRUÇÕES.', 141 * s, 48.9 * s, {
-    size: 2.9 * s, weight: '600', tracking: 0.14 * s, condense: 0.9,
-  })
+  groupBox(ctx, s, { x: 115, y: 22, w: 96, h: 32, label: ['BUS EXPANSION'], labelX: 62 })
+  text('ATENÇÃO', 121, 44.6, { size: 3.1, weight: '700', tracking: 0.3, condense: 0.92 })
+  const warning: TextOptions = { size: 2.9, weight: '600', tracking: 0.14, condense: 0.9 }
+  text('CONECTE APENAS A EQUIPAMENTOS GRADIENTE.', 141, 44.6, warning)
+  text('CONSULTE O MANUAL DE INSTRUÇÕES.', 141, 48.9, warning)
 
   // ── Identity block ───────────────────────────────────────────────────────
   gradienteBadge(ctx, 118 * s, 65.4 * s, 4.6 * s)
-  drawText(ctx, 'CONSOLE MOD.', 118 * s, 71.4 * s, {
-    size: 3.1 * s, weight: '700', tracking: 0.3 * s, condense: 0.88,
-  })
-  drawText(ctx, 'INDÚSTRIA BRASILEIRA', 162 * s, 61.6 * s, {
-    size: 2.3 * s, weight: '600', tracking: 0.1 * s, condense: 0.9,
-  })
-  drawText(ctx, 'PRODUZIDO NA ZONA FRANCA DE MANAUS', 162 * s, 65.0 * s, {
-    size: 2.3 * s, weight: '600', tracking: 0.1 * s, condense: 0.9,
-  })
-  drawText(ctx, 'C-1', 202 * s, 71.4 * s, {
-    size: 3.4 * s, weight: '700', tracking: 0.2 * s, align: 'right',
-  })
+  text('CONSOLE MOD.', 118, 71.4, { size: 3.1, weight: '700', tracking: 0.3, condense: 0.88 })
+  const origin: TextOptions = { size: 2.3, weight: '600', tracking: 0.1, condense: 0.9 }
+  text('INDÚSTRIA BRASILEIRA', 162, 61.6, origin)
+  text('PRODUZIDO NA ZONA FRANCA DE MANAUS', 162, 65.0, origin)
+  text('C-1', 202, 71.4, { size: 3.4, weight: '700', tracking: 0.2, align: 'right' })
 
-  // ── Keyboard input ───────────────────────────────────────────────────────
-  groupBox(ctx, {
-    x: 222 * s, y: 11 * s, w: 48 * s, h: 28 * s, radius: rr, lineWidth: line,
-    label: ['KEYBOARD INPUT'], labelSize: LBL, labelX: 4 * s,
-  })
-
-  // ── Parallel printer ─────────────────────────────────────────────────────
-  groupBox(ctx, {
-    x: 268 * s, y: 19 * s, w: 54 * s, h: 21 * s, radius: rr, lineWidth: line,
-    label: ['PARALLEL PRINTER'], labelSize: LBL, labelX: 3 * s,
-  })
+  groupBox(ctx, s, { x: 222, y: 11, w: 48, h: 28, label: ['KEYBOARD INPUT'], labelX: 4 })
+  groupBox(ctx, s, { x: 268, y: 19, w: 54, h: 21, label: ['PARALLEL PRINTER'], labelX: 3 })
 
   // ── Fuse table ───────────────────────────────────────────────────────────
-  groupBox(ctx, {
-    x: 284 * s, y: 51 * s, w: 52 * s, h: 29 * s, radius: rr, lineWidth: line,
-    label: ['FUSE'], labelSize: LBL, labelX: 3 * s,
-  })
+  groupBox(ctx, s, { x: 284, y: 51, w: 52, h: 29, label: ['FUSE'], labelX: 3 })
   const tx = 289 * s
   const ty = 57 * s
   const tw = 31 * s
   const th = 15 * s
   ctx.strokeRect(tx, ty, tw, th)
-  ctx.beginPath()
-  ctx.moveTo(tx + tw * 0.55, ty)
-  ctx.lineTo(tx + tw * 0.55, ty + th)
-  ctx.moveTo(tx, ty + th / 2)
-  ctx.lineTo(tx + tw, ty + th / 2)
+  trace(
+    ctx,
+    1,
+    [[tx + tw * 0.55, ty], [tx + tw * 0.55, ty + th]],
+    [[tx, ty + th / 2], [tx + tw, ty + th / 2]],
+  )
   ctx.stroke()
   const cell: TextOptions = { size: 3.0 * s, weight: '700', align: 'center', condense: 0.9 }
   drawText(ctx, '120V', tx + tw * 0.275, ty + th * 0.36, cell)
@@ -1357,48 +954,28 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   drawText(ctx, '240V', tx + tw * 0.275, ty + th * 0.86, cell)
   drawText(ctx, '0,5 A', tx + tw * 0.775, ty + th * 0.86, cell)
 
-  // ── Switched outlet ──────────────────────────────────────────────────────
-  groupBox(ctx, {
-    x: 339 * s, y: 51 * s, w: 40 * s, h: 29 * s, radius: rr, lineWidth: line,
-    label: ['SWITCHED OUTLET'], labelSize: 2.9 * s, labelX: 0.5 * s,
+  // ── Switched outlet, mains voltage selector ──────────────────────────────
+  groupBox(ctx, s, { x: 339, y: 51, w: 40, h: 29, label: ['SWITCHED OUTLET'], labelX: 0.5, labelSize: 2.9 })
+  groupBox(ctx, s, {
+    x: 339, y: 51, w: 40, h: 29, label: ['MAX. 100W'], labelX: 2, labelSize: 2.7, edge: 'bottom',
   })
-  groupBox(ctx, {
-    x: 339 * s, y: 51 * s, w: 40 * s, h: 29 * s, radius: rr, lineWidth: line,
-    label: ['MAX. 100W'], labelSize: 2.7 * s, labelX: 2 * s, edge: 'bottom',
-  })
-
-  // ── Mains voltage selector ───────────────────────────────────────────────
-  groupBox(ctx, {
-    x: 354 * s, y: 30 * s, w: 38 * s, h: 17 * s, radius: rr, lineWidth: line,
-    label: ['AC INPUT'], labelSize: LBL, labelX: 3 * s,
-  })
-  drawText(ctx, '120V', 363 * s, 38.8 * s, {
-    size: 3.1 * s, weight: '700', align: 'center', condense: 0.9,
-  })
-  drawText(ctx, '240V', 385 * s, 38.8 * s, {
-    size: 3.1 * s, weight: '700', align: 'center', condense: 0.9,
-  })
+  groupBox(ctx, s, { x: 354, y: 30, w: 38, h: 17, label: ['AC INPUT'], labelX: 3 })
+  text('120V', 363, 38.8, { size: 3.1, weight: '700', align: 'center', condense: 0.9 })
+  text('240V', 385, 38.8, { size: 3.1, weight: '700', align: 'center', condense: 0.9 })
 
   // ── Aged amber service sticker, bottom band, left of the centre screw ────
-  // Reference: an angle-cut strip with sharp corners inside a printed rectangle,
-  // sitting on the plate's very bottom edge — not a rounded-corner swatch.
-  ctx.save()
+  // Reference: an angle-cut strip with sharp corners inside a printed rectangle, on the plate's
+  // very bottom edge.
   ctx.strokeStyle = 'rgba(226,224,214,0.55)'
   ctx.lineWidth = line * 0.75
   ctx.strokeRect(107 * s, 73.6 * s, 68 * s, 8.2 * s)
-  ctx.restore()
 
   ctx.save()
-  ctx.beginPath()
-  ctx.moveTo(110.0 * s, 74.8 * s)
-  ctx.lineTo(167.0 * s, 74.4 * s)
-  ctx.lineTo(172.4 * s, 77.6 * s)
-  ctx.lineTo(166.4 * s, 80.7 * s)
-  ctx.lineTo(112.6 * s, 80.9 * s)
-  // Torn left edge: three small bites out of the paper.
-  ctx.lineTo(111.4 * s, 79.4 * s)
-  ctx.lineTo(112.4 * s, 78.2 * s)
-  ctx.lineTo(110.8 * s, 76.9 * s)
+  trace(ctx, s, [
+    [110.0, 74.8], [167.0, 74.4], [172.4, 77.6], [166.4, 80.7], [112.6, 80.9],
+    // Torn left edge: three small bites out of the paper.
+    [111.4, 79.4], [112.4, 78.2], [110.8, 76.9],
+  ])
   ctx.closePath()
   ctx.clip()
   ctx.fillStyle = INK_AMBER
@@ -1412,21 +989,15 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   ctx.fillRect(105 * s, 72 * s, 74 * s, 11 * s)
   ctx.restore()
   // Shadow line under the lower-right edge — it has real thickness.
-  ctx.save()
   ctx.strokeStyle = 'rgba(20,16,10,0.45)'
   ctx.lineWidth = 0.55 * s
-  ctx.beginPath()
-  ctx.moveTo(112.8 * s, 81.3 * s)
-  ctx.lineTo(166.4 * s, 81.1 * s)
-  ctx.lineTo(172.8 * s, 77.8 * s)
+  trace(ctx, s, [[112.8, 81.3], [166.4, 81.1], [172.8, 77.8]])
   ctx.stroke()
-  ctx.restore()
 
-  // ── Oxidation round the fixings ─────────────────────────────────────────
   for (const p of PANEL_SCREWS) rustRing(ctx, p.x * s, p.y * s, p.r * s)
 
   // ── FINAL INSPECTION seal ────────────────────────────────────────────────
-  // Foil label, applied by hand and therefore crooked, with a die-cut rim.
+  // Foil label, applied by hand and therefore crooked, with a scalloped die-cut rim.
   const cx = 246 * s
   const cy = 50 * s
   const r = 6.6 * s
@@ -1434,16 +1005,7 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   ctx.translate(cx, cy)
   ctx.rotate(-0.14)
   ctx.translate(-cx, -cy)
-  // Scalloped die-cut outline.
-  ctx.beginPath()
-  for (let i = 0; i <= 96; i++) {
-    const a = (i / 96) * Math.PI * 2
-    const rad = r * (1 + 0.035 * Math.sin(a * 18))
-    const px = cx + Math.cos(a) * rad
-    const py = cy + Math.sin(a) * rad
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
+  trace(ctx, 1, polar(cx, cy, 96, (t) => [t * Math.PI * 2, r * (1 + 0.035 * Math.sin(t * Math.PI * 2 * 18))]))
   ctx.closePath()
   const foil = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r)
   foil.addColorStop(0, '#5F6266')
@@ -1454,20 +1016,11 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   // Spiral rosette centre.
   ctx.strokeStyle = 'rgba(178,182,188,0.75)'
   ctx.lineWidth = Math.max(1, 0.28 * s)
-  ctx.beginPath()
-  for (let i = 0; i <= 160; i++) {
-    const t = i / 160
-    const a = t * Math.PI * 2 * 3.4
-    const rad = r * (0.10 + 0.42 * t)
-    const px = cx + Math.cos(a) * rad
-    const py = cy + Math.sin(a) * rad
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
+  trace(ctx, 1, polar(cx, cy, 160, (t) => [t * Math.PI * 2 * 3.4, r * (0.10 + 0.42 * t)]))
   ctx.stroke()
   ctx.fillStyle = 'rgba(222,224,228,0.92)'
-  arcText(ctx, 'FINAL', cx, cy, r * 0.80, -Math.PI / 2, 2.05 * s, false)
-  arcText(ctx, 'INSPECTION', cx, cy, r * 0.84, Math.PI / 2, 2.05 * s, true)
+  arcText(ctx, 'FINAL', cx, cy, r * 0.80, 2.05 * s, false)
+  arcText(ctx, 'INSPECTION', cx, cy, r * 0.84, 2.05 * s, true)
   // Grime over the foil: it is not a fresh label.
   ctx.fillStyle = 'rgba(30,26,16,0.22)'
   ctx.beginPath()
@@ -1477,148 +1030,131 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
 }
 
 // ---------------------------------------------------------------------------
-// Decal layers
+// Materials
 // ---------------------------------------------------------------------------
 
-interface DecalLayer {
-  readonly mesh: THREE.Mesh
-  readonly maps: DecalMaps
-  readonly material: THREE.MeshPhysicalMaterial
-}
-
-interface DecalSpec {
-  readonly name: string
-  /** Physical size of the face the decal sits on, in metres. */
-  readonly width: number
-  readonly height: number
-  readonly px: { readonly w: number; readonly h: number }
-  readonly draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
-  /** Roughness of the substrate underneath; the ink map lowers it locally. */
-  readonly substrateRoughness: number
-  readonly wear?: number
-  readonly relief?: number
-  readonly normalScale?: number
-  readonly seed?: number
-  readonly ink?: string
-  /** Texture anisotropy. 16 keeps strokes intact at grazing incidence. */
-  readonly anisotropy?: number
-}
-
-/**
- * A silkscreen/label layer: real geometry floating 0.15 mm off its substrate,
- * with ink that is slightly raised and slightly glossier than the plastic under
- * it (SPEC §4). Alpha-blended, never depth-writing, so ports that protrude in
- * front of it occlude it correctly.
- */
-async function makeDecal(spec: DecalSpec): Promise<DecalLayer> {
-  const maps = await silkscreenDecalAsync(spec.draw, {
-    width: spec.px.w,
-    height: spec.px.h,
-    ink: spec.ink ?? INK_WHITE,
-    wear: spec.wear ?? 0.16,
-    relief: spec.relief ?? 2.6,
-    gloss: 0.5,
-    seed: spec.seed ?? 0x2b71f5,
-  })
-  const aniso = spec.anisotropy
-  if (aniso !== undefined) {
-    for (const tex of [maps.map, maps.normalMap, maps.roughnessMap]) {
-      tex.anisotropy = aniso
-      tex.needsUpdate = true
-    }
+/** Keeps fine grain from moiréing, and thin strokes whole, at grazing angles. */
+function sharpen(m: THREE.MeshPhysicalMaterial, anisotropy: number): void {
+  for (const map of [m.map, m.normalMap, m.roughnessMap, m.aoMap]) {
+    if (map !== null) map.anisotropy = anisotropy
   }
-  const material = new THREE.MeshPhysicalMaterial({
-    name: `decal-${spec.name}`,
-    map: maps.map,
-    normalMap: maps.normalMap,
-    roughnessMap: maps.roughnessMap,
-    roughness: spec.substrateRoughness,
-    metalness: 0,
-    ior: 1.52,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
-    dithering: true,
-  })
-  material.normalScale = new THREE.Vector2(spec.normalScale ?? 0.85, spec.normalScale ?? 0.85)
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(spec.width, spec.height), material)
-  mesh.name = `decal-${spec.name}`
-  mesh.renderOrder = 2
-  mesh.castShadow = false
-  mesh.receiveShadow = true
-  return { mesh, maps, material }
 }
+
+/** Every finish of the machine, under the names the geometry buckets use. */
+function createMaterials(lib: MaterialLibrary, anisotropy: number) {
+  // A library finish in the case grain. The relief is low because fine tooling grain is shallow,
+  // and a 0.18 mm cell is close to sub-pixel here: a strong normal only buys specular aliasing.
+  const grained = (
+    base: THREE.MeshPhysicalMaterial,
+    relief: number,
+    changes: THREE.MeshPhysicalMaterialParameters,
+  ): THREE.MeshPhysicalMaterial => {
+    const normalScale = new THREE.Vector2(relief, relief)
+    // Not quite square: a square repeat lets the noise lattice line up with itself from tile to
+    // tile and read as a woven diagonal.
+    const m = derive(base, { ...changes, normalScale }, GRAIN_REPEAT, GRAIN_REPEAT * 0.91)
+    sharpen(m, anisotropy)
+    return m
+  }
+  const panel = lib.panelBlack()
+  return {
+    dark: grained(panel, 0.1, { name: 'panel-black-fine' }),
+    graphite: grained(lib.caseGraphite(), 0.05, { name: 'case-graphite-fine' }),
+    fascia: grained(lib.caseFascia(), 0.11, { name: 'case-fascia-fine', roughness: 0.66 }),
+    // Painted steel: a ~0.2 mm speckle that breaks the specular into a stipple instead of one broad
+    // sheen. At the library's own density (6) the plate read as leather.
+    plate: derive(lib.caseSilver(), {
+      name: 'case-back-plate',
+      color: PLATE_ALBEDO,
+      roughness: 0.58,
+      normalScale: new THREE.Vector2(0.3, 0.3),
+    }, 34),
+    // Dust-cover plastic, deliberately *lighter* than the near-black panel, exactly as
+    // photographed (cover ≈ 57/255 against a 50/255 fascia).
+    cover: grained(panel, 0.11, { name: 'slot-cover', color: 0x2a2826, roughness: 0.6 }),
+    // The POWER strip is a shinier plastic than the 0.66 panel. That break is most of what makes
+    // the zone read as hardware rather than as printing.
+    gloss: grained(panel, 0.07, { name: 'power-strip-gloss', color: 0x191817, roughness: 0.2 }),
+    deepDark: derive(panel, { name: 'cavity-black', color: 0x0b0c0d, roughness: 0.86 }),
+    connectorBody: derive(panel, { name: 'connector-body', color: 0xa9a496, roughness: 0.55 }),
+    dinBody: derive(panel, { name: 'din-body', color: 0x141416, roughness: 0.62 }),
+    dinShell: lib.metal(0xb4b8ba, 0.46),
+    dinInsert: derive(panel, { name: 'din-insert', color: 0x232427, roughness: 0.72 }),
+    // Reference: the ten pushbuttons are a *light* grey, roughly twice the fascia's luminance.
+    buttonCap: grained(panel, 0.1, { name: 'button-cap', color: 0x8a877f, roughness: 0.5 }),
+    // Aged ivory and chrome-yellow RCA insulators: *saturated* pigment in bulk PVC. Any darker and
+    // the panel's grazing key renders them blue-grey and olive.
+    rcaWhite: derive(panel, { name: 'rca-white', color: 0xe4dcc6, roughness: 0.5 }),
+    rcaYellow: derive(panel, { name: 'rca-yellow', color: 0xdeb41e, roughness: 0.5 }),
+    pcb: derive(panel, { name: 'pcb-edge', color: 0x1e4a2e, roughness: 0.62 }),
+    loomPale: derive(panel, { name: 'loom-pale', color: 0xbdb7a8, roughness: 0.78 }),
+    transformer: derive(panel, { name: 'transformer', color: 0x8a5a22, roughness: 0.7 }),
+    wireRed: derive(panel, { name: 'wire-red', color: 0xa8281d, roughness: 0.66 }),
+    wireGreen: derive(panel, { name: 'wire-green', color: 0x1f6b3a, roughness: 0.66 }),
+    wireYellow: derive(panel, { name: 'wire-yellow', color: 0xcfa724, roughness: 0.66 }),
+    chrome: lib.metal(PALETTE.chrome, 0.32),
+    shellMetal: lib.metal(PALETTE.connectorShell, 0.42),
+    brass: lib.metal(PALETTE.brass, 0.3),
+    gold: lib.metal(0xc9a227, 0.28),
+    rubber: lib.rubber(),
+  }
+}
+
+type Materials = ReturnType<typeof createMaterials>
+type MaterialKey = keyof Materials
 
 // ---------------------------------------------------------------------------
 // Body
 // ---------------------------------------------------------------------------
 
 /**
- * Shears the rear rise into the upper shell: the top plane tilts 1.5° up towards
- * the back, pivoting about mid-depth so the body still reads 92 mm overall. The
- * bottom face is untouched, so it still mates flush with the fascia band.
+ * Shears the rear rise into the upper shell: the top plane tilts up towards the back, pivoting
+ * about mid-depth. The bottom face is untouched, so it still mates flush with the fascia band.
  *
- * Normals are transported through the inverse-transpose of the local Jacobian
- * rather than recomputed, which keeps the fillet shading intact.
+ * Normals are transported through the inverse-transpose of the local Jacobian rather than
+ * recomputed, which keeps the fillet shading intact.
  */
 function applyRearRise(geo: THREE.BufferGeometry): void {
   const pos = geo.getAttribute('position')
   const nor = geo.getAttribute('normal')
-  const k = REAR_RISE
   const invD = 1 / BODY_D
   const n = new THREE.Vector3()
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i)
     const y = pos.getY(i)
     const z = pos.getZ(i)
     const t = (y - Y_FASCIA_TOP) / SHELL_H
-    const w = t < 0 ? 0 : t > 1 ? 1 : t
+    const w = clamp01(t)
     const inside = t > 0 && t < 1
-    pos.setXYZ(i, x, y + w * k * -z * invD, z)
+    pos.setY(i, y + w * REAR_RISE * -z * invD)
 
-    const b = 1 + (inside ? (1 / SHELL_H) * k * -z * invD : 0)
-    const c = -w * k * invD
+    const b = 1 + (inside ? (1 / SHELL_H) * REAR_RISE * -z * invD : 0)
+    const c = -w * REAR_RISE * invD
     n.fromBufferAttribute(nor, i)
     const ny = n.y / b
-    n.set(n.x, ny, n.z - c * ny)
-    n.normalize()
+    n.set(n.x, ny, n.z - c * ny).normalize()
     nor.setXYZ(i, n.x, n.y, n.z)
   }
-  pos.needsUpdate = true
-  nor.needsUpdate = true
 }
 
 /**
- * Mould-release draft on the side walls: the outer surface tapers `DRAFT_DEG`
- * per side over the height band `[yLo, yHi]`, widest at the bottom (the open end
- * of the tool). It is under a millimetre of movement and you would never measure
- * it by eye — but a shell whose walls are exactly parallel reads as CAD, and one
- * with draft reads as tooling.
+ * Mould-release draft on the side walls: they taper `DRAFT_DEG` per side over the fascia band,
+ * widest at the bottom (the open end of the tool). It is under a millimetre of movement, but a
+ * shell whose walls are exactly parallel reads as CAD.
  */
-function applyDraft(geo: THREE.BufferGeometry, yLo: number, yHi: number): void {
+function applyDraft(geo: THREE.BufferGeometry): void {
   const pos = geo.getAttribute('position')
   const taper = Math.tan((DRAFT_DEG * Math.PI) / 180)
+  const band = Y_FASCIA_TOP - Y_BODY_BOTTOM
   for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i)
-    const t = Math.min(1, Math.max(0, (yHi - y) / Math.max(1e-6, yHi - yLo)))
-    const grow = 1 + (taper * (yHi - yLo) * t) / (BODY_W / 2)
-    pos.setX(i, pos.getX(i) * grow)
+    const t = clamp01((Y_FASCIA_TOP - pos.getY(i)) / band)
+    pos.setX(i, pos.getX(i) * (1 + (taper * band * t) / (BODY_W / 2)))
   }
-  pos.needsUpdate = true
   geo.computeVertexNormals()
 }
 
 /** Upper lid: warm brown-graphite, full depth, rear rise applied. */
 function shellGeometry(): THREE.BufferGeometry {
-  const depth = Z_SHELL_FRONT - Z_BODY_BACK
-  const g = extrudedBox(BODY_W, SHELL_H, depth, {
-    cornerRadius: CORNER_R,
-    edgeBevel: LID_EDGE_BEVEL,
-    curveSegments: 9,
-    bevelSegments: 3,
-  })
+  const g = extrudedBox(SHELL_H, Z_SHELL_FRONT - Z_BODY_BACK, LID_EDGE_BEVEL, 3)
   g.translate(0, Y_FASCIA_TOP + SHELL_H / 2, (Z_SHELL_FRONT + Z_BODY_BACK) / 2)
   applyRearRise(g)
   return g
@@ -1626,366 +1162,297 @@ function shellGeometry(): THREE.BufferGeometry {
 
 /** Lower chassis moulding: the sides, the bottom, and everything behind the panel. */
 function chassisGeometry(): THREE.BufferGeometry {
-  const depth = Z_CHASSIS_FRONT - Z_BODY_BACK
-  const g = extrudedBox(BODY_W, FASCIA_H, depth, {
-    cornerRadius: CORNER_R,
-    edgeBevel: LIP_FILLET,
-    curveSegments: 9,
-    bevelSegments: 2,
-  })
+  const g = extrudedBox(FASCIA_H, Z_CHASSIS_FRONT - Z_BODY_BACK, LIP_FILLET, 2)
   g.translate(0, Y_BODY_BOTTOM + FASCIA_H / 2, (Z_CHASSIS_FRONT + Z_BODY_BACK) / 2)
-  applyDraft(g, Y_BODY_BOTTOM, Y_FASCIA_TOP)
+  applyDraft(g)
   return g
 }
 
-/** Millimetre helper for the panel opening in the chassis rail. */
-const PANEL_OPENING = {
-  x0: PANEL_INSET,
-  x1: mm(PANEL_R_MM),
-  yLo: Y_BODY_BOTTOM + PANEL_INSET,
-  yHi: Y_FASCIA_TOP - mm(1.2),
-} as const
-
 /**
- * The case rail standing proud in front of the chassis: a thin frame on the left
- * and bottom of the black insert, and — the part that actually matters — the
- * **plain moulded block filling the right ~27 % of the front elevation**. That
- * asymmetric mass, controls clustered left of centre with a blank block at the
- * right, is a strong identity cue of the XP-800 and it is plainly visible in
- * `CF3000_and_XP800.jpg`.
+ * The case rail standing proud in front of the chassis: a thin frame on the left and bottom of
+ * the black insert, and the **plain moulded block filling the right ~27 % of the front
+ * elevation**. That blank mass, against controls clustered left of centre, is a strong identity
+ * cue of the XP-800 and plainly visible in `CF3000_and_XP800.jpg`.
  */
 function frontRailGeometry(): THREE.BufferGeometry {
-  const cy = Y_BODY_BOTTOM + FASCIA_H / 2
-  const shape = roundedRectShape(BODY_W, FASCIA_H, CORNER_R, 0, cy)
-  const holeW = PANEL_OPENING.x1 - PANEL_OPENING.x0
-  const holeH = PANEL_OPENING.yHi - PANEL_OPENING.yLo
-  shape.holes.push(
-    roundedRectPath(
-      holeW,
-      holeH,
-      mm(1.2),
-      -BODY_W / 2 + (PANEL_OPENING.x0 + PANEL_OPENING.x1) / 2,
-      (PANEL_OPENING.yLo + PANEL_OPENING.yHi) / 2,
-    ),
-  )
+  const { w, h, cx, cy } = PANEL_OPENING
+  const shape = roundedRectShape(BODY_W, FASCIA_H, CORNER_R, 0, Y_BODY_BOTTOM + FASCIA_H / 2)
+  shape.holes.push(roundedRectHole(w, h, mm(1.2), cx, cy))
   const bevel = mm(0.6)
-  const depth = Z_RAIL_FRONT - Z_CHASSIS_FRONT
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: depth - bevel,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: 0,
-    bevelSegments: 2,
-    curveSegments: 7,
-    steps: 1,
-  })
-  g.translate(0, 0, Z_CHASSIS_FRONT)
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(44))
-  const out = prep(g)
-  applyDraft(out, Y_BODY_BOTTOM, Y_FASCIA_TOP)
-  return out
+  const depth = Z_RAIL_FRONT - Z_CHASSIS_FRONT - bevel
+  const g = extrudeZ(shape, Z_CHASSIS_FRONT, 44, { depth, bevel, curveSegments: 7 })
+  applyDraft(g)
+  return g
 }
 
-/** Straight-edged polygon as an extrusion hole. */
-function polyPath(points: readonly (readonly [number, number])[]): THREE.Path {
-  const p = new THREE.Path()
-  const first = points[0]
-  if (first === undefined) return p
-  p.moveTo(first[0], first[1])
-  for (let i = 1; i < points.length; i++) {
-    const pt = points[i]
-    if (pt !== undefined) p.lineTo(pt[0], pt[1])
-  }
-  p.autoClose = true
-  return p
+/** Corners of the cartridge recess, grown outwards by `grow` mm. Its left edge is the diagonal. */
+function recessOutline(grow: number): THREE.Vector2[] {
+  const { x0, x0Bottom, x1, y0, y1 } = RECESS
+  return [
+    new THREE.Vector2(fx(x0 - grow), fy(y0 - grow)),
+    new THREE.Vector2(fx(x1 + grow), fy(y0 - grow)),
+    new THREE.Vector2(fx(x1 + grow), fy(y1 + grow)),
+    new THREE.Vector2(fx(x0Bottom - grow), fy(y1 + grow)),
+  ]
 }
 
 /**
- * The black insert panel, with every opening cut as real geometry:
- *
- *  - the recessed cartridge zone, whose **left edge is the diagonal chamfer**
- *    visible in the reference — the front-panel echo of the keyboard's angled
- *    notch, and a large part of why the real panel does not read as flat;
- *  - the glossy POWER strip recess;
- *  - the shallow bezel the ten pushbuttons sit in.
- *
- * The extrusion bevel gives every one of those edges a fillet, so each picks up
- * its own specular line instead of dying as a painted rectangle.
+ * The black insert panel. Its openings (cartridge recess, POWER strip, button bezel) are cut as
+ * real geometry, and the bevel gives each edge a fillet that picks up its own specular line.
  */
 function fasciaGeometry(): THREE.BufferGeometry {
-  const w = PANEL_OPENING.x1 - PANEL_OPENING.x0
-  const h = PANEL_OPENING.yHi - PANEL_OPENING.yLo
-  const cx = -BODY_W / 2 + (PANEL_OPENING.x0 + PANEL_OPENING.x1) / 2
-  const cy = (PANEL_OPENING.yLo + PANEL_OPENING.yHi) / 2
+  const { w, h, cx, cy } = PANEL_OPENING
   const shape = roundedRectShape(w, h, mm(1), cx, cy)
-
-  shape.holes.push(
-    polyPath([
-      [fx(RECESS.xTop), fy(RECESS.yTop)],
-      [fx(RECESS.xRight), fy(RECESS.yTop)],
-      [fx(RECESS.xRight), fy(RECESS.yBottom)],
-      [fx(RECESS.xBottom), fy(RECESS.yBottom)],
-    ]),
-  )
-  shape.holes.push(
-    roundedRectPath(
-      mm(POWER_STRIP.x1 - POWER_STRIP.x0),
-      mm(POWER_STRIP.y1 - POWER_STRIP.y0),
-      mm(0.8),
-      fx((POWER_STRIP.x0 + POWER_STRIP.x1) / 2),
-      fy((POWER_STRIP.y0 + POWER_STRIP.y1) / 2),
-    ),
-  )
-  shape.holes.push(
-    roundedRectPath(
-      mm(BUTTONS.bezel.x1 - BUTTONS.bezel.x0),
-      mm(BUTTONS.bezel.y1 - BUTTONS.bezel.y0),
-      mm(0.8),
-      fx((BUTTONS.bezel.x0 + BUTTONS.bezel.x1) / 2),
-      fy((BUTTONS.bezel.y0 + BUTTONS.bezel.y1) / 2),
-    ),
-  )
-
+  const recess = new THREE.Path(recessOutline(0))
+  recess.autoClose = true
+  shape.holes.push(recess)
+  for (const r of [POWER_STRIP, BUTTONS.bezel]) {
+    shape.holes.push(roundedRectHole(mm(r.w), mm(r.h), mm(0.8), fx(r.cx), fy(r.cy)))
+  }
   const bevel = mm(0.9)
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: mm(3) - bevel,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: 0,
-    bevelSegments: 2,
-    curveSegments: 6,
-    steps: 1,
-  })
-  g.translate(0, 0, Z_FASCIA_FRONT - mm(3))
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(40))
-  return prep(g)
+  return extrudeZ(shape, Z_FASCIA_FRONT - mm(3), 40, { depth: mm(3) - bevel, bevel, curveSegments: 6 })
 }
 
 /** Graphite ring around the recessed back plate — the 2 mm rebate you can see. */
 function rearFrameGeometry(): THREE.BufferGeometry {
-  const frameH = Y_FRAME_TOP - Y_BODY_BOTTOM
-  const frameCy = (Y_FRAME_TOP + Y_BODY_BOTTOM) / 2
-  const plateCy = Y_PLATE_TOP - PLATE_H / 2
-  const shape = roundedRectShape(BODY_W, frameH, CORNER_R, 0, frameCy)
-  shape.holes.push(roundedRectPath(PLATE_W, PLATE_H, mm(1.5), 0, plateCy))
+  const height = Y_FRAME_TOP - Y_BODY_BOTTOM
+  const shape = roundedRectShape(BODY_W, height, CORNER_R, 0, (Y_FRAME_TOP + Y_BODY_BOTTOM) / 2)
+  shape.holes.push(roundedRectHole(PLATE_W, PLATE_H, mm(1.5), 0, Y_PLATE_MID))
   const bevel = mm(1.2)
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: mm(4),
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: 0,
-    bevelSegments: 2,
-    curveSegments: 5,
-    steps: 1,
-  })
-  g.translate(0, 0, Z_BACK_OUTER + bevel)
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(46))
-  return prep(g)
+  return extrudeZ(shape, Z_BACK_OUTER + bevel, 46, { depth: mm(4), bevel, curveSegments: 5 })
 }
 
 /**
- * Back plate: the lighter grey moulding, with every vent slot as a real
- * through-hole so the recess walls catch light at grazing angles.
+ * Back plate: the lighter grey moulding. Vent slots and connector apertures are real
+ * through-holes, so the recess walls catch light at grazing angles.
  */
 function backPlateGeometry(): THREE.BufferGeometry {
-  const plateCy = Y_PLATE_TOP - PLATE_H / 2
-  const shape = roundedRectShape(PLATE_W, PLATE_H, mm(1.2), 0, plateCy)
-  // Real through-slots with square ends and a 0.3 mm corner break — a punched
-  // steel louvre, not a stadium capsule from an array modifier.
-  for (const bank of VENT_BANKS) {
-    for (const slot of ventSlots(bank)) {
-      shape.holes.push(
-        roundedRectPath(
-          mm(slot.w),
-          mm(slot.y1 - slot.y0),
-          mm(0.3),
-          bx(slot.x + slot.w / 2),
-          by((slot.y0 + slot.y1) / 2),
-        ),
-      )
+  const shape = roundedRectShape(PLATE_W, PLATE_H, mm(1.2), 0, Y_PLATE_MID)
+  // Square ends with a 0.3 mm corner break: a punched steel louvre, not a stadium capsule.
+  for (const slot of VENT_SLOTS) {
+    const cx = bx(slot.x + slot.w / 2)
+    const cy = by((slot.y0 + slot.y1) / 2)
+    shape.holes.push(roundedRectHole(mm(slot.w), mm(slot.y1 - slot.y0), mm(0.3), cx, cy))
+  }
+  for (const { x, y, hole } of RECT_PORTS) {
+    if (hole !== undefined) {
+      shape.holes.push(roundedRectHole(mm(hole.w), mm(hole.h), mm(0.6), bx(x), by(y)))
     }
   }
-  // Header apertures. Each shroud drops into its hole with ~2 mm of clearance,
-  // so the housing is genuinely seated in the plate instead of glued on top.
-  for (const a of HEADER_APERTURES) {
-    shape.holes.push(roundedRectPath(mm(a.w), mm(a.h), mm(0.6), bx(a.x), by(a.y)))
+  for (const { x, y, hole } of ROUND_PORTS) {
+    if (hole !== undefined) shape.holes.push(circlePath(mm(hole), bx(x), by(y)))
   }
-  for (const h of PLATE_HOLES) {
-    shape.holes.push(circlePath(mm(h.r), bx(h.x), by(h.y)))
-  }
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: mm(4),
-    bevelEnabled: false,
-    curveSegments: 3,
-    steps: 1,
-  })
-  g.translate(0, 0, Z_PLATE_FACE)
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(40))
-  return prep(g)
+  return extrudeZ(shape, Z_PLATE_FACE, 40, { depth: mm(4), curveSegments: 3 })
 }
 
 /** Four soft rubber feet, turned profile with a rounded ground edge. */
-function feetGeometry(): THREE.BufferGeometry | null {
-  const profile: THREE.Vector2[] = [
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(mm(6.4), 0),
-    new THREE.Vector2(mm(8.2), mm(0.7)),
-    new THREE.Vector2(mm(9), mm(1.9)),
-    new THREE.Vector2(mm(9), mm(4.6)),
-    new THREE.Vector2(mm(8.3), mm(5.8)),
-    new THREE.Vector2(0, mm(6)),
-  ]
+function feetGeometries(): THREE.BufferGeometry[] {
+  const profile = ([[0, 0], [6.4, 0], [8.2, 0.7], [9, 1.9], [9, 4.6], [8.3, 5.8], [0, 6]] as const).map(
+    ([r, y]) => new THREE.Vector2(mm(r), mm(y)),
+  )
   const parts: THREE.BufferGeometry[] = []
-  const dx = BODY_W / 2 - mm(34)
-  const dz = BODY_D / 2 - mm(34)
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const g = new THREE.LatheGeometry(profile, 24)
-      g.translate(sx * dx, 0, sz * dz)
+      g.translate(sx * (BODY_W / 2 - mm(34)), 0, sz * (BODY_D / 2 - mm(34)))
       parts.push(prep(g, 0.05))
     }
   }
-  return mergeAll(parts)
+  return parts
 }
 
 // ---------------------------------------------------------------------------
-// Back panel hardware
+// Back panel hardware. Sizes and positions are in plate millimetres; every `z` is in metres.
 // ---------------------------------------------------------------------------
 
 /** Geometry accumulated per material, merged into one draw call at the end. */
-type Bucket = Map<string, THREE.BufferGeometry[]>
+type Bucket = Map<MaterialKey, THREE.BufferGeometry[]>
 
-function put(bucket: Bucket, key: string, geo: THREE.BufferGeometry): void {
+function put(bucket: Bucket, key: MaterialKey, geo: THREE.BufferGeometry): void {
   const list = bucket.get(key)
   if (list === undefined) bucket.set(key, [geo])
   else list.push(geo)
 }
 
-/** A cylindrical port standing `out` mm proud of the back plate. */
-function portCyl(r: number, out: number, x: number, y: number, segments = 20): THREE.BufferGeometry {
-  return cylZ(mm(r), mm(r), mm(out + 2), bx(x), by(y), Z_PLATE_FACE - mm(out), segments)
-}
-
-/** Flat face inside a port, `depth` mm behind the plate surface. */
-function portFace(r: number, out: number, depth: number, x: number, y: number, segments = 20): THREE.BufferGeometry {
-  return discZ(mm(r), bx(x), by(y), Z_PLATE_FACE - mm(out) + mm(depth), segments)
+/** `boxAt` on the back plate. */
+function plateBox(w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  return boxAt(mm(w), mm(h), mm(d), bx(x), by(y), z)
 }
 
 /**
- * Pan-head Phillips chassis screw. Domed head, a real cross recess with dark
- * walls, and a countersink shadow ring dished into the paint around it — the
- * three reads that separate a screw from a grey lump at macro distance.
+ * Cylinder along Z. `zFace` is its outward (−Z) end, of radius `rNear`; it grows inward. A cap
+ * would sit flat across a connector's mouth and hide its inside: leave those `open`.
  */
-function screw(bucket: Bucket, metalKey: string, x: number, y: number, r: number): void {
-  const rim = Z_PLATE_FACE - mm(1.25)
-  const crown = Z_PLATE_FACE - mm(1.9)
-  // Countersink: the plate dishes very slightly under the head.
-  put(bucket, 'deepDark', ringZ(mm(r * 0.98), mm(r * 1.5), bx(x), by(y), Z_PLATE_FACE - mm(0.04), 20))
-  // Barrel + dome.
-  put(bucket, metalKey, tubeZ(mm(r), mm(r), mm(1.6), bx(x), by(y), rim, 20))
-  put(bucket, metalKey, ringZ(mm(r * 0.62), mm(r), bx(x), by(y), rim, 20))
-  put(bucket, metalKey, tubeZ(mm(r * 0.62), mm(r * 0.62), mm(0.7), bx(x), by(y), crown, 20))
-  put(bucket, metalKey, discZ(mm(r * 0.62), bx(x), by(y), crown, 20))
-  // Cross recess: two crossed troughs standing 0.03 mm proud of the crown so
-  // they win the depth test instead of z-fighting it, as the old version did.
-  const rz = crown - mm(0.03)
-  const wide = mm(r * 1.06)
-  const narrow = mm(r * 0.26)
-  put(bucket, 'deepDark', boxAt(wide, narrow, mm(0.5), bx(x), by(y), rz + mm(0.25)))
-  put(bucket, 'deepDark', boxAt(narrow, wide, mm(0.5), bx(x), by(y), rz + mm(0.25)))
-}
-
-/**
- * A DIN socket built the way the physical part is: a black moulded flange proud
- * of the plate, a real bore, the bright steel shield ring the shell carries at
- * the mouth, an insulator disc set back inside, drilled pin sockets and the
- * keyway notch at twelve o'clock. Printed dots do not survive this distance.
- */
-function dinSocket(
-  bucket: Bucket,
+function cylZ(
+  rFar: number,
+  rNear: number,
+  len: number,
   x: number,
   y: number,
-  outerR: number,
-  pins: readonly { readonly r: number; readonly a: number }[],
-): void {
+  zFace: number,
+  segments: number,
+  ends: 'capped' | 'open' = 'capped',
+): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(mm(rFar), mm(rNear), mm(len), segments, 1, ends === 'open')
+  g.rotateX(Math.PI / 2)
+  g.translate(bx(x), by(y), zFace + mm(len) / 2)
+  return prep(g)
+}
+
+/**
+ * Inward-facing wall of a drilled hole: a tube turned inside out. Winding is reversed *and*
+ * normals are negated, so it shades as a hole rather than as a peg.
+ */
+function boreZ(
+  r: number,
+  len: number,
+  x: number,
+  y: number,
+  zFace: number,
+  segments: number,
+): THREE.BufferGeometry {
+  const g = cylZ(r, r, len, x, y, zFace, segments, 'open')
+  for (const { array, itemSize } of Object.values(g.attributes)) {
+    // Swap the second and third corner of each triangle.
+    for (let i = itemSize; i < array.length; i += 3 * itemSize) {
+      const second = array.slice(i, i + itemSize)
+      array.copyWithin(i, i + itemSize, i + 2 * itemSize)
+      array.set(second, i + itemSize)
+    }
+  }
+  const normal = g.getAttribute('normal')
+  for (let i = 0; i < normal.count; i++) {
+    normal.setXYZ(i, -normal.getX(i), -normal.getY(i), -normal.getZ(i))
+  }
+  return g
+}
+
+/** Turns a flat shape towards −Z and sets it on the plate. */
+function flatZ(g: THREE.BufferGeometry, x: number, y: number, z: number): THREE.BufferGeometry {
+  g.rotateY(Math.PI)
+  g.translate(bx(x), by(y), z)
+  return prep(g)
+}
+
+/** Disc, for recessed connector faces and pin fields. */
+function discZ(r: number, x: number, y: number, z: number, segments: number): THREE.BufferGeometry {
+  return flatZ(new THREE.CircleGeometry(mm(r), segments), x, y, z)
+}
+
+/** Flat annulus: connector flanges, washers, chassis-nut rings. */
+function ringZ(
+  rInner: number,
+  rOuter: number,
+  x: number,
+  y: number,
+  z: number,
+  segments: number,
+): THREE.BufferGeometry {
+  return flatZ(new THREE.RingGeometry(mm(rInner), mm(rOuter), segments), x, y, z)
+}
+
+/**
+ * The walls of a punched louvre, lined in cavity black. The plate's own extrusion walls carry
+ * its paint, so under a grazing key every slot would read as a bright-edged groove; real louvre
+ * walls see almost no sky and are the darkest thing on the panel.
+ */
+function lineSlot(bucket: Bucket, slot: (typeof VENT_SLOTS)[number]): void {
+  const t = mm(0.16)
+  const w = mm(slot.w)
+  const h = mm(slot.y1 - slot.y0)
+  const depth = mm(2.1)
+  const x = bx(slot.x + slot.w / 2)
+  const y = by((slot.y0 + slot.y1) / 2)
+  const z = Z_PLATE_FACE + mm(0.1) + depth / 2
+  put(bucket, 'deepDark', boxAt(t, h, depth, x - w / 2 + t / 2, y, z))
+  put(bucket, 'deepDark', boxAt(t, h, depth, x + w / 2 - t / 2, y, z))
+  put(bucket, 'deepDark', boxAt(w, t, depth, x, y + h / 2 - t / 2, z))
+}
+
+/** A capped cylinder standing `out` proud of the plate: the fuse holder and the cord grommet. */
+function plug(bucket: Bucket, r: number, out: number, x: number, y: number): void {
+  const faceZ = Z_PLATE_FACE - mm(out)
+  put(bucket, 'dark', cylZ(r, r, out + 2, x, y, faceZ, 22))
+  put(bucket, 'dark', discZ(r, x, y, faceZ + mm(0.05), 22))
+}
+
+/**
+ * Pan-head Phillips chassis screw: domed head, a real cross recess with dark walls, and a
+ * countersink shadow ring dished into the paint — the three reads that separate a screw from a
+ * grey lump at macro distance.
+ */
+function screw(bucket: Bucket, metalKey: MaterialKey, x: number, y: number, r: number): void {
+  const rim = Z_PLATE_FACE - mm(1.25)
+  const crown = Z_PLATE_FACE - mm(1.9)
+  const rDome = r * 0.62
+  put(bucket, 'deepDark', ringZ(r * 0.98, r * 1.5, x, y, Z_PLATE_FACE - mm(0.04), 20))
+  // Barrel + dome.
+  put(bucket, metalKey, cylZ(r, r, 1.6, x, y, rim, 20, 'open'))
+  put(bucket, metalKey, ringZ(rDome, r, x, y, rim, 20))
+  put(bucket, metalKey, cylZ(rDome, rDome, 0.7, x, y, crown, 20, 'open'))
+  put(bucket, metalKey, discZ(rDome, x, y, crown, 20))
+  // Cross recess: two crossed troughs, 0.03 mm proud of the crown to win the depth test.
+  const crossZ = crown - mm(0.03) + mm(0.25)
+  put(bucket, 'deepDark', plateBox(r * 1.06, r * 0.26, 0.5, x, y, crossZ))
+  put(bucket, 'deepDark', plateBox(r * 0.26, r * 1.06, 0.5, x, y, crossZ))
+}
+
+interface Pin {
+  readonly r: number
+  readonly a: number
+}
+
+/** The 8 pins of DIN 45326: a 300° arc opening downwards under the keyway. */
+const DIN8_PINS: readonly Pin[] = Array.from({ length: 8 }, (_, i) => ({
+  r: 3.5,
+  a: Math.PI / 2 + ((300 * Math.PI) / 180) * (i / 7 - 0.5),
+}))
+
+/** Concentric pin ring, for the 13-way DIN 41524 keyboard connector. */
+function dinRing(count: number, r: number, phase: number): Pin[] {
+  return Array.from({ length: count }, (_, i) => ({ r, a: phase + (i / count) * Math.PI * 2 }))
+}
+
+/**
+ * A DIN socket built the way the physical part is, down to the drilled pin sockets: printed dots
+ * do not survive this distance.
+ */
+function dinSocket(bucket: Bucket, x: number, y: number, outerR: number, pins: readonly Pin[]): void {
   // 2.4 mm of moulded flange, matching the wide black ring on the reference part.
   const boreR = outerR - 2.4
   const proud = 2.2
-  // 3.4 mm, not 5.2: any deeper and the insulator sits in its own shadow and
-  // the whole socket collapses back into the featureless black disc it was.
+  // Any deeper than 3.4 mm and the insulator sits in its own shadow: a featureless black disc.
   const depth = 3.4
   const faceZ = Z_PLATE_FACE - mm(proud)
+  const lipZ = faceZ - mm(0.7)
   const insZ = faceZ + mm(depth)
 
   // Moulded flange, with a chamfer that catches a rim highlight.
-  put(bucket, 'dinBody', tubeZ(mm(outerR), mm(outerR), mm(proud + 1.4), bx(x), by(y), faceZ, 32))
-  put(bucket, 'dinBody', tubeZ(mm(outerR), mm(outerR - 0.7), mm(0.7), bx(x), by(y), faceZ - mm(0.7), 32))
-  put(bucket, 'dinBody', ringZ(mm(boreR), mm(outerR - 0.7), bx(x), by(y), faceZ - mm(0.7), 32))
-  put(bucket, 'dinBody', boreZ(mm(boreR), mm(depth + 0.7), bx(x), by(y), faceZ - mm(0.7), 32))
+  put(bucket, 'dinBody', cylZ(outerR, outerR, proud + 1.4, x, y, faceZ, 32, 'open'))
+  put(bucket, 'dinBody', cylZ(outerR, outerR - 0.7, 0.7, x, y, lipZ, 32, 'open'))
+  put(bucket, 'dinBody', ringZ(boreR, outerR - 0.7, x, y, lipZ, 32))
+  put(bucket, 'dinBody', boreZ(boreR, depth + 0.7, x, y, lipZ, 32))
   // Steel shield ring just inside the mouth.
-  put(bucket, 'dinShell', ringZ(mm(boreR - 0.35), mm(boreR), bx(x), by(y), faceZ + mm(0.3), 32))
-  put(bucket, 'dinShell', boreZ(mm(boreR - 0.35), mm(1.2), bx(x), by(y), faceZ + mm(0.3), 32))
-  // Insulator disc.
-  put(bucket, 'dinInsert', discZ(mm(boreR), bx(x), by(y), insZ, 32))
+  put(bucket, 'dinShell', ringZ(boreR - 0.35, boreR, x, y, faceZ + mm(0.3), 32))
+  put(bucket, 'dinShell', boreZ(boreR - 0.35, 1.2, x, y, faceZ + mm(0.3), 32))
+  put(bucket, 'dinInsert', discZ(boreR, x, y, insZ, 32))
   // Keyway slot, cut into the shell at the top of the bore.
-  put(
-    bucket,
-    'deepDark',
-    boxAt(mm(2.0), mm(1.4), mm(1.6), bx(x), by(y - (boreR - 0.55)), faceZ + mm(0.9)),
-  )
-  // Pin sockets: a bright contact sleeve round a drilled bore. The sleeve is
-  // what makes 8 or 13 individual pins countable at macro distance.
+  put(bucket, 'deepDark', plateBox(2.0, 1.4, 1.6, x, y - (boreR - 0.55), faceZ + mm(0.9)))
+  // Pin sockets: a bright contact sleeve round a drilled bore. The sleeve is what makes 8 or 13
+  // individual pins countable at macro distance.
   for (const pin of pins) {
     const px = x + Math.cos(pin.a) * pin.r
     const py = y + Math.sin(pin.a) * pin.r
-    put(bucket, 'dinShell', ringZ(mm(0.52), mm(0.86), bx(px), by(py), insZ - mm(0.04), 12))
-    put(bucket, 'deepDark', boreZ(mm(0.52), mm(1.6), bx(px), by(py), insZ - mm(0.04), 10))
-    put(bucket, 'deepDark', discZ(mm(0.52), bx(px), by(py), insZ + mm(1.56), 10))
+    put(bucket, 'dinShell', ringZ(0.52, 0.86, px, py, insZ - mm(0.04), 12))
+    put(bucket, 'deepDark', boreZ(0.52, 1.6, px, py, insZ - mm(0.04), 10))
+    put(bucket, 'deepDark', discZ(0.52, px, py, insZ + mm(1.56), 10))
   }
-}
-
-/** Pin ring for the DIN 45326 family — an arc opening downwards under the keyway. */
-function dinPins(count: number, radius: number, spreadDeg: number): { r: number; a: number }[] {
-  const out: { r: number; a: number }[] = []
-  const spread = (spreadDeg * Math.PI) / 180
-  for (let i = 0; i < count; i++) {
-    const t = count === 1 ? 0.5 : i / (count - 1)
-    out.push({ r: radius, a: Math.PI / 2 + spread * (t - 0.5) })
-  }
-  return out
-}
-
-/** Concentric pin ring, for the 13-way DIN 41524 keyboard connector. */
-function dinRing(count: number, radius: number, phase = 0): { r: number; a: number }[] {
-  const out: { r: number; a: number }[] = []
-  for (let i = 0; i < count; i++) out.push({ r: radius, a: phase + (i / count) * Math.PI * 2 })
-  return out
 }
 
 /**
- * A shrouded two-row header with ejector latches — the family used for both
- * BUS EXPANSION and PARALLEL PRINTER on the reference plate.
- *
- * Every element is derived from `len`, so the contact field is structurally
- * incapable of running past the housing that contains it (the r1 render had
- * pins floating outside the shroud at the left end). The whole assembly sits in
- * a recessed aperture with a dark gap line round it, and stands only 2.6 mm
- * proud instead of the previous 8 mm.
+ * A shrouded two-row header with ejector latches: BUS EXPANSION and PARALLEL PRINTER on the
+ * reference plate. Every element is derived from `len`, so the contact field cannot run past the
+ * housing that contains it.
  */
 function shroudedHeader(
   bucket: Bucket,
@@ -1996,248 +1463,156 @@ function shroudedHeader(
   perRow: number,
   rowGap: number,
 ): void {
-  const proud = 2.6
-  const faceZ = Z_PLATE_FACE - mm(proud)
   const wall = 2.2
   const depth = 6.4
+  const faceZ = Z_PLATE_FACE - mm(2.6)
 
   // Dark rebate behind the plate aperture: the gap line round the housing.
-  put(
-    bucket,
-    'deepDark',
-    boxAt(mm(len + 4), mm(height + 4), mm(2.6), bx(cx), by(cy), Z_PLATE_FACE + mm(1.4)),
-  )
+  put(bucket, 'deepDark', plateBox(len + 4, height + 4, 2.6, cx, cy, Z_PLATE_FACE + mm(1.4)))
 
-  // Shroud is a *frame*, not a block: a solid box would occlude its own cavity,
-  // which is exactly how the first pass ended up with invisible contacts.
-  const zMid = faceZ + mm(depth / 2)
-  put(bucket, 'dinBody', boxAt(mm(len), mm(wall), mm(depth), bx(cx), by(cy - (height - wall) / 2), zMid))
-  put(bucket, 'dinBody', boxAt(mm(len), mm(wall), mm(depth), bx(cx), by(cy + (height - wall) / 2), zMid))
-  for (const sx of [-1, 1]) {
-    put(
-      bucket,
-      'dinBody',
-      boxAt(mm(wall), mm(height), mm(depth), bx(cx + sx * (len - wall) / 2), by(cy), zMid),
-    )
+  // The shroud is a *frame*: a solid block would occlude its own cavity and hide the contacts.
+  const shroudZ = faceZ + mm(depth / 2)
+  for (const side of [-1, 1]) {
+    put(bucket, 'dinBody', plateBox(len, wall, depth, cx, cy + (side * (height - wall)) / 2, shroudZ))
+  }
+  for (const side of [-1, 1]) {
+    put(bucket, 'dinBody', plateBox(wall, height, depth, cx + (side * (len - wall)) / 2, cy, shroudZ))
   }
   // Cavity back wall.
-  const backZ = faceZ + mm(depth - 0.8)
-  put(bucket, 'deepDark', boxAt(mm(len), mm(height), mm(1.6), bx(cx), by(cy), backZ))
+  put(bucket, 'deepDark', plateBox(len, height, 1.6, cx, cy, faceZ + mm(depth - 0.8)))
 
   // Pale insulator block the contacts stand on, set back inside the cavity.
   const insW = len - 2 * wall - 1.6
   const insH = height - 2 * wall - 0.8
   const insFace = faceZ + mm(3.0)
-  put(bucket, 'connectorBody', boxAt(mm(insW), mm(insH), mm(2.6), bx(cx), by(cy), insFace + mm(1.3)))
-
+  put(bucket, 'connectorBody', plateBox(insW, insH, 2.6, cx, cy, insFace + mm(1.3)))
   // Brushed shield strip along the top lip.
-  put(
-    bucket,
-    'shellMetal',
-    boxAt(mm(len - 2.4), mm(0.9), mm(0.9), bx(cx), by(cy - height / 2 + 0.6), faceZ + mm(0.45)),
-  )
+  put(bucket, 'shellMetal', plateBox(len - 2.4, 0.9, 0.9, cx, cy - height / 2 + 0.6, faceZ + mm(0.45)))
 
-  // Flat gold contacts, edge-on. The field is derived from the same `len` as the
-  // housing, so a row can never again run past the shroud that contains it.
+  // Flat gold contacts, edge-on.
   const field = insW - 2.4
-  const x0 = cx - field / 2
   for (const dy of [-rowGap / 2, rowGap / 2]) {
     for (let i = 0; i < perRow; i++) {
-      const px = x0 + (field * (i + 0.5)) / perRow
-      put(bucket, 'gold', boxAt(mm(0.85), mm(1.4), mm(2.0), bx(px), by(cy + dy), insFace + mm(0.2)))
+      const px = cx - field / 2 + (field * (i + 0.5)) / perRow
+      put(bucket, 'gold', plateBox(0.85, 1.4, 2.0, px, cy + dy, insFace + mm(0.2)))
     }
   }
 
   // Ejector latches, inset so nothing overhangs the housing ends.
-  for (const sx of [-1, 1]) {
-    const lx = cx + sx * (len / 2 - 1.4)
-    put(bucket, 'dinBody', boxAt(mm(2.8), mm(height + 4.4), mm(4.0), bx(lx), by(cy), faceZ + mm(2.0)))
-    put(
-      bucket,
-      'dinBody',
-      boxAt(mm(1.5), mm(1.8), mm(1.1), bx(lx), by(cy - height / 2 - 1.8), faceZ + mm(0.55)),
-    )
+  for (const side of [-1, 1]) {
+    const lx = cx + side * (len / 2 - 1.4)
+    put(bucket, 'dinBody', plateBox(2.8, height + 4.4, 4.0, lx, cy, faceZ + mm(2.0)))
+    put(bucket, 'dinBody', plateBox(1.5, 1.8, 1.1, lx, cy - height / 2 - 1.8, faceZ + mm(0.55)))
   }
 }
 
 /**
- * Round plate apertures. Without these the sockets are modelled *into* 4 mm of
- * solid steel: the insulator disc, the pin field and the black bore all end up
- * buried inside the plate and the socket renders as an empty ring.
- */
-const PLATE_HOLES: readonly { x: number; y: number; r: number }[] = [
-  { x: 54, y: 57, r: 2.5 },
-  { x: 54, y: 70.5, r: 2.5 },
-  { x: 80, y: 66, r: 5.5 },
-  { x: 107, y: 66, r: 5.5 },
-  { x: 246, y: 25, r: 6.4 },
-]
-
-/**
- * Plate apertures for the two shrouded headers. Cut as real holes so the 2 mm
- * gap round each housing reads as a dark line rather than as a decal.
- */
-const HEADER_APERTURES: readonly { x: number; y: number; w: number; h: number }[] = [
-  { x: 161.5, y: 31, w: 92.4, h: 15.0 },
-  { x: 295, y: 30, w: 52.4, h: 13.8 },
-]
-
-/**
- * GND: a brass thumb nut, not a faceted lump. Knurl is real geometry because
- * the silhouette is visible at this angle; it sits on a dark steel washer over
- * a short threaded post, and is centred on the bus connector's own centre line.
+ * GND: a brass thumb nut on a dark steel washer over a short threaded post. The knurl is real
+ * geometry because the silhouette is visible at this angle.
  */
 function groundPost(bucket: Bucket, x: number, y: number): void {
-  const wz = Z_PLATE_FACE - mm(0.9)
-  put(bucket, 'dark', tubeZ(mm(4.6), mm(4.6), mm(0.9), bx(x), by(y), wz, 26))
-  put(bucket, 'dark', ringZ(mm(1.8), mm(4.6), bx(x), by(y), wz, 26))
+  const washerZ = Z_PLATE_FACE - mm(0.9)
+  put(bucket, 'dark', cylZ(4.6, 4.6, 0.9, x, y, washerZ, 26, 'open'))
+  put(bucket, 'dark', ringZ(1.8, 4.6, x, y, washerZ, 26))
 
-  const nz = Z_PLATE_FACE - mm(3.9)
-  put(bucket, 'brass', cylZ(mm(3.4), mm(3.4), mm(3.0), bx(x), by(y), nz, 32))
-  // Dome: `cylZ` puts its first radius at +Z (into the panel), so the crown is
-  // the *second* argument. Getting this backwards turns the nut into a funnel.
-  put(bucket, 'brass', cylZ(mm(3.4), mm(2.1), mm(0.9), bx(x), by(y), nz - mm(0.9), 32))
-  put(bucket, 'brass', discZ(mm(2.1), bx(x), by(y), nz - mm(0.9), 32))
-  // 24 knurl flutes round the rim; tarnish darkens their valleys via the map.
+  const nutZ = Z_PLATE_FACE - mm(3.9)
+  const crownZ = nutZ - mm(0.9)
+  put(bucket, 'brass', cylZ(3.4, 3.4, 3.0, x, y, nutZ, 32))
+  put(bucket, 'brass', cylZ(3.4, 2.1, 0.9, x, y, crownZ, 32))
+  put(bucket, 'brass', discZ(2.1, x, y, crownZ, 32))
+  // Knurl flutes round the rim; tarnish darkens their valleys via the map.
   for (let i = 0; i < 24; i++) {
     const g = new THREE.BoxGeometry(mm(0.55), mm(0.8), mm(2.6))
     g.translate(0, mm(3.4), 0)
     g.rotateZ((i / 24) * Math.PI * 2)
-    g.translate(bx(x), by(y), nz + mm(1.5))
+    g.translate(bx(x), by(y), nutZ + mm(1.5))
     put(bucket, 'brass', prep(g, 0.05))
   }
-  put(bucket, 'dark', cylZ(mm(1.7), mm(1.7), mm(3.4), bx(x), by(y), nz + mm(3.0), 12))
+  put(bucket, 'dark', cylZ(1.7, 1.7, 3.4, x, y, nutZ + mm(3.0), 12))
 }
 
 /**
- * Panel-mount RCA. The barrel lives *behind* the plate: only the coloured
- * insulator collar shows, ~3 mm proud, with a black bore and the centre pin
- * recessed inside it. No ribbed chrome battery standing on the panel.
+ * Panel-mount RCA. The barrel lives *behind* the plate: only the coloured insulator collar
+ * shows, ~3 mm proud, with a black bore and the centre pin recessed inside it.
  */
-function rcaJack(bucket: Bucket, x: number, y: number, colourKey: string): void {
+function rcaJack(bucket: Bucket, y: number, colourKey: MaterialKey): void {
+  const x = 54
   const faceZ = Z_PLATE_FACE - mm(3.2)
   // Chassis nut flat on the plate, then the thick black housing rim.
-  put(bucket, 'dinBody', ringZ(mm(5.4), mm(6.4), bx(x), by(y), Z_PLATE_FACE - mm(0.05), 32))
-  put(bucket, 'dinBody', tubeZ(mm(5.4), mm(5.4), mm(4.2), bx(x), by(y), faceZ, 32))
-  put(bucket, 'dinBody', ringZ(mm(4.0), mm(5.4), bx(x), by(y), faceZ, 32))
-  // Coloured insulator collar: a 1.6 mm ring, the way a panel-mount RCA actually
-  // presents. Everything else the viewer sees is black housing or black bore.
+  put(bucket, 'dinBody', ringZ(5.4, 6.4, x, y, Z_PLATE_FACE - mm(0.05), 32))
+  put(bucket, 'dinBody', cylZ(5.4, 5.4, 4.2, x, y, faceZ, 32, 'open'))
+  put(bucket, 'dinBody', ringZ(4.0, 5.4, x, y, faceZ, 32))
+  // Coloured insulator collar: a 1.6 mm ring, the way a panel-mount RCA actually presents.
   const collarZ = faceZ + mm(0.4)
-  put(bucket, colourKey, tubeZ(mm(4.0), mm(4.0), mm(2.0), bx(x), by(y), collarZ, 32))
-  put(bucket, colourKey, ringZ(mm(2.4), mm(4.0), bx(x), by(y), collarZ, 32))
-  put(bucket, colourKey, boreZ(mm(2.4), mm(1.6), bx(x), by(y), collarZ, 32))
+  put(bucket, colourKey, cylZ(4.0, 4.0, 2.0, x, y, collarZ, 32, 'open'))
+  put(bucket, colourKey, ringZ(2.4, 4.0, x, y, collarZ, 32))
+  put(bucket, colourKey, boreZ(2.4, 1.6, x, y, collarZ, 32))
   // Black bore + recessed centre pin.
-  put(bucket, 'deepDark', boreZ(mm(2.3), mm(4.4), bx(x), by(y), collarZ + mm(1.6), 28))
-  put(bucket, 'deepDark', discZ(mm(2.3), bx(x), by(y), collarZ + mm(6.0), 28))
-  put(bucket, 'chrome', cylZ(mm(0.5), mm(0.5), mm(2.6), bx(x), by(y), collarZ + mm(3.4), 16))
-  put(bucket, 'chrome', discZ(mm(0.5), bx(x), by(y), collarZ + mm(3.4), 16))
+  put(bucket, 'deepDark', boreZ(2.3, 4.4, x, y, collarZ + mm(1.6), 28))
+  put(bucket, 'deepDark', discZ(2.3, x, y, collarZ + mm(6.0), 28))
+  put(bucket, 'chrome', cylZ(0.5, 0.5, 2.6, x, y, collarZ + mm(3.4), 16))
+  put(bucket, 'chrome', discZ(0.5, x, y, collarZ + mm(3.4), 16))
 }
 
 /** Everything that sticks out of, or is drilled into, the back plate. */
-function buildBackHardware(bucket: Bucket): {
+function buildBackHardware(bucket: Bucket, materials: Materials): {
   readonly knobPivot: THREE.Object3D
   readonly voltageSlider: THREE.Mesh
 } {
   // ── Interior seen through the vent slots ─────────────────────────────────
-  // Real apertures need something behind them: a dark shell, the edge of the
-  // main board, and a loom of coloured wire visible through the upper-left bank.
-  // Everything visible through a slot has to live in the 0–2 mm window between
-  // the plate's inner face and the upper shell's rear wall (`Z_BODY_BACK` sits at
-  // `Z_PLATE_FACE + 2 mm`). Earlier passes parked the loom 6–14 mm in, i.e.
-  // *inside* the solid shell, which is why the slots read as opaque grooves.
-  put(
-    bucket,
-    'deepDark',
-    boxAt(PLATE_W, PLATE_H, mm(1.2), 0, Y_PLATE_TOP - PLATE_H / 2, Z_PLATE_FACE + mm(2.3)),
-  )
-  // Cavity-black walls in every louvre, so a slot is a hole and not a groove.
-  for (const bank of VENT_BANKS) {
-    for (const slot of ventSlots(bank)) {
-      for (const wall of slotWalls(
-        mm(slot.w),
-        mm(slot.y1 - slot.y0),
-        mm(2.1),
-        bx(slot.x + slot.w / 2),
-        by((slot.y0 + slot.y1) / 2),
-        Z_PLATE_FACE + mm(0.1),
-      )) {
-        put(bucket, 'deepDark', wall)
-      }
-    }
-  }
+  // All of it has to live in the 0.4–2.2 mm window between the plate's inner face and the
+  // shell's rear wall (`Z_BODY_BACK` = `Z_PLATE_FACE` + 2 mm). Any deeper it is inside solid
+  // plastic and the slots read as opaque grooves.
+  put(bucket, 'deepDark', boxAt(PLATE_W, PLATE_H, mm(1.2), 0, Y_PLATE_MID, Z_PLATE_FACE + mm(2.3)))
+  for (const slot of VENT_SLOTS) lineSlot(bucket, slot)
 
-  /**
-   * What the louvres actually reveal.
-   *
-   * Re-traced off the reference at 2.6×, because the r4 pass had this badly wrong:
-   * a 126 mm board edge and four full-width wires meant *every* slot in the bank
-   * showed the same green at the same height with the same red/blue dashes over
-   * it, and the whole left third read as a printed barcode — a louder CG tell than
-   * the empty grooves it replaced.
-   *
-   * On the machine, ~80 % of the bank is black. Content appears in one window
-   * (panel-mm 74–128): a pale bundle of mains-side wiring dressed against the
-   * shell, three thin colour-coded wires crossing it at an angle, a varnished
-   * amber transformer body glimpsed through the lower row, and a sliver of board
-   * at the right end. Nothing is horizontal and nothing spans the bank.
-   *
-   * Everything has to live in the 0.4–2.2 mm window between the plate's inner face
-   * and the shell's rear wall (`Z_BODY_BACK` = `Z_PLATE_FACE` + 2 mm); parked any
-   * deeper it is inside solid plastic and the slots go opaque again.
-   */
-  for (const bundle of [
-    { key: 'loomPale', x: 96, y: 5.6, len: 34, r: 1.5, tilt: 0.06, z: 1.3 },
-    { key: 'loomPale', x: 102, y: 9.2, len: 26, r: 1.3, tilt: -0.09, z: 1.5 },
-    { key: 'loomPale', x: 92, y: 12.4, len: 18, r: 1.1, tilt: 0.13, z: 1.2 },
-    { key: 'transformer', x: 93, y: 26.5, len: 26, r: 4.2, tilt: 0.0, z: 1.4 },
+  // Traced off the reference at 2.6×: ~80 % of the bank is black. Content appears in one window
+  // (panel-mm 74–128): a pale bundle of mains-side wiring dressed against the shell, a varnished
+  // amber transformer body glimpsed through the lower row, and thin colour-coded wires crossing
+  // the bundle at steep angles. Nothing is horizontal and nothing spans the bank: identical
+  // content in every slot reads as a printed barcode.
+  for (const part of [
+    { key: 'loomPale', x: 96, y: 5.6, z: 1.3, r: 1.5, len: 34, angle: Math.PI / 2 + 0.06, sides: 12 },
+    { key: 'loomPale', x: 102, y: 9.2, z: 1.5, r: 1.3, len: 26, angle: Math.PI / 2 - 0.09, sides: 12 },
+    { key: 'loomPale', x: 92, y: 12.4, z: 1.2, r: 1.1, len: 18, angle: Math.PI / 2 + 0.13, sides: 12 },
+    { key: 'transformer', x: 93, y: 26.5, z: 1.4, r: 4.2, len: 26, angle: Math.PI / 2, sides: 12 },
+    { key: 'wireRed', x: 108, y: 8.0, z: 0.85, r: 0.7, len: 15, angle: 1.05, sides: 8 },
+    { key: 'wireYellow', x: 116, y: 9.4, z: 0.95, r: 0.7, len: 13, angle: -0.85, sides: 8 },
+    { key: 'wireGreen', x: 100, y: 10.6, z: 0.8, r: 0.7, len: 11, angle: 1.25, sides: 8 },
+    { key: 'wireRed', x: 122, y: 11.8, z: 0.9, r: 0.7, len: 9, angle: -1.15, sides: 8 },
   ] as const) {
-    const g = new THREE.CylinderGeometry(mm(bundle.r), mm(bundle.r), mm(bundle.len), 12, 1, false)
-    g.rotateZ(Math.PI / 2 + bundle.tilt)
-    g.translate(bx(bundle.x), by(bundle.y), Z_PLATE_FACE + mm(bundle.z))
-    put(bucket, bundle.key, prep(g, 0.05))
+    const g = new THREE.CylinderGeometry(mm(part.r), mm(part.r), mm(part.len), part.sides)
+    g.rotateZ(part.angle)
+    g.translate(bx(part.x), by(part.y), Z_PLATE_FACE + mm(part.z))
+    put(bucket, part.key, prep(g, 0.05))
   }
-  // Three thin wires crossing the bundle at a steep angle: what makes the slots
-  // reveal *different* content slot to slot instead of one repeated stripe.
-  for (const wire of [
-    { key: 'wireRed', x: 108, y: 8.0, len: 15, angle: 1.05, z: 0.85 },
-    { key: 'wireYellow', x: 116, y: 9.4, len: 13, angle: -0.85, z: 0.95 },
-    { key: 'wireGreen', x: 100, y: 10.6, len: 11, angle: 1.25, z: 0.8 },
-    { key: 'wireRed', x: 122, y: 11.8, len: 9, angle: -1.15, z: 0.9 },
-  ] as const) {
-    const g = new THREE.CylinderGeometry(mm(0.7), mm(0.7), mm(wire.len), 8, 1, false)
-    g.rotateZ(wire.angle)
-    g.translate(bx(wire.x), by(wire.y), Z_PLATE_FACE + mm(wire.z))
-    put(bucket, wire.key, prep(g, 0.05))
-  }
-  // Board sliver at the right end of the upper bank, deep enough to sit in its
-  // own shadow — a hint of green, not a backdrop.
-  put(bucket, 'pcb', boxAt(mm(16), mm(9), mm(0.9), bx(126), by(11.0), Z_PLATE_FACE + mm(1.9)))
+  // Board sliver at the right end of the upper bank, deep enough to sit in its own shadow.
+  put(bucket, 'pcb', plateBox(16, 9, 0.9, 126, 11.0, Z_PLATE_FACE + mm(1.9)))
 
   // ── SPEAKER LEVEL knob ───────────────────────────────────────────────────
   // Collar ring stays with the panel; the knob body is a named, rotatable child.
-  put(bucket, 'dark', ringZ(mm(3.4), mm(5.6), bx(29.5), by(63), Z_PLATE_FACE - mm(0.05), 26))
-  put(bucket, 'dark', tubeZ(mm(3.4), mm(3.4), mm(1.6), bx(29.5), by(63), Z_PLATE_FACE - mm(1.5), 26))
+  put(bucket, 'dark', ringZ(3.4, 5.6, 29.5, 63, Z_PLATE_FACE - mm(0.05), 26))
+  put(bucket, 'dark', cylZ(3.4, 3.4, 1.6, 29.5, 63, Z_PLATE_FACE - mm(1.5), 26, 'open'))
   const knobPivot = new THREE.Object3D()
   knobPivot.name = 'speaker-level-knob-pivot'
   knobPivot.position.set(bx(29.5), by(63), Z_PLATE_FACE - mm(1.5))
+  tag(knobPivot, { partId: 'speaker-level-knob', label: 'Volume do alto-falante', cursor: 'grab' })
 
   // ── AUDIO / VIDEO MONOC RCA jacks ────────────────────────────────────────
-  rcaJack(bucket, 54, 57, 'rcaWhite')
-  rcaJack(bucket, 54, 70.5, 'rcaYellow')
+  rcaJack(bucket, 57, 'rcaWhite')
+  rcaJack(bucket, 70.5, 'rcaYellow')
 
   // ── DATA CORDER / RGB — 8-pin DIN 45326 ──────────────────────────────────
-  dinSocket(bucket, 80, 66, 7.7, dinPins(8, 3.5, 300))
-  dinSocket(bucket, 107, 66, 7.7, dinPins(8, 3.5, 300))
+  for (const x of [80, 107]) dinSocket(bucket, x, 66, 7.7, DIN8_PINS)
   for (const x of [80, 107]) {
     screw(bucket, 'chrome', x, 52.5, 1.9)
     // The two unpopulated mounting holes either side, as photographed.
     for (const dx of [-9, 9]) {
-      put(bucket, 'deepDark', boreZ(mm(1.0), mm(2.0), bx(x + dx), by(52.5), Z_PLATE_FACE, 12))
-      put(bucket, 'deepDark', discZ(mm(1.0), bx(x + dx), by(52.5), Z_PLATE_FACE + mm(2.0), 12))
+      put(bucket, 'deepDark', boreZ(1.0, 2.0, x + dx, 52.5, Z_PLATE_FACE, 12))
+      put(bucket, 'deepDark', discZ(1.0, x + dx, 52.5, Z_PLATE_FACE + mm(2.0), 12))
     }
   }
 
-  // ── GND brass thumb nut ──────────────────────────────────────────────────
   groundPost(bucket, 92, 31)
 
   // ── BUS EXPANSION ────────────────────────────────────────────────────────
@@ -2249,8 +1624,7 @@ function buildBackHardware(bucket: Bucket): {
     ...dinRing(4, 2.3, Math.PI / 4),
     { r: 0, a: 0 },
   ])
-  // Reference shows a brass earth screw left of the socket and a plated steel
-  // screw right of it; both are modelled as real pan-head Phillips fixings.
+  // Reference: a brass earth screw left of the socket, a plated steel screw right of it.
   screw(bucket, 'brass', 230, 25, 2.1)
   screw(bucket, 'chrome', 262, 25, 2.1)
 
@@ -2258,44 +1632,109 @@ function buildBackHardware(bucket: Bucket): {
   shroudedHeader(bucket, 295, 30, 50, 11.4, 13, 3.8)
 
   // ── FUSE holder — knurled bakelite cap ───────────────────────────────────
-  put(bucket, 'dark', portCyl(4.4, 4, 330, 66, 22))
-  put(bucket, 'dark', portFace(4.4, 4, 0.05, 330, 66, 22))
-  put(bucket, 'deepDark', boxAt(mm(5.2), mm(1), mm(1), bx(330), by(66), Z_PLATE_FACE - mm(3.9)))
+  plug(bucket, 4.4, 4, 330, 66)
+  put(bucket, 'deepDark', plateBox(5.2, 1, 1, 330, 66, Z_PLATE_FACE - mm(3.9)))
 
   // ── SWITCHED OUTLET — two mains sockets ──────────────────────────────────
   for (const x of [348, 367]) {
-    put(bucket, 'dark', boxAt(mm(13), mm(27), mm(3.2), bx(x), by(65), Z_PLATE_FACE - mm(0.8)))
+    put(bucket, 'dark', plateBox(13, 27, 3.2, x, 65, Z_PLATE_FACE - mm(0.8)))
     for (const dy of [-6.5, 6.5]) {
-      put(bucket, 'deepDark', boxAt(mm(2.6), mm(7.4), mm(0.6), bx(x), by(65 + dy), Z_PLATE_FACE - mm(2.5)))
-      put(bucket, 'deepDark', portFace(2.0, 2.45, 0, x, 65 + dy - 3.4, 12))
+      put(bucket, 'deepDark', plateBox(2.6, 7.4, 0.6, x, 65 + dy, Z_PLATE_FACE - mm(2.5)))
+      put(bucket, 'deepDark', discZ(2.0, x, 65 + dy - 3.4, Z_PLATE_FACE - mm(2.45), 12))
     }
   }
 
   // ── AC INPUT — 120 V / 240 V slider ──────────────────────────────────────
-  put(bucket, 'deepDark', boxAt(mm(10), mm(6), mm(1.2), bx(374), by(42.5), Z_PLATE_FACE - mm(0.3)))
-  const slider = new THREE.Mesh(boxAt(mm(4.2), mm(4.4), mm(2.4), 0, 0, 0))
-  slider.name = 'voltage-selector'
-  slider.position.set(bx(374) + mm(2.2), by(42.5), Z_PLATE_FACE - mm(1.4))
+  put(bucket, 'deepDark', plateBox(10, 6, 1.2, 374, 42.5, Z_PLATE_FACE - mm(0.3)))
+  const slider = boxAt(mm(4.2), mm(4.4), mm(2.4), 0, 0, 0)
+  const voltageSlider = makeMesh('voltage-selector', slider, materials.chrome, 'cast')
+  voltageSlider.position.set(bx(374) + mm(2.2), by(42.5), Z_PLATE_FACE - mm(1.4))
+  tag(voltageSlider, {
+    partId: 'voltage-selector',
+    label: 'Seletor de tensão — 120 V / 240 V',
+    cursor: 'ew-resize',
+  })
   screw(bucket, 'chrome', 359, 42.5, 2.1)
   screw(bucket, 'chrome', 389, 42.5, 2.1)
 
   // ── Mains cord grommet ───────────────────────────────────────────────────
-  put(bucket, 'dark', portCyl(5.4, 2.6, 386, 70, 22))
-  put(bucket, 'dark', portFace(5.4, 2.6, 0.05, 386, 70, 22))
+  plug(bucket, 5.4, 2.6, 386, 70)
 
-  // ── Chassis screws ───────────────────────────────────────────────────────
-  // One reusable pan-head profile, instanced at every plate fixing point.
-  for (const p of [
-    { x: 4, y: 50 },
-    { x: 4, y: 76 },
-    { x: 390, y: 60 },
-    { x: 390, y: 78 },
-    { x: 197, y: 79 },
-  ]) {
-    screw(bucket, 'chrome', p.x, p.y, 2.4)
+  for (const p of CHASSIS_SCREWS) screw(bucket, 'chrome', p.x, p.y, p.r)
+
+  return { knobPivot, voltageSlider }
+}
+
+/**
+ * Splined volume knob, built at the origin so its pivot can spin it. The splines are real
+ * geometry, not a normal map: at this camera the knob's *silhouette* is what sells it.
+ */
+function speakerKnob(materials: Materials): THREE.Object3D {
+  const knob = new THREE.Object3D()
+  knob.name = 'speaker-level-knob'
+
+  // After `rotateX(+90°)` a cylinder's *first* radius ends up at +Z, against the panel: the knob
+  // tapers outward.
+  const turned = (rPanel: number, rFace: number, len: number, z: number): THREE.BufferGeometry => {
+    const g = new THREE.CylinderGeometry(mm(rPanel), mm(rFace), mm(len), 32)
+    g.rotateX(Math.PI / 2)
+    g.translate(0, 0, -mm(z))
+    return prep(g, 0.05)
   }
+  // Chamfered collar at the panel, then the barrel.
+  const parts = [turned(5.2, 4.7, 1.2, 0.6), turned(4.7, 4.3, 5.4, 3.9)]
+  // 20 splines standing 0.7 mm off the barrel.
+  for (let i = 0; i < 20; i++) {
+    const rib = new THREE.BoxGeometry(mm(0.85), mm(1.5), mm(4.6))
+    rib.translate(0, mm(4.6), -mm(3.9))
+    rib.rotateZ((i / 20) * Math.PI * 2)
+    parts.push(prep(rib, 0.05))
+  }
+  // Flat top with a rounded edge break.
+  parts.push(turned(4.3, 3.5, 0.8, 7.0))
+  const cap = new THREE.CircleGeometry(mm(3.5), 32)
+  cap.rotateY(Math.PI)
+  cap.translate(0, 0, -mm(7.4))
+  parts.push(prep(cap, 0.05))
+  knob.add(makeMesh('speaker-level-knob-body', mergeGeometries(parts), materials.dark, 'cast'))
 
-  return { knobPivot, voltageSlider: slider }
+  // Milled pointer indent: a dark groove across the face, so the setting reads.
+  const groove = boxAt(mm(0.9), mm(3.0), mm(0.6), 0, mm(1.5), -mm(7.5))
+  knob.add(makeMesh('speaker-level-knob-pointer', groove, materials.deepDark, 'none'))
+  return knob
+}
+
+/** Moulded mains cord, leaving the grommet and sagging onto the desk. */
+function mainsCord(rubber: THREE.Material): THREE.Mesh {
+  const start = new THREE.Vector3(bx(386), by(70), Z_PLATE_FACE - mm(3))
+  const deskTouch = new THREE.Vector3(start.x - mm(78), mm(4), start.z - mm(52))
+  const curve = new THREE.CatmullRomCurve3([
+    ...catenary(start, deskTouch, 0.02, 32),
+    new THREE.Vector3(start.x - mm(150), mm(3.5), start.z - mm(66)),
+    new THREE.Vector3(start.x - mm(235), mm(3.5), start.z - mm(58)),
+  ])
+  const tube = prep(new THREE.TubeGeometry(curve, 48, mm(2.3), 10), 0.08)
+  return makeMesh('cabo-ac', tube, rubber, 'both')
+}
+
+/**
+ * The service sticker's lifted corner. Modelled rather than painted, because the tiny shadow it
+ * throws is what makes the sticker read as a physical label.
+ */
+function stickerPeel(): THREE.Mesh {
+  const paper = new THREE.MeshPhysicalMaterial({
+    name: 'sticker-peel',
+    color: INK_AMBER,
+    // Aged paper, not a lacquered swatch: it must not mirror the floor.
+    roughness: 0.72,
+    side: THREE.DoubleSide,
+    dithering: true,
+  })
+  const corner = new THREE.PlaneGeometry(mm(5.5), mm(6), 2, 2)
+  const mesh = makeMesh('adesivo-descolando', corner, paper, 'cast')
+  mesh.rotation.set(0, Math.PI - 0.34, 0.05)
+  mesh.position.set(bx(171.4), by(77.6), Z_PLATE_FACE - mm(0.75))
+  return mesh
 }
 
 // ---------------------------------------------------------------------------
@@ -2303,181 +1742,249 @@ function buildBackHardware(bucket: Bucket): {
 // ---------------------------------------------------------------------------
 
 /**
- * A rounded slab facing the viewer: `w × h` in the XY plane, `depth` deep, with
- * its front face landing exactly on `zFront`. Buttons, covers and mouldings all
- * get a real edge radius this way rather than a razor-sharp box.
+ * A rounded slab facing the viewer, in panel millimetres, with its front face landing exactly
+ * on `front` (metres). Buttons and mouldings get a real edge radius this way.
  */
-function frontSlab(
-  w: number,
-  h: number,
-  cornerR: number,
-  depth: number,
-  x: number,
-  y: number,
-  zFront: number,
-  bevel = mm(0.35),
-): THREE.BufferGeometry {
-  const b = Math.min(bevel, depth / 2 - 1e-6, w / 4, h / 4)
-  const shape = roundedRectShape(w - 2 * b, h - 2 * b, Math.max(cornerR - b, 1e-4), x, y)
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: depth - 2 * b,
-    bevelEnabled: true,
-    bevelThickness: b,
-    bevelSize: b,
-    bevelOffset: 0,
-    bevelSegments: 2,
-    curveSegments: 4,
-    steps: 1,
-  })
-  g.translate(0, 0, zFront - depth + b)
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(44))
-  return prep(g)
+function frontSlab(o: {
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+  readonly depth: number
+  readonly corner: number
+  readonly bevel: number
+  readonly front: number
+}): THREE.BufferGeometry {
+  const bevel = mm(o.bevel)
+  const depth = mm(o.depth)
+  const corner = Math.max(mm(o.corner) - bevel, 1e-4)
+  const shape = roundedRectShape(mm(o.w) - 2 * bevel, mm(o.h) - 2 * bevel, corner, fx(o.x), fy(o.y))
+  return extrudeZ(shape, o.front - depth + bevel, 44, { depth: depth - 2 * bevel, bevel, curveSegments: 4 })
 }
 
-const FZ = Z_FASCIA_FRONT
+/**
+ * The 2 mm slab that closes a recess of the front panel from behind, wider and taller than it by
+ * `margin` mm.
+ */
+function recessSlab(recess: typeof POWER_STRIP, margin: number): THREE.BufferGeometry {
+  const { w, h, cx, cy, z } = recess
+  return boxAt(mm(w + margin), mm(h + margin), mm(2), fx(cx), fy(cy), z - mm(1))
+}
 
 /**
- * Floor of the recessed cartridge zone, sitting `RECESS.depth` behind the panel,
- * with a real opening for each bay. The 0.8 mm margin between the opening and
- * the dust cover is the parting gap — it is what carries the cover's own AO and
- * makes the flap read as a separate moulding rather than as printing.
+ * Floor of the recessed cartridge zone, `RECESS.depth` behind the panel, with a real opening
+ * for each bay. The 0.8 mm margin between the opening and the dust cover is the parting gap: it
+ * carries the cover's own AO and makes the flap read as a separate moulding.
  */
 function recessFloorGeometry(): THREE.BufferGeometry {
-  const shape = new THREE.Shape()
-  const pts: readonly (readonly [number, number])[] = [
-    [fx(RECESS.xTop - 1), fy(RECESS.yTop - 1)],
-    [fx(RECESS.xRight + 1), fy(RECESS.yTop - 1)],
-    [fx(RECESS.xRight + 1), fy(RECESS.yBottom + 1)],
-    [fx(RECESS.xBottom - 1), fy(RECESS.yBottom + 1)],
-  ]
-  const first = pts[0]
-  if (first === undefined) return new THREE.BufferGeometry()
-  shape.moveTo(first[0], first[1])
-  for (let i = 1; i < pts.length; i++) {
-    const p = pts[i]
-    if (p !== undefined) shape.lineTo(p[0], p[1])
-  }
-  const coverMidY = COVER_TOP_MM + (COVER_H / mm(1)) / 2
+  const shape = new THREE.Shape(recessOutline(1))
   for (const x0 of [BAY_A_X_MM, BAY_B_X_MM]) {
-    shape.holes.push(
-      roundedRectPath(
-        COVER_W + mm(1.6),
-        COVER_H + mm(1.6),
-        mm(1.4),
-        fx(x0) + COVER_W / 2,
-        fy(coverMidY),
-      ),
-    )
+    const cx = fx(x0) + COVER_W / 2
+    shape.holes.push(roundedRectHole(COVER_W + mm(1.6), COVER_H + mm(1.6), mm(1.4), cx, fy(COVER_MID_MM)))
   }
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: mm(2),
-    bevelEnabled: false,
-    curveSegments: 4,
-    steps: 1,
-  })
-  g.translate(0, 0, Z_FASCIA_FRONT - RECESS.depth - mm(2))
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(40))
-  return prep(g)
+  return extrudeZ(shape, Z_RECESS_FLOOR - mm(2), 40, { depth: mm(2), curveSegments: 4 })
 }
 
 /**
- * Dust-cover slab, built in the hinge pivot's local frame: origin on the hinge
- * line at the cover's top edge, +Z forward, the recess floor at z = 0.
- *
- * The aperture is a genuine hole through the slab, so the strip behind it is
- * geometrically recessed and picks up its own occlusion ramp at the top edge and
- * its own lip highlight at the bottom — the two cues the flat black rectangle it
- * replaces could never produce.
+ * Dust-cover slab, built in the hinge pivot's local frame: origin on the hinge line at the
+ * cover's top edge, +Z forward, the recess floor at z = 0. The aperture is a genuine hole, so
+ * the strip behind it picks up its own occlusion at the top edge and lip highlight below.
  */
 function coverGeometry(): THREE.BufferGeometry {
   const shape = roundedRectShape(COVER_W, COVER_H, mm(1.2), 0, -COVER_H / 2)
-  shape.holes.push(
-    roundedRectPath(COVER_W * 0.7, COVER_H * 0.3, mm(0.5), 0, -COVER_H * 0.5),
-  )
+  shape.holes.push(roundedRectHole(COVER_W * 0.7, COVER_H * 0.3, mm(0.5), 0, -COVER_H * 0.5))
   const bevel = mm(0.5)
   const depth = mm(3.2)
-  let g: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
-    depth: depth - bevel,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: 0,
-    bevelSegments: 2,
-    curveSegments: 5,
-    steps: 1,
-  })
-  g.translate(0, 0, COVER_FACE_Z - depth)
-  g.deleteAttribute('normal')
-  g.deleteAttribute('uv')
-  g = mergeVertices(g, 1e-6)
-  g = toCreasedNormals(g, THREE.MathUtils.degToRad(42))
-  return prep(g)
+  return extrudeZ(shape, COVER_FACE_Z - depth, 42, { depth: depth - bevel, bevel, curveSegments: 5 })
 }
 
-/**
- * Cartridge bay behind a dust cover: dark cavity plus a pair of guide rails.
- * `xLeft` is the bay's left edge, in millimetres from the left of the front face.
- */
+/** One cartridge bay: the hinge with its flap, and the empty a cartridge starts its slide from. */
+function coverAssembly(
+  materials: Materials,
+  xLeft: number,
+  letter: 'A' | 'B',
+): { readonly pivot: THREE.Object3D; readonly mouth: THREE.Object3D } {
+  const slot = letter === 'A' ? 'slot-a' : 'slot-b'
+  const cx = fx(xLeft) + COVER_W / 2
+  // Hinge line: the cover's top edge, inside the recess.
+  const pivot = new THREE.Object3D()
+  pivot.name = `${slot}-pivot`
+  pivot.position.set(cx, fy(COVER_TOP_MM), Z_RECESS_FLOOR)
+
+  const cover = makeMesh(`${slot}-cover`, coverGeometry(), materials.cover, 'both')
+  tag(cover, {
+    partId: `${slot}-cover`,
+    label: `Slot de cartucho ${letter} — empurre para reiniciar`,
+    cursor: 'pointer',
+  })
+  // Behind the aperture: a strip ~1/3 of the cover's height and ~70 % of its width, as on the
+  // reference. The MSX mark is centred on it.
+  const strip = boxAt(COVER_W * 0.74, COVER_H * 0.34, mm(1.4), 0, -COVER_H * 0.5, COVER_FACE_Z - mm(1.9))
+  pivot.add(cover, makeMesh(`${slot}-recess`, strip, materials.deepDark, 'receive'))
+
+  const mouth = new THREE.Object3D()
+  mouth.name = `${slot}-mouth`
+  mouth.position.set(cx, fy(COVER_MID_MM), Z_RECESS_FLOOR - mm(4))
+  return { pivot, mouth }
+}
+
+/** Cartridge bay behind a dust cover: dark cavity, guide rails, card-edge socket at the back. */
 function cartridgeBay(bucket: Bucket, xLeft: number): void {
   const cx = fx(xLeft) + COVER_W / 2
-  const cy = fy(36.5)
-  put(bucket, 'deepDark', boxAt(mm(102), mm(20), mm(46), cx, cy, FZ - mm(26)))
+  const cy = fy(COVER_MID_MM)
+  put(bucket, 'deepDark', boxAt(mm(102), mm(20), mm(46), cx, cy, Z_FASCIA_FRONT - mm(26)))
   for (const dy of [-8.5, 8.5]) {
-    put(bucket, 'dark', boxAt(mm(96), mm(1.6), mm(40), cx, cy + mm(dy), FZ - mm(24)))
+    put(bucket, 'dark', boxAt(mm(96), mm(1.6), mm(40), cx, cy + mm(dy), Z_FASCIA_FRONT - mm(24)))
   }
-  // Card-edge socket at the back of the bay.
-  put(bucket, 'connectorBody', boxAt(mm(90), mm(6), mm(4), cx, cy, FZ - mm(47)))
+  put(bucket, 'connectorBody', boxAt(mm(90), mm(6), mm(4), cx, cy, Z_FASCIA_FRONT - mm(47)))
 }
 
 /**
- * Ten pushbuttons — 2 rows × 5 columns of wide 4.5 × 2.5 mm caps on a 5.6 mm
- * pitch, 0.8 mm proud, each with a 0.3 mm top fillet.
- *
- * SPEC §2.1 says "6 small square buttons in a 2×3 grid"; the reference plainly
- * shows ten wide landscape rectangles with a micro-legend printed above each
- * row, so the photograph wins. Modelled as real bodies rather than painted, so
- * every cap gets its own highlight and its own contact shadow into the bezel.
+ * The ten pushbuttons (SPEC §2.1) in their bezel. Real bodies rather than paint, so every cap
+ * gets its own highlight and its own contact shadow.
  */
 function buttonCluster(bucket: Bucket): void {
-  const bz = BUTTONS.bezel
-  // Bezel floor, 0.9 mm behind the panel face.
-  put(
-    bucket,
-    'dark',
-    boxAt(
-      mm(bz.x1 - bz.x0 + 1.6),
-      mm(bz.y1 - bz.y0 + 1.6),
-      mm(2),
-      fx((bz.x0 + bz.x1) / 2),
-      fy((bz.y0 + bz.y1) / 2),
-      FZ - mm(0.9) - mm(1),
-    ),
-  )
-  for (let row = 0; row < BUTTONS.rowY.length; row++) {
-    const rowY = BUTTONS.rowY[row]
-    if (rowY === undefined) continue
+  const { bezel, capW, capH } = BUTTONS
+  const front = bezel.z + mm(0.8)
+  put(bucket, 'dark', recessSlab(bezel, 1.6))
+  for (const y of BUTTONS.rowY) {
     for (let col = 0; col < 5; col++) {
-      const x = fx(BUTTONS.x0 + col * BUTTONS.pitch + BUTTONS.capW / 2)
-      const y = fy(rowY)
-      const geo = frontSlab(
-        mm(BUTTONS.capW),
-        mm(BUTTONS.capH),
-        mm(0.35),
-        mm(2.4),
-        x,
-        y,
-        FZ - mm(0.9) + BUTTONS.proud,
-        mm(0.3),
-      )
-      put(bucket, 'buttonCap', geo)
+      const x = BUTTONS.x0 + col * BUTTONS.pitch + capW / 2
+      const cap = frontSlab({ x, y, w: capW, h: capH, depth: 2.4, corner: 0.35, bevel: 0.3, front })
+      put(bucket, 'buttonCap', cap)
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Decal layers
+// ---------------------------------------------------------------------------
+
+/** A silkscreen or label layer. */
+interface DecalSpec {
+  readonly name: string
+  readonly draw: DecalDraw
+  /** Canvas width and height. Unless their ratio is the face's, the type stretches. */
+  readonly px: readonly [number, number]
+  /** Size and centre of the face the layer covers, in metres. */
+  readonly width: number
+  readonly height: number
+  readonly position: readonly [number, number, number]
+  /** Roughness of the substrate underneath; the ink map lowers it locally. */
+  readonly roughness: number
+  readonly relief: number
+  readonly normalScale?: number
+  readonly wear?: number
+  readonly seed?: number
+  readonly ink?: string
+}
+
+/**
+ * Adds one layer to `parent`: real geometry floating just off its substrate, with ink that is
+ * slightly raised and slightly glossier than the plastic under it (SPEC §4). Alpha-blended, never
+ * depth-writing, so ports that protrude in front of it occlude it correctly.
+ */
+async function addDecal(
+  parent: THREE.Object3D,
+  spec: DecalSpec,
+): Promise<THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>> {
+  const { relief, normalScale = 0.85, wear = 0.16, seed = 0x2b71f5, ink = INK_WHITE } = spec
+  const [width, height] = spec.px
+  const maps = await silkscreenDecal(spec.draw, { width, height, ink, relief, wear, gloss: 0.5, seed })
+  const material = new THREE.MeshPhysicalMaterial({
+    ...maps,
+    name: `decal-${spec.name}`,
+    normalScale: new THREE.Vector2(normalScale, normalScale),
+    roughness: spec.roughness,
+    ior: 1.52,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+    dithering: true,
+  })
+  const plane = new THREE.PlaneGeometry(spec.width, spec.height)
+  const mesh = makeMesh(material.name, plane, material, 'receive')
+  mesh.position.set(...spec.position)
+  mesh.renderOrder = 2
+  parent.add(mesh)
+  return mesh
+}
+
+/**
+ * Builds every silkscreen / label layer, each on the exact plane it is printed on. The front has
+ * four depths (panel, bezel, POWER strip, cartridge recess), and a single decal plane would leave
+ * millimetres of parallax on the macro poses.
+ */
+async function addDecals(
+  root: THREE.Group,
+  pivotA: THREE.Object3D,
+  pivotB: THREE.Object3D,
+  anisotropy: number,
+): Promise<void> {
+  const panel = PANEL_OPENING
+  await addDecal(root, {
+    name: 'fascia', draw: drawFasciaPanel,
+    // A 6.6:1 canvas on a 5.0:1 face: this lettering renders 1.3× taller than it is drawn.
+    px: [2560, 390],
+    width: panel.w, height: panel.h, position: [panel.cx, panel.cy, Z_FASCIA_FRONT + mm(0.12)],
+    roughness: 0.66, relief: 2.4,
+  })
+  const strip = POWER_STRIP
+  await addDecal(root, {
+    name: 'power-strip', draw: drawPowerStrip, px: [768, 207],
+    width: mm(strip.w), height: mm(strip.h),
+    position: [fx(strip.cx), fy(strip.cy), strip.z + mm(0.12)],
+    roughness: 0.2, relief: 1.8, normalScale: 0.6,
+  })
+  const { bezel } = BUTTONS
+  await addDecal(root, {
+    name: 'button-bezel', draw: drawButtonBezel, px: [768, 452],
+    width: mm(bezel.w), height: mm(bezel.h),
+    position: [fx(bezel.cx), fy(bezel.cy), bezel.z + mm(0.1)],
+    roughness: 0.74, relief: 1.4, normalScale: 0.5, wear: 0.24, seed: 0x2ad901,
+  })
+  await addDecal(root, {
+    name: 'cartridge-recess', draw: drawRecess, px: [2048, 376],
+    width: mm(RECESS.w), height: mm(RECESS.h),
+    position: [fx(RECESS.cx), fy(RECESS.cy), Z_RECESS_FLOOR + mm(0.12)],
+    roughness: 0.68, relief: 2.0, seed: 0x51ab73,
+  })
+  for (const [pivot, name, seed] of [
+    [pivotA, 'cover-a', 0x51ab41],
+    [pivotB, 'cover-b', 0x51ab42],
+  ] as const) {
+    await addDecal(pivot, {
+      name, draw: drawCoverFace, px: [1024, 280],
+      width: COVER_W, height: COVER_H, position: [0, -COVER_H / 2, COVER_FACE_Z + mm(0.1)],
+      // The mark is legible only through the raised ink's specular at grazing angles.
+      roughness: 0.6, relief: 2.6, normalScale: 1.1, seed,
+    })
+  }
+  const back = await addDecal(root, {
+    name: 'back-panel', draw: drawBackPanel,
+    // 4096 px across is the floor here: below it the 0.5 mm silkscreen rules and the accents in
+    // ATENÇÃO / INSTRUÇÕES mip-collapse into grey mush at any oblique angle.
+    px: [4096, 872],
+    width: PLATE_W, height: PLATE_H, position: [0, Y_PLATE_MID, Z_PLATE_FACE - mm(0.15)],
+    // Silkscreen is *printed*, not moulded. At relief 2.8 and normalScale 0.95 the emboss shadow
+    // (p05 145 against a plate median of 163) cancelled the ink's own brightness gain, and every
+    // legend read as debossed plate. Heavier wear eats the thin strokes before the mips do.
+    roughness: 0.6, relief: 1.0, normalScale: 0.45, wear: 0.07, seed: 0x77c3d1, ink: INK_BACK,
+  })
+  back.rotation.y = Math.PI
+  sharpen(back.material, anisotropy)
+
+  // Top surface: no type, only 41 years of dust and wiping marks.
+  const riseAngle = Math.atan2(REAR_RISE, BODY_D)
+  const top = await addDecal(root, {
+    name: 'top-wear', draw: drawTopWear, px: [1024, 780],
+    width: BODY_W, height: BODY_D / Math.cos(riseAngle),
+    position: [0, Y_FASCIA_TOP + SHELL_H + mm(0.15), 0],
+    roughness: 0.72, relief: 1.1, normalScale: 0.5, wear: 0.05, seed: 0x9f14c2,
+  })
+  top.rotation.x = -Math.PI / 2 + riseAngle
 }
 
 // ---------------------------------------------------------------------------
@@ -2485,228 +1992,48 @@ function buttonCluster(bucket: Bucket): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Where the console sits on the desk. Pushed back so the detached keyboard has
- * ~100 mm of clear desk in front of it; X-centred, bottom of the feet on y = 0.
+ * Where the console sits on the desk. Pushed back so the detached keyboard has ~100 mm of clear
+ * desk in front of it; X-centred, bottom of the feet on y = 0.
  */
 const UNIT_Z = mm(-75)
 
-/** Named handles the interaction layer animates. All are children of the root group. */
-export interface MainUnitHandles {
-  readonly root: THREE.Group
+/** The parts the interaction layer moves, and how far the flaps swing. */
+interface MainUnitHandles {
   /** Hinge at the top edge of each dust cover. Rotate +X to push the flap in. */
   readonly slotACoverPivot: THREE.Object3D
   readonly slotBCoverPivot: THREE.Object3D
-  readonly slotACover: THREE.Mesh
-  readonly slotBCover: THREE.Mesh
   /** Empty at the mouth of each bay: where a cartridge starts its slide. */
   readonly slotAMouth: THREE.Object3D
   readonly slotBMouth: THREE.Object3D
   readonly powerSwitch: THREE.Mesh
-  readonly powerIndicator: THREE.Mesh
-  readonly speakerLevelKnob: THREE.Object3D
-  readonly voltageSelector: THREE.Mesh
   /** Flap angle (rad) for the reset push, and for a fully opened bay. */
   readonly coverPushAngle: number
   readonly coverOpenAngle: number
-  /** Travel (m) of the power switch when pressed. */
-  readonly powerSwitchTravel: number
 }
 
-function tag(object: THREE.Object3D, data: InteractiveUserData): void {
-  Object.assign(object.userData, data)
-}
-
-export class MainUnitModule implements SceneModule {
+class MainUnitModule implements SceneModule {
   readonly name = 'MainUnit'
 
-  private root: THREE.Group | null = null
-  private partHandles: MainUnitHandles | null = null
-  private readonly ownedMaterials: THREE.Material[] = []
-  private readonly ownedTextures: THREE.Texture[] = []
-  /** Filled from the renderer in `build()`; the back decal needs the maximum. */
-  private maxAnisotropy = 8
-
-  /** Available after `build()`. */
-  get handles(): MainUnitHandles | null {
-    return this.partHandles
-  }
+  /** Null before `build()`. */
+  handles: MainUnitHandles | null = null
+  private powerLens: THREE.MeshPhysicalMaterial | null = null
 
   async build(ctx: ModuleContext): Promise<THREE.Group> {
-    const group = new THREE.Group()
-    group.name = 'unidade-principal'
-    group.position.z = UNIT_Z
-    this.root = group
-    this.maxAnisotropy = Math.min(16, ctx.renderer.capabilities.getMaxAnisotropy())
+    const root = new THREE.Group()
+    root.name = 'unidade-principal'
+    root.position.z = UNIT_Z
+    const anisotropy = Math.min(16, ctx.renderer.capabilities.getMaxAnisotropy())
+    const materials = createMaterials(ctx.materials, anisotropy)
 
-    // ── Materials ─────────────────────────────────────────────────────────
-    const lib = ctx.materials
-    const derive = (
-      base: THREE.MeshPhysicalMaterial,
-      name: string,
-      hex: number,
-      roughness: number,
-    ): THREE.MeshPhysicalMaterial => {
-      const m = base.clone()
-      m.name = name
-      m.color.setHex(hex)
-      m.roughness = roughness
-      this.ownedMaterials.push(m)
-      return m
-    }
-
-    /**
-     * Painted steel finish for the back plate. Two things separate it from the
-     * case mouldings: the grain must be an order of magnitude finer (a ~0.2 mm
-     * paint speckle, not a 1.2 mm ABS pebble — at 6× tiling the plate read as
-     * leather), and the specular has to break into a stipple rather than one
-     * broad sheen. Both come from re-tiling the shared maps far denser.
-     */
-    const platePaint = (base: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial => {
-      const m = base.clone()
-      m.name = 'case-back-plate'
-      m.color.setHex(PLATE_ALBEDO)
-      m.roughness = 0.58
-      for (const slot of ['normalMap', 'roughnessMap', 'aoMap'] as const) {
-        const source = base[slot]
-        if (source === null) continue
-        const t = source.clone()
-        t.wrapS = THREE.RepeatWrapping
-        t.wrapT = THREE.RepeatWrapping
-        t.repeat.set(34, 34)
-        t.needsUpdate = true
-        this.ownedTextures.push(t)
-        m[slot] = t
-      }
-      m.normalScale = new THREE.Vector2(0.3, 0.3)
-      m.needsUpdate = true
-      this.ownedMaterials.push(m)
-      return m
-    }
-
-    /**
-     * Re-tiles the shared case maps to {@link GRAIN_TILE}. The library calibrates
-     * its `repeat` for 0..1 face UVs; this module projects planar UVs at
-     * {@link UV_SCALE} metres, so the tiling has to be restated in those terms or
-     * the grain lands ~10× too coarse and every panel reads as pebbled vinyl.
-     *
-     * Normal amplitude drops with the cell size: finer tooling grain is also
-     * shallower, and at these camera distances a 0.18 mm cell is close to
-     * sub-pixel, where a strong normal only buys specular aliasing.
-     */
-    const caseTile = (
-      base: THREE.MeshPhysicalMaterial,
-      name: string,
-      hex: number | null,
-      roughness: number | null,
-      normalScale = 0.05,
-      uvScale = UV_SCALE,
-    ): THREE.MeshPhysicalMaterial => {
-      const m = base.clone()
-      m.name = name
-      if (hex !== null) m.color.setHex(hex)
-      if (roughness !== null) m.roughness = roughness
-      const repeat = uvScale / GRAIN_TILE
-      for (const slot of ['normalMap', 'roughnessMap', 'aoMap'] as const) {
-        const source = base[slot]
-        if (source === null) continue
-        const t = source.clone()
-        t.wrapS = THREE.RepeatWrapping
-        t.wrapT = THREE.RepeatWrapping
-        // Slightly anisotropic tiling: an exactly square repeat lets the noise
-        // lattice line up with itself tile to tile and read as a woven diagonal.
-        t.repeat.set(repeat, repeat * 0.91)
-        // A 0.18 mm cell is deep in minification territory on the big flat
-        // planes; without maximum anisotropy the grain moirés at grazing angles.
-        t.anisotropy = this.maxAnisotropy
-        t.needsUpdate = true
-        this.ownedTextures.push(t)
-        m[slot] = t
-      }
-      m.normalScale = new THREE.Vector2(normalScale, normalScale)
-      m.needsUpdate = true
-      this.ownedMaterials.push(m)
-      return m
-    }
-
-    const panel = lib.panelBlack()
-    const panelTiled = caseTile(panel, 'panel-black-fine', null, null, 0.1)
-    const materials: Record<string, THREE.Material> = {
-      graphite: caseTile(lib.caseGraphite(), 'case-graphite-fine', null, null),
-      fascia: caseTile(lib.caseFascia(), 'case-fascia-fine', null, 0.66, 0.11),
-      plate: platePaint(lib.caseSilver()),
-      dark: panelTiled,
-      /**
-       * Dust-cover plastic: a dark grey that is deliberately *lighter* than the
-       * near-black insert panel, exactly as photographed (cover ≈ 57/255 against
-       * a 50/255 fascia). Printing the MSX mark on it only works because it is
-       * plastic, not a hole.
-       */
-      cover: caseTile(panel, 'slot-cover', 0x2a2826, 0.6, 0.11),
-      /**
-       * The POWER strip is a different, shinier plastic inset into the fascia —
-       * roughness 0.20 against the panel's 0.66. That material break is most of
-       * what makes the zone read as hardware rather than as printing.
-       */
-      gloss: caseTile(panel, 'power-strip-gloss', 0x191817, 0.2, 0.07),
-      deepDark: derive(panel, 'cavity-black', 0x0b0c0d, 0.86),
-      connectorBody: derive(panel, 'connector-body', 0xa9a496, 0.55),
-      dinBody: derive(panel, 'din-body', 0x141416, 0.62),
-      dinShell: lib.metal(0xb4b8ba, 0.46),
-      dinInsert: derive(panel, 'din-insert', 0x232427, 0.72),
-      // Reference: the ten pushbuttons are a *light* grey, roughly twice the
-      // fascia's luminance — not dark tiles that vanish into the panel.
-      buttonCap: caseTile(panel, 'button-cap', 0x8a877f, 0.5, 0.1),
-      /**
-       * RCA insulators. Aged ivory and chrome-yellow — never lemon, but the r4
-       * values were so far down that the panel's grazing key rendered the yellow
-       * as olive (#9c9449, R−B = 79) and the ivory as blue-grey. Insulator
-       * mouldings are *saturated* pigment in bulk PVC: the albedo carries the
-       * hue, the dim light cannot invent it back.
-       */
-      rcaWhite: derive(panel, 'rca-white', 0xe4dcc6, 0.5),
-      rcaYellow: derive(panel, 'rca-yellow', 0xdeb41e, 0.5),
-      pcb: derive(panel, 'pcb-edge', 0x1e4a2e, 0.62),
-      /** Mains-side loom: pale grey-ivory PVC, the bright mass in the reference. */
-      loomPale: derive(panel, 'loom-pale', 0xbdb7a8, 0.78),
-      /** Varnished transformer bobbin — the warm amber seen through the lower row. */
-      transformer: derive(panel, 'transformer', 0x8a5a22, 0.7),
-      wireRed: derive(panel, 'wire-red', 0xa8281d, 0.66),
-      wireGreen: derive(panel, 'wire-green', 0x1f6b3a, 0.66),
-      wireYellow: derive(panel, 'wire-yellow', 0xcfa724, 0.66),
-      chrome: lib.metal(PALETTE.chrome, 0.32),
-      shellMetal: lib.metal(PALETTE.connectorShell, 0.42),
-      brass: lib.metal(PALETTE.brass, 0.3),
-      gold: lib.metal(0xc9a227, 0.28),
-      rubber: lib.rubber(),
-    }
-
-    // ── Static geometry, bucketed by material ─────────────────────────────
-    const bucket: Bucket = new Map()
-    put(bucket, 'graphite', shellGeometry())
-    put(bucket, 'graphite', chassisGeometry())
-    put(bucket, 'graphite', frontRailGeometry())
-    put(bucket, 'graphite', rearFrameGeometry())
-    put(bucket, 'fascia', fasciaGeometry())
-    put(bucket, 'fascia', recessFloorGeometry())
-    put(bucket, 'plate', backPlateGeometry())
-    // Glossy floor of the POWER strip recess.
-    put(
-      bucket,
-      'gloss',
-      boxAt(
-        mm(POWER_STRIP.x1 - POWER_STRIP.x0 + 1.4),
-        mm(POWER_STRIP.y1 - POWER_STRIP.y0 + 1.4),
-        mm(2),
-        fx((POWER_STRIP.x0 + POWER_STRIP.x1) / 2),
-        fy((POWER_STRIP.y0 + POWER_STRIP.y1) / 2),
-        Z_FASCIA_FRONT - POWER_STRIP.depth - mm(1),
-      ),
-    )
-
-    const feet = feetGeometry()
-    if (feet !== null) put(bucket, 'rubber', feet)
-
-    const back = buildBackHardware(bucket)
+    // ── Static geometry, one mesh per material ────────────────────────────
+    const bucket: Bucket = new Map([
+      ['graphite', [shellGeometry(), chassisGeometry(), frontRailGeometry(), rearFrameGeometry()]],
+      ['fascia', [fasciaGeometry(), recessFloorGeometry()]],
+      ['plate', [backPlateGeometry()]],
+      ['gloss', [recessSlab(POWER_STRIP, 1.4)]],
+      ['rubber', feetGeometries()],
+    ])
+    const back = buildBackHardware(bucket, materials)
     cartridgeBay(bucket, BAY_A_X_MM)
     cartridgeBay(bucket, BAY_B_X_MM)
     buttonCluster(bucket)
@@ -2714,466 +2041,69 @@ export class MainUnitModule implements SceneModule {
     // O merge dos buckets é o trecho de geometria mais caro do módulo: fatia própria.
     await yieldToMain()
     for (const [key, parts] of bucket) {
-      const merged = mergeAll(parts)
-      const material = materials[key]
-      if (merged === null || material === undefined) continue
-      const mesh = new THREE.Mesh(merged, material)
-      mesh.name = `unidade-${key}`
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      group.add(mesh)
+      root.add(makeMesh(`unidade-${key}`, mergeGeometries(parts), materials[key], 'both'))
     }
 
     // ── Interactive hardware ──────────────────────────────────────────────
-    back.knobPivot.add(this.buildSpeakerKnob(materials))
-    tag(back.knobPivot, {
-      partId: 'speaker-level-knob',
-      label: 'Volume do alto-falante',
-      cursor: 'grab',
-    })
-    group.add(back.knobPivot)
+    back.knobPivot.add(speakerKnob(materials))
 
-    back.voltageSlider.material = materials['chrome'] ?? materials['dark'] ?? new THREE.MeshBasicMaterial()
-    back.voltageSlider.castShadow = true
-    tag(back.voltageSlider, {
-      partId: 'voltage-selector',
-      label: 'Seletor de tensão — 120 V / 240 V',
-      cursor: 'ew-resize',
+    // The reference front panel has **no rocker and no orange LED**, just the long glossy strip
+    // with POWER printed on it. The strip is therefore the switch: a real body that travels
+    // inward when pressed (SPEC §8).
+    const strip = POWER_STRIP
+    const button = frontSlab({
+      x: strip.cx, y: strip.cy, w: strip.w - 0.6, h: strip.h - 0.6,
+      depth: 1.2, corner: 0.7, bevel: 0.25, front: strip.z,
     })
-    group.add(back.voltageSlider)
-
-    /**
-     * The reference front panel carries **no rocker and no orange LED** — just a
-     * long glossy black recessed strip with POWER pad-printed on it. The strip
-     * itself is therefore the switch: it is a real body that travels inward when
-     * pressed, keeping SPEC §8's interaction without inventing hardware the
-     * machine does not have.
-     */
-    const powerSwitch = new THREE.Mesh(
-      frontSlab(
-        mm(POWER_STRIP.x1 - POWER_STRIP.x0 - 0.6),
-        mm(POWER_STRIP.y1 - POWER_STRIP.y0 - 0.6),
-        mm(0.7),
-        mm(1.2),
-        fx((POWER_STRIP.x0 + POWER_STRIP.x1) / 2),
-        fy((POWER_STRIP.y0 + POWER_STRIP.y1) / 2),
-        Z_FASCIA_FRONT - POWER_STRIP.depth,
-        mm(0.25),
-      ),
-      materials['gloss'] ?? materials['dark'] ?? new THREE.MeshBasicMaterial(),
-    )
-    powerSwitch.name = 'power-switch'
-    powerSwitch.castShadow = true
-    powerSwitch.receiveShadow = true
+    const powerSwitch = makeMesh('power-switch', button, materials.gloss, 'both')
     tag(powerSwitch, { partId: 'power-switch', label: 'Liga / desliga', cursor: 'pointer' })
-    group.add(powerSwitch)
 
-    // A pin-head lens at the right end of the strip. Nearly invisible when off —
-    // the reference shows no glowing indicator at all on the front panel.
+    // A pin-head lens at the right end of the strip, nearly invisible when off.
     const lens = new THREE.MeshPhysicalMaterial({
       name: 'power-lens',
-      color: new THREE.Color(0x2a0d0a),
-      emissive: new THREE.Color(0xff5a2a),
+      color: 0x2a0d0a,
+      emissive: 0xff5a2a,
       emissiveIntensity: 0,
       roughness: 0.16,
-      metalness: 0,
       ior: 1.55,
       dithering: true,
     })
-    this.ownedMaterials.push(lens)
-    const indicator = new THREE.Mesh(
-      frontSlab(
-        mm(1.8),
-        mm(1.4),
-        mm(0.4),
-        mm(1),
-        fx(POWER_STRIP.x1 - 5),
-        fy(POWER_STRIP.y0 + 4.6),
-        Z_FASCIA_FRONT - POWER_STRIP.depth + mm(0.15),
-        mm(0.2),
-      ),
-      lens,
-    )
-    indicator.name = 'power-indicator'
-    group.add(indicator)
+    const pinHead = frontSlab({
+      x: strip.x1 - 5, y: strip.y0 + 4.6, w: 1.8, h: 1.4,
+      depth: 1, corner: 0.4, bevel: 0.2, front: strip.z + mm(0.15),
+    })
+    const powerIndicator = makeMesh('power-indicator', pinHead, lens, 'none')
 
-    // ── Cartridge bays ────────────────────────────────────────────────────
-    const bayA = this.buildCoverAssembly(materials, BAY_A_X_MM, 'A')
-    const bayB = this.buildCoverAssembly(materials, BAY_B_X_MM, 'B')
-    group.add(bayA.pivot, bayA.mouth, bayB.pivot, bayB.mouth)
+    const bayA = coverAssembly(materials, BAY_A_X_MM, 'A')
+    const bayB = coverAssembly(materials, BAY_B_X_MM, 'B')
+    root.add(back.knobPivot, back.voltageSlider, powerSwitch, powerIndicator)
+    root.add(bayA.pivot, bayA.mouth, bayB.pivot, bayB.mouth)
 
-    // ── Decal layers ──────────────────────────────────────────────────────
-    await this.addDecals(group, bayA.pivot, bayB.pivot)
+    await addDecals(root, bayA.pivot, bayB.pivot, anisotropy)
+    root.add(mainsCord(materials.rubber), stickerPeel())
 
-    // ── Cord and peeling sticker corner ──────────
-    group.add(this.buildCord(materials))
-    group.add(this.buildStickerPeel())
-
-    this.partHandles = {
-      root: group,
+    this.powerLens = lens
+    this.handles = {
       slotACoverPivot: bayA.pivot,
       slotBCoverPivot: bayB.pivot,
-      slotACover: bayA.cover,
-      slotBCover: bayB.cover,
       slotAMouth: bayA.mouth,
       slotBMouth: bayB.mouth,
       powerSwitch,
-      powerIndicator: indicator,
-      speakerLevelKnob: back.knobPivot,
-      voltageSelector: back.voltageSlider,
       coverPushAngle: 0.20,
       coverOpenAngle: 1.05,
-      powerSwitchTravel: mm(1.1),
     }
-    return group
+    return root
   }
 
   /**
-   * Splined volume knob, built at the origin so the pivot can spin it.
-   *
-   * The splines are real geometry, not a normal map: at this camera the knob's
-   * *silhouette* is what sells it, and a normal map leaves a smooth cone edge.
-   * A chamfered mounting collar and a milled pointer indent complete the read.
+   * Drives the front indicator from the machine's power state. `warmth` is the CRT warm-up ramp
+   * (SPEC §8): the lamp follows it so nothing snaps on.
    */
-  private buildSpeakerKnob(materials: Record<string, THREE.Material>): THREE.Object3D {
-    const group = new THREE.Object3D()
-    group.name = 'speaker-level-knob'
-
-    const parts: THREE.BufferGeometry[] = []
-    // Chamfered collar at the panel, then the barrel.
-    // After `rotateX(+90°)` the cylinder's *first* radius ends up at +Z, i.e.
-    // against the panel. The knob therefore tapers 5.2 → 4.7 → 3.5 outward.
-    const collar = new THREE.CylinderGeometry(mm(5.2), mm(4.7), mm(1.2), 32, 1, false)
-    collar.rotateX(Math.PI / 2)
-    collar.translate(0, 0, -mm(0.6))
-    parts.push(prep(collar, 0.05))
-    const body = new THREE.CylinderGeometry(mm(4.7), mm(4.3), mm(5.4), 32, 1, false)
-    body.rotateX(Math.PI / 2)
-    body.translate(0, 0, -mm(3.9))
-    parts.push(prep(body, 0.05))
-    // 20 vertical splines standing 0.7 mm off the barrel — the silhouette teeth.
-    for (let i = 0; i < 20; i++) {
-      const rib = new THREE.BoxGeometry(mm(0.85), mm(1.5), mm(4.6))
-      rib.translate(0, mm(4.6), -mm(3.9))
-      rib.rotateZ((i / 20) * Math.PI * 2)
-      parts.push(prep(rib, 0.05))
-    }
-    // Flat top with a rounded edge break.
-    const top = new THREE.CylinderGeometry(mm(4.3), mm(3.5), mm(0.8), 32, 1, false)
-    top.rotateX(Math.PI / 2)
-    top.translate(0, 0, -mm(7.0))
-    parts.push(prep(top, 0.05))
-    const cap = new THREE.CircleGeometry(mm(3.5), 32)
-    cap.rotateY(Math.PI)
-    cap.translate(0, 0, -mm(7.4))
-    parts.push(prep(cap, 0.05))
-
-    const body_ = new THREE.Mesh(
-      mergeAll(parts) ?? new THREE.BufferGeometry(),
-      materials['dark'] ?? new THREE.MeshBasicMaterial(),
-    )
-    body_.name = 'speaker-level-knob-body'
-    body_.castShadow = true
-    group.add(body_)
-
-    // Milled pointer indent: a dark groove across the face, so the setting reads.
-    const indent = new THREE.Mesh(
-      boxAt(mm(0.9), mm(3.0), mm(0.6), 0, mm(1.5), -mm(7.5)),
-      materials['deepDark'] ?? new THREE.MeshBasicMaterial(),
-    )
-    indent.name = 'speaker-level-knob-pointer'
-    group.add(indent)
-    return group
-  }
-
-  /** One cartridge bay: hinge, flap, and the empty a cartridge slides along. */
-  private buildCoverAssembly(
-    materials: Record<string, THREE.Material>,
-    xLeft: number,
-    letter: 'A' | 'B',
-  ): { pivot: THREE.Object3D; cover: THREE.Mesh; mouth: THREE.Object3D } {
-    const slot = letter.toLowerCase()
-    const pivot = new THREE.Object3D()
-    pivot.name = `slot-${slot}-pivot`
-    // Hinge line: the cover's top edge, inside the recess.
-    const coverCx = fx(xLeft) + COVER_W / 2
-    pivot.position.set(coverCx, fy(COVER_TOP_MM), Z_FASCIA_FRONT - RECESS.depth)
-
-    /**
-     * The dust cover is a **real body**, not a painted rectangle: a 3.2 mm slab
-     * filling the bay, carrying the same shell grain, with a 0.8 mm parting gap
-     * on all four sides (COVER_W/H are already the reduced-by-gap dimensions) and
-     * a 0.5 mm fillet on its lip. Without it, SPEC §8's push-to-reset has nothing
-     * to push, and the MSX print is left floating inside a hole.
-     */
-    const cover = new THREE.Mesh(
-      coverGeometry(),
-      materials['cover'] ?? new THREE.MeshBasicMaterial(),
-    )
-    cover.name = `slot-${slot}-cover`
-    cover.castShadow = true
-    cover.receiveShadow = true
-    tag(cover, {
-      partId: letter === 'A' ? 'slot-a-cover' : 'slot-b-cover',
-      label: `Slot de cartucho ${letter} — empurre para reiniciar`,
-      cursor: 'pointer',
-    })
-    pivot.add(cover)
-
-    /**
-     * The aperture: a thin strip recessed *into* the cover, ~1/3 its height and
-     * ~70 % of its width — that is the geometry the reference shows, and it is
-     * what the MSX mark is centred on.
-     */
-    const aperture = new THREE.Mesh(
-      boxAt(
-        COVER_W * 0.74,
-        COVER_H * 0.34,
-        mm(1.4),
-        0,
-        -COVER_H * 0.5,
-        COVER_FACE_Z - mm(1.9),
-      ),
-      materials['deepDark'] ?? new THREE.MeshBasicMaterial(),
-    )
-    aperture.name = `slot-${slot}-recess`
-    aperture.receiveShadow = true
-    pivot.add(aperture)
-
-    const mouth = new THREE.Object3D()
-    mouth.name = `slot-${slot}-mouth`
-    mouth.position.set(coverCx, fy(36.5), Z_FASCIA_FRONT - RECESS.depth - mm(4))
-    return { pivot, cover, mouth }
-  }
-
-  /** Moulded mains cord, leaving the grommet and sagging onto the desk. */
-  private buildCord(materials: Record<string, THREE.Material>): THREE.Mesh {
-    const start = new THREE.Vector3(bx(386), by(70), Z_PLATE_FACE - mm(3))
-    const deskTouch = new THREE.Vector3(start.x - mm(78), mm(4), start.z - mm(52))
-    const hanging = catenary(start, deskTouch, 0.02, 32)
-    const curve = new THREE.CatmullRomCurve3([
-      ...hanging,
-      new THREE.Vector3(start.x - mm(150), mm(3.5), start.z - mm(66)),
-      new THREE.Vector3(start.x - mm(235), mm(3.5), start.z - mm(58)),
-    ], false, 'centripetal')
-    const geo = new THREE.TubeGeometry(curve, 48, mm(2.3), 10, false)
-    const mesh = new THREE.Mesh(prep(geo, 0.08), materials['rubber'] ?? new THREE.MeshBasicMaterial())
-    mesh.name = 'cabo-ac'
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    return mesh
-  }
-
-  /**
-   * The service sticker's lifted corner. Modelled rather than painted, because
-   * the tiny shadow it throws is what makes the sticker read as a physical label.
-   */
-  private buildStickerPeel(): THREE.Mesh {
-    const material = new THREE.MeshPhysicalMaterial({
-      name: 'sticker-peel',
-      color: new THREE.Color(0xc9a55e),
-      // Aged paper, not a lacquered swatch: it must stop mirroring the floor.
-      roughness: 0.72,
-      metalness: 0,
-      side: THREE.DoubleSide,
-      dithering: true,
-    })
-    this.ownedMaterials.push(material)
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(mm(5.5), mm(6), 2, 2), material)
-    mesh.name = 'adesivo-descolando'
-    mesh.rotation.set(0, Math.PI - 0.34, 0.05)
-    mesh.position.set(bx(171.4), by(77.6), Z_PLATE_FACE - mm(0.75))
-    mesh.castShadow = true
-    return mesh
-  }
-
-  /** Builds and places every silkscreen / label layer. */
-  private async addDecals(
-    group: THREE.Group,
-    pivotA: THREE.Object3D,
-    pivotB: THREE.Object3D,
-  ): Promise<void> {
-    const layers: Array<{ layer: DecalLayer; parent: THREE.Object3D }> = []
-
-    // Every legend is parked on the exact plane it is printed on. The front has
-    // four different depths (panel / bezel / POWER strip / cartridge recess) and
-    // a single decal plane would leave millimetres of parallax on the macro poses.
-    const panelW = PANEL_OPENING.x1 - PANEL_OPENING.x0
-    const panelH = PANEL_OPENING.yHi - PANEL_OPENING.yLo
-    const fasciaBand = await makeDecal({
-      name: 'fascia',
-      width: panelW,
-      height: panelH,
-      px: FASCIA_DECAL_PX,
-      draw: drawFasciaPanel,
-      substrateRoughness: 0.66,
-      relief: 2.4,
-    })
-    fasciaBand.mesh.position.set(
-      -BODY_W / 2 + (PANEL_OPENING.x0 + PANEL_OPENING.x1) / 2,
-      (PANEL_OPENING.yLo + PANEL_OPENING.yHi) / 2,
-      Z_FASCIA_FRONT + mm(0.12),
-    )
-    layers.push({ layer: fasciaBand, parent: group })
-
-    const powerStrip = await makeDecal({
-      name: 'power-strip',
-      width: mm(POWER_STRIP.x1 - POWER_STRIP.x0),
-      height: mm(POWER_STRIP.y1 - POWER_STRIP.y0),
-      px: POWER_DECAL_PX,
-      draw: drawPowerStrip,
-      substrateRoughness: 0.2,
-      relief: 1.8,
-      normalScale: 0.6,
-    })
-    powerStrip.mesh.position.set(
-      fx((POWER_STRIP.x0 + POWER_STRIP.x1) / 2),
-      fy((POWER_STRIP.y0 + POWER_STRIP.y1) / 2),
-      Z_FASCIA_FRONT - POWER_STRIP.depth + mm(0.12),
-    )
-    layers.push({ layer: powerStrip, parent: group })
-
-    const bezel = await makeDecal({
-      name: 'button-bezel',
-      width: mm(BUTTONS.bezel.x1 - BUTTONS.bezel.x0),
-      height: mm(BUTTONS.bezel.y1 - BUTTONS.bezel.y0),
-      px: BEZEL_DECAL_PX,
-      draw: drawButtonBezel,
-      substrateRoughness: 0.74,
-      relief: 1.4,
-      normalScale: 0.5,
-      wear: 0.24,
-      seed: 0x2ad901,
-    })
-    bezel.mesh.position.set(
-      fx((BUTTONS.bezel.x0 + BUTTONS.bezel.x1) / 2),
-      fy((BUTTONS.bezel.y0 + BUTTONS.bezel.y1) / 2),
-      Z_FASCIA_FRONT - mm(0.9) + mm(0.1),
-    )
-    layers.push({ layer: bezel, parent: group })
-
-    const recess = await makeDecal({
-      name: 'cartridge-recess',
-      width: mm(RECESS.xRight - RECESS.xTop),
-      height: mm(RECESS.yBottom - RECESS.yTop),
-      px: RECESS_DECAL_PX,
-      draw: drawRecess,
-      substrateRoughness: 0.68,
-      relief: 2.0,
-      seed: 0x51ab73,
-    })
-    recess.mesh.position.set(
-      fx((RECESS.xTop + RECESS.xRight) / 2),
-      fy((RECESS.yTop + RECESS.yBottom) / 2),
-      Z_FASCIA_FRONT - RECESS.depth + mm(0.12),
-    )
-    layers.push({ layer: recess, parent: group })
-
-    for (const bay of [
-      { pivot: pivotA, letter: 'A' as const },
-      { pivot: pivotB, letter: 'B' as const },
-    ]) {
-      const cover = await makeDecal({
-        name: `cover-${bay.letter.toLowerCase()}`,
-        width: COVER_W,
-        height: COVER_H,
-        px: COVER_DECAL_PX,
-        draw: drawCoverFace,
-        substrateRoughness: 0.6,
-        relief: 2.6,
-        // The MSX mark's legibility must come from the raised ink's specular at
-        // grazing angles, so the relief is pushed and the albedo held down.
-        normalScale: 1.1,
-        seed: 0x51ab00 + bay.letter.charCodeAt(0),
-      })
-      cover.mesh.position.set(0, -COVER_H / 2, COVER_FACE_Z + mm(0.1))
-      layers.push({ layer: cover, parent: bay.pivot })
-    }
-
-    const back = await makeDecal({
-      name: 'back-panel',
-      width: PLATE_W,
-      height: PLATE_H,
-      px: BACK_DECAL_PX,
-      draw: drawBackPanel,
-      substrateRoughness: 0.6,
-      // Silkscreen is *printed*, not moulded. The r1 pass ran relief 2.8 at
-      // normalScale 0.95, and the emboss shadow it produced (p05 145 against a
-      // plate median of 163) cancelled the ink's own brightness gain, so every
-      // legend read as debossed plate. Flat ink, faint relief.
-      relief: 1.0,
-      normalScale: 0.45,
-      // Heavy plate-wear erosion was eating the thin strokes before the mip
-      // chain ever got to them. The ink is worn, not half-gone.
-      wear: 0.07,
-      ink: INK_BACK,
-      anisotropy: this.maxAnisotropy,
-      seed: 0x77c3d1,
-    })
-    back.mesh.rotation.y = Math.PI
-    back.mesh.position.set(0, Y_PLATE_TOP - PLATE_H / 2, Z_PLATE_FACE - mm(0.15))
-    layers.push({ layer: back, parent: group })
-
-    // Top surface: no type, only 41 years of dust and wiping marks.
-    const riseAngle = Math.atan2(REAR_RISE, BODY_D)
-    const top = await makeDecal({
-      name: 'top-wear',
-      width: BODY_W,
-      height: BODY_D / Math.cos(riseAngle),
-      px: TOP_DECAL_PX,
-      draw: drawTopWear,
-      substrateRoughness: 0.72,
-      relief: 1.1,
-      normalScale: 0.5,
-      wear: 0.05,
-      seed: 0x9f14c2,
-    })
-    top.mesh.rotation.x = -Math.PI / 2 + riseAngle
-    top.mesh.position.set(0, Y_SHELL_TOP_NOMINAL + mm(0.15), 0)
-    layers.push({ layer: top, parent: group })
-
-    for (const entry of layers) {
-      entry.parent.add(entry.layer.mesh)
-      this.ownedMaterials.push(entry.layer.material)
-      this.ownedTextures.push(
-        entry.layer.maps.map,
-        entry.layer.maps.normalMap,
-        entry.layer.maps.roughnessMap,
-      )
-    }
-  }
-
-  /**
-   * Drives the front indicator from the machine's power state. `warmth` is the
-   * CRT warm-up ramp (SPEC §8) — the lamp follows it so nothing snaps on.
-   */
-  setPower(state: { readonly on: boolean; readonly warmth: number }): void {
-    const indicator = this.partHandles?.powerIndicator
-    if (indicator === undefined) return
-    const material = indicator.material
-    if (!(material instanceof THREE.MeshPhysicalMaterial)) return
-    const level = state.on ? 0.25 + 0.75 * Math.min(1, Math.max(0, state.warmth)) : 0
-    material.emissiveIntensity = level * 2.6
-  }
-
-  dispose(): void {
-    this.root?.traverse((object) => {
-      if (object instanceof THREE.Mesh) object.geometry.dispose()
-    })
-    for (const material of this.ownedMaterials) material.dispose()
-    for (const texture of this.ownedTextures) texture.dispose()
-    this.ownedMaterials.length = 0
-    this.ownedTextures.length = 0
-    this.partHandles = null
-    this.root = null
+  setPower({ on, warmth }: PowerState): void {
+    if (this.powerLens === null) return
+    this.powerLens.emissiveIntensity = on ? (0.25 + 0.75 * clamp01(warmth)) * 2.6 : 0
   }
 }
 
-export function createMainUnit(): MainUnitModule {
-  return new MainUnitModule()
-}
-
-/** Ready-made instance — `main.ts` picks this up by name. */
-export const MainUnit: MainUnitModule = createMainUnit()
-
-export default MainUnit
+/** The instance `main.ts` and the interaction layer share. */
+export const MainUnit = new MainUnitModule()
