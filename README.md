@@ -143,7 +143,11 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
   `workers.dev` URL temporarily, with previews and schedules disabled. After
   production passes, run `node node_modules/wrangler/bin/wrangler.js triggers deploy --env staging`
   with the checked-in configuration and verify that both URL flags and all
-  schedules are off. Publish the GitHub releases for the verified tags.
+  schedules are off. The command needs a `dist/`, so run `pnpm build` first.
+  Promotion reads the commit from the staging URL. If it was closed in the meantime,
+  open it with the same command and `--config` naming a copy of `wrangler.jsonc` in the
+  same folder, with `workers_dev` set to `true` under `staging`. `--dry-run --show-diff`
+  prints the change first. Publish the GitHub releases for the verified tags.
 - **Other hosts:** serve `dist/` with SPA fallback and replicate the security and cache
   headers from [`public/_headers`](public/_headers) (Cloudflare and Netlify read that
   file natively; elsewhere, port the CSP to your host's header mechanism). Leave out its
