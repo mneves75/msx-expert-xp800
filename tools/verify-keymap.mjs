@@ -12,21 +12,19 @@ export async function runVerifyKeymap(browser, baseUrl = targetUrl()) {
     if (message.type() === 'error' && !isFaviconRequestError(message)) errors.push(message.text())
   })
   try {
-    await page.goto(new URL('/src/emulator/__checks__.ts', baseUrl).href, {
-      waitUntil: 'domcontentloaded',
-    })
-    const checks = await page.evaluate(async () => {
+    await page.goto(new URL('/src/emulator/Keymap.ts', baseUrl).href, { waitUntil: 'domcontentloaded' })
+    const { codes, unmapped } = await page.evaluate(async () => {
       const { modeledKeyboardKeyCodes } = await import('/src/models/Keyboard.ts')
-      const { checkKeymap } = await import('/src/emulator/__checks__.ts')
-      return checkKeymap(modeledKeyboardKeyCodes())
+      const { matrixKeyFor } = await import('/src/emulator/Keymap.ts')
+      const codes = modeledKeyboardKeyCodes()
+      return { codes: codes.length, unmapped: codes.filter((code) => matrixKeyFor(code) === undefined) }
     })
-    for (const { name, pass } of checks) console.log(`${pass ? '✓' : '✗'} ${name}`)
-    const passed = checks.filter(({ pass }) => pass).length
-    console.log(`\n${passed}/${checks.length} PASS`)
+    if (codes === 0 || unmapped.length > 0) throw new Error(`teclas sem par na matriz do MSX: ${unmapped.join(' ')}`)
+    console.log(`✓ as ${codes} teclas do modelo têm par na matriz do MSX`)
     await verifyRoutes(page)
     await verifyProperties(page)
     if (errors.length > 0) console.error(`Erros no console: ${[...new Set(errors)].join(' | ')}`)
-    return passed === checks.length && errors.length === 0
+    return errors.length === 0
   } finally {
     await page.close()
   }

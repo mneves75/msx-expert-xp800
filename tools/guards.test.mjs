@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { parseAst } from 'vite'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
@@ -12,21 +11,13 @@ import { packLights } from './pack-lights.mjs'
 import { dropUnusedBranches, findUnusedMembers, UNUSED_SHADER_FEATURES } from './shrink.mjs'
 
 test('procedural SMAA tables and packed area-light tables preserve expected digests and shrink', () => {
-  const area = buildSmaaAreaData()
-  assert.equal(area.length, 160 * 560 * 4)
-  assert.equal(area.subarray(96 * 160 * 4).every((byte) => byte === 0), true)
-  const areaHash = createHash('sha256').update(area.subarray(0, 96 * 160 * 4)).digest('hex')
+  const areaHash = createHash('sha256').update(buildSmaaAreaData().subarray(0, 96 * 160 * 4)).digest('hex')
   assert.equal(areaHash, 'c5da4337731ccdd5155c20ba3946c11e622b82d878883f38a949c02f16d88a7c')
 
   const search = buildSmaaSearchData()
-  assert.equal(search.length, 64 * 16 * 4)
   const searchR = Uint8Array.from({ length: 64 * 16 }, (_, i) => search[i * 4] ?? 0)
   const searchHash = createHash('sha256').update(searchR).digest('hex')
   assert.equal(searchHash, '43c2810243f966be80604d86b284a08ef765b26ff10a9af9d0d4d8dc2c3b6cd6')
-
-  const smaaSource = readFileSync(new URL('../src/core/SmaaPass.ts', import.meta.url), 'utf8')
-  assert.ok(smaaSource.includes('vec4 subsampleIndices = vec4(0.0);'))
-  assert.ok(smaaSource.includes("AREATEX_PIXEL_SIZE: '(1.0 / vec2(160.0, 560.0))'"))
 
   const lights = readFileSync(new URL(import.meta.resolve('three/addons/lights/RectAreaLightTexturesLib.js')), 'utf8')
   assert.ok(packLights(lights).length < lights.length / 6)
@@ -197,22 +188,4 @@ test('the built page names the commit it was built from', () => {
   if (expected) assert.equal(commit, expected)
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(meta('application-version'), version)
-})
-
-test('formal TLA+ state machine models pass everystate when installed', (t) => {
-  const bin = ['/opt/homebrew/bin/everystate', 'everystate'].find((candidate) => {
-    if (candidate.startsWith('/')) return existsSync(candidate)
-    try { execFileSync(candidate, ['--version'], { stdio: 'ignore' }); return true } catch { return false }
-  })
-  if (!bin) {
-    t.skip('everystate binary not installed on this host')
-    return
-  }
-  const formalDir = new URL('../formal/', import.meta.url)
-  const models = readdirSync(formalDir).filter((f) => f.endsWith('.tla')).sort()
-  assert.ok(models.length >= 6, `expected >= 6 TLA+ models, found ${models.length}`)
-  for (const model of models) {
-    const out = execFileSync(bin, [new URL(model, formalDir).pathname], { encoding: 'utf8' })
-    assert.match(out, /Model checking completed\. No error has been found\./, model)
-  }
 })

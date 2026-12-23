@@ -4,7 +4,7 @@ import { createServer, preview } from 'vite'
 import { launchBrowser } from './browser.mjs'
 import { runVerifyKeymap } from './verify-keymap.mjs'
 import { runVerifyTextures } from './verify-textures.mjs'
-import { runVerifyPhysics } from './verify-physics.mjs'
+import { verifyModels } from './state-check.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const online = process.argv.includes('--online')
@@ -52,13 +52,13 @@ async function verifyModules() {
   try {
     if (!await runVerifyKeymap(browser, url)) throw new Error('verify-keymap failed')
     if (!await runVerifyTextures(browser, url)) throw new Error('verify-textures failed')
-    if (!await runVerifyPhysics(browser, url)) throw new Error('verify-physics failed')
   } finally {
     await browser.close()
   }
 }
 
 try {
+  if (checksModules && !verifyModels()) console.log('everystate is not installed: nobody checked the TLA+ models')
   await Promise.all([run('pnpm', ['build']), ...(checksModules ? [run('pnpm', ['lint'])] : [])])
   if (checksModules) {
     await run(process.execPath, ['--test', 'tools/guards.test.mjs'])

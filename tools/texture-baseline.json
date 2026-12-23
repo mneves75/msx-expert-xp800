@@ -7,7 +7,7 @@
     "keycap.roughnessMap": "6e6539b9",
     "metalScratches.normalMap": "766b6048",
     "metalScratches.roughnessMap": "66f35597",
-    "dust": "0d50bc82"
+    "keyboard.dust": "dbbc470d"
   },
   "dimensions": {
     "case.normalMap": "1024x1024",
@@ -16,6 +16,6 @@
     "keycap.roughnessMap": "1024x1024",
     "metalScratches.normalMap": "1024x1024",
     "metalScratches.roughnessMap": "1024x1024",
-    "dust": "1024x1024"
+    "keyboard.dust": "512x512"
   }
 }

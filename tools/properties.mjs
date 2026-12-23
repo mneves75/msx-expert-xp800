@@ -10,6 +10,7 @@ export async function verifyProperties(page) {
     function requireState(ok, context) {
       if (!ok) throw new Error(context)
     }
+    const near = (value, expected, tolerance) => Math.abs(value - expected) <= tolerance
 
     // Four bits represent two physical aliases of each modifier. Visit every
     // possible held set followed by every new held set, including repeats.
@@ -32,6 +33,19 @@ export async function verifyProperties(page) {
       setMask(before)
       basic.stop()
     }
+
+    // Two keys no other MSX has type what their caps show. BASIC starts with CAPS on.
+    basic.boot()
+    basic.update(2.3)
+    for (const [code, alone, shifted] of [['Cedilla', 'Ç', 'ç'], ['NumpadEqual', '=', '=']]) {
+      for (const shift of [false, true]) {
+        basic.sendKey('Escape', true)
+        basic.sendKey('ShiftLeft', shift)
+        basic.sendKey(code, true)
+        requireState(basic.inputLine === (shift ? shifted : alone), `${code} typed ${basic.inputLine}, shift=${shift}`)
+      }
+    }
+    basic.stop()
 
     // Whatever is typed, the prompt comes back. A program that ran itself used to overflow the
     // stack, and a string that kept doubling outgrew the engine's limit.
@@ -109,6 +123,7 @@ export async function verifyProperties(page) {
     for (const hz of [5, 15, 24, 30, 50, 51, 54, 55, 60, 90, 120, 144, 240]) {
       const tube = new ScreenPipeline(gpu, () => {})
       const cartridge = new CartridgeInsertion()
+      requireState(!cartridge.moving, `an empty slot moves, ${hz} Hz`)
       let warmth = 0
       for (const on of [true, false]) {
         if (on) keyboard.pressKey('KeyA')
@@ -117,6 +132,7 @@ export async function verifyProperties(page) {
         cartridge.push(Number(on))
         let seats = 0
         const label = `${hz} Hz, on=${on}`
+        requireState(cartridge.moving, `a push left the cartridge asleep, ${label}`)
         for (let frame = 0; frame < hz * 12; frame++) {
           const dt = 1 / hz
           keyboard.update(dt)
@@ -132,6 +148,14 @@ export async function verifyProperties(page) {
         requireState(!keyboard.update(1 / hz) && y === (on ? -0.0026 : 0), `key rest, ${label}`)
         requireState(warmth === Number(on), `CRT endpoint, ${label}`)
         requireState(!cartridge.moving && cartridge.seated === on && seats === Number(on), `detent, ${label}`)
+        const rest = cartridge.u
+        requireState(on ? near(rest, 0.9536, 1e-4) : rest < 1e-6, `rest at ${rest}, ${label}`)
+        if (!on) continue
+        // A knock makes the seated cartridge wobble where it is, and then it sleeps again.
+        cartridge.nudge(0.6)
+        requireState(cartridge.moving, `a knock left the cartridge asleep, ${label}`)
+        for (let frame = 0; frame < hz * 10; frame++) cartridge.step(1 / hz)
+        requireState(!cartridge.moving && cartridge.u === rest, `a knock moved the cartridge to ${cartridge.u}, ${label}`)
       }
     }
 
@@ -142,7 +166,6 @@ export async function verifyProperties(page) {
     const { CameraRig } = await import('/src/core/CameraRig.ts')
     const { Joystick } = await import('/src/models/Joystick.ts')
     const { createCrtMonitor } = await import('/src/models/CrtMonitor.ts')
-    const near = (value, expected, tolerance) => Math.abs(value - expected) <= tolerance
     for (const hz of [4, 8, 15, 60]) {
       const run = (seconds, update) => {
         for (let frame = 0; frame < Math.round(seconds * hz); frame++) update(1 / hz)
@@ -169,6 +192,20 @@ export async function verifyProperties(page) {
         rig.goalAzimuth = 1
         run(1, dt => rig.update(dt))
         requireState(near(rig.curAzimuth, 1 - Math.exp(-9), 1e-9), `${hz} fps camera ${rig.curAzimuth}`)
+        // Left alone for eight seconds it turns by itself, until somebody touches something.
+        const turned = (seconds) => {
+          const from = rig.curAzimuth
+          run(seconds, dt => rig.update(dt))
+          return rig.curAzimuth - from
+        }
+        rig.setAutoRotate(true)
+        rig.jumpTo({})
+        requireState(turned(8) === 0 && turned(8) > 0.2, `${hz} fps camera does not turn by itself`)
+        rig.notifyInteraction()
+        turned(2)
+        requireState(turned(6) === 0, `${hz} fps camera turns under the visitor's hand`)
+        rig.setAutoRotate(false)
+        requireState(turned(20) === 0, `${hz} fps camera turns while told not to`)
 
         stick.setDirection(1, 0)
         run(0.25, dt => stick.update(dt))
@@ -331,5 +368,5 @@ export async function verifyProperties(page) {
       }
     }
   })
-  console.log('✓ 256 modifier transitions, 20,000 BASIC lines, 27 tap bursts, owner orders, joystick suspension, local ROM limits, Spring/HingeFlap/catenary, 100 quality transitions, aoNoise histogram')
+  console.log('✓ 256 modifier transitions, 20,000 BASIC lines, 27 tap bursts, owner orders, joystick suspension, local ROM limits, Spring/HingeFlap/catenary, cartridge rest, camera rotation, 100 quality transitions, aoNoise histogram')
 }

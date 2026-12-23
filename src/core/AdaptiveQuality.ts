@@ -32,8 +32,8 @@ import type { PostFX } from './PostFX'
  * Contrato de captura: sob automação (`navigator.webdriver`) o controlador nasce
  * TRAVADO no tier 0 — o harness de screenshots (tools/shoot.mjs) precisa de saída
  * determinística, e um headless lento degradando qualidade no meio de um batch
- * viraria flake visual. `window.__msx.adaptiveQuality` expõe `lock()`/`unlock()`
- * para as tools e para A/B manual de degraus no console.
+ * viraria flake visual. `window.__msx.adaptiveQuality` expõe `lock()` para as tools e
+ * para A/B manual de degraus no console.
  */
 
 export type AdaptiveTier = 0 | 1 | 2 | 3 | 4
@@ -45,8 +45,6 @@ export interface AdaptiveQualityHandle {
   readonly locked: boolean
   /** Trava num degrau explícito (tools, A/B manual). */
   lock(tier: AdaptiveTier): void
-  /** Volta a medir e degradar a partir do estado atual. */
-  unlock(): void
 }
 
 /** Janela de amostras (~1,5 s a 60 fps) sobre a qual o p75 é avaliado. */
@@ -165,10 +163,6 @@ export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQ
       // lixo: isso congela o degrau atual, nunca o troca.
       const next = Math.min(4, Math.max(0, Math.floor(wanted))) as AdaptiveTier
       if (next >= 0 && next !== tier) applyTier(next)
-    },
-    unlock(): void {
-      locked = false
-      reset()
     },
   }
 }

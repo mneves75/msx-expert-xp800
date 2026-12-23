@@ -17,14 +17,6 @@ export interface CameraPose {
   readonly target?: Vec3Like
 }
 
-/** Every field present. */
-interface ResolvedCameraPose {
-  readonly azimuth: number
-  readonly elevation: number
-  readonly distance: number
-  readonly target: readonly [number, number, number]
-}
-
 type Vec3Like =
   | readonly [number, number, number]
   | { readonly x: number; readonly y: number; readonly z: number }
@@ -50,23 +42,22 @@ const DRAG_THRESHOLD = 4
 /** Keeps the user from panning off the set. */
 const PAN_BOUNDS = new THREE.Box3(new THREE.Vector3(-0.7, -0.05, -0.7), new THREE.Vector3(0.7, 0.55, 0.7))
 
-const DEFAULT_POSE: ResolvedCameraPose = {
+const DEFAULT_POSE = {
   azimuth: 38,
   elevation: 20,
   distance: 1.12,
   target: [0, 0.32, -0.06],
-}
+} satisfies CameraPose
 
 /** Front-on framing keeps the enlarged CRT screen inside a portrait viewport. */
-const PORTRAIT_POSE: ResolvedCameraPose = {
+const PORTRAIT_POSE = {
   azimuth: 0,
   elevation: 10,
   distance: 1.9,
   target: [0, 0.23, -0.12],
-}
+} satisfies CameraPose
 
-const defaultPose = (): ResolvedCameraPose =>
-  window.innerHeight > window.innerWidth ? PORTRAIT_POSE : DEFAULT_POSE
+const defaultPose = () => window.innerHeight > window.innerWidth ? PORTRAIT_POSE : DEFAULT_POSE
 
 /** Signed shortest angular delta from `from` to `to`, in radians. */
 function shortestDelta(from: number, to: number): number {
@@ -166,16 +157,6 @@ export class CameraRig {
   /** Land on a pose instantly, with no damping. Used by `window.__msxCamera`. */
   jumpTo(pose: CameraPose): void {
     this.setPose(pose, true)
-  }
-
-  /** Current *goal* pose, in degrees / metres. */
-  getPose(): ResolvedCameraPose {
-    return {
-      azimuth: this.goalAzimuth / DEG,
-      elevation: this.goalElevation / DEG,
-      distance: this.goalDistance,
-      target: [this.goalTarget.x, this.goalTarget.y, this.goalTarget.z],
-    }
   }
 
   /** Keep the CRT framed through rotations until the user chooses another view. */
