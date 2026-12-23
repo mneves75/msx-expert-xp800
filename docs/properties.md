@@ -10,10 +10,10 @@ A failed assertion reports the input needed to replay it.
 | --- | --- |
 | Aliases released too early, modifier stuck after power cycle | BASIC receives every pair of four-bit Shift/Control masks, including repeats. The typed letter reflects the final mask. Stopping from each mask clears every modifier. |
 | Lost, reordered or cancelled taps, competing owners | All 27 three-event bursts of A, Enter and cancelled A fit between scans. Down edges preserve order, alternate with up edges per key and leave no holds. Either physical or virtual Space can release first. Suspension clears both. |
-| Missing or invalid key mappings | Every modeled cap maps to a key of the MSX matrix. Unknown codes, including every inherited Object name, map to nothing and type nothing. Cedilla and keypad equals have independent expected values. |
+| Missing or invalid key mappings | Every modeled cap maps to a key of the MSX matrix, and online the real WebMSX takes each of them (I38). Ç and keypad equals, which no other MSX has, type what their caps show with and without Shift. |
 | BASIC without a way back: a program that runs itself, a string that keeps doubling, a prompt glued to the output | After each of 20,000 random lines, joined from 27 pieces of BASIC, and after doubling a string 40 times, the prompt is on a line of its own. |
-| Diverging key springs, CRT stuck below ready, detent keeping the scene awake | At 13 rates from 5 to 240 Hz, check every frame of press and release. The real keyboard matrix stays within the 2.6 mm stroke and settles. CRT warmth moves monotonically to exact endpoints. Insertion stays in range, fires one seating edge and rests. |
-| Slow motion below 15 fps | At 4, 8, 15 and 60 Hz, the same simulated time brings the power lamp, joystick cable, CRT warm-up and afterglow, camera, joystick, keycap and BASIC screen to the same expected state, and the screen keeps no tick backlog. `Engine` passes on the full time of 250, 100 and 16 ms frames and cuts one 10 s stall to 0.25 s. |
+| Diverging key springs, CRT stuck below ready, detent keeping the scene awake | At 13 rates from 5 to 240 Hz, check every frame of press and release. The real keyboard matrix stays within the 2.6 mm stroke and settles. CRT warmth moves monotonically to exact endpoints. Insertion stays in range, fires one seating edge and rests at its depth. A knock wakes it without moving it. |
+| Slow motion below 15 fps | At 4, 8, 15 and 60 Hz, the same simulated time brings the power lamp, joystick cable, CRT warm-up and afterglow, camera, joystick, keycap and BASIC screen to the same expected state, and the screen keeps no tick backlog. Left alone, the camera turns by itself after eight seconds, and stops when touched or told to. `Engine` passes on the full time of 250, 100 and 16 ms frames and cuts one 10 s stall to 0.25 s. |
 | Repeated DPR scaling | Every ordered pair of five quality tiers at four starting pixel ratios preserves the original base. Invalid numeric locks leave the tier unchanged. I29 checks actual renderer resizes. |
 | Wrong cached decals, changed texture bytes | Decals are no longer cached: each is drawn once, for the surface that shows it. Seven image hashes guard the bytes of the generated textures. |
 | Stale ROMs or a second machine after a late download | 400 random histories of 30 steps mix power, slots, a visitor's file, reset, keys and a download that arrives late, fails or breaks in use. After each step the tube, the fake machine and its cartridges are what the visitor wants, and there was at most one download. The live emulator path remains a separate online check. |
@@ -29,10 +29,13 @@ prototype lookup. Both the matrix and the printable characters are now looked up
 
 ## Remaining evidence and limits
 
-- The browser interaction suite exercises reset contact, cancelled gestures, keyboard
+- The browser interaction suite exercises a held slot cover, cancelled gestures, keyboard
   ownership and shortcut focus, sticky sheet controls, notices, slot refusal, ROM size,
   shadow refresh, startup failure, WebGL restoration and fallback. These are selected
   scenarios. Layout and timing checks do not exhaust devices or event schedules.
+- A check stays only if a planted fault makes it fail. Code with a cognitive complexity of 5
+  or less in [cccc](https://github.com/moznion/cccc) has no test of its own, unless it holds a
+  regular expression.
 - Header and capture guard tests use malformed inputs. Release guard tests exercise
   environment selection, preview routing and decision validation. Dependency advisories
   require a current audit. CI deadlines require a software-rendered run.
