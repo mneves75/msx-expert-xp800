@@ -873,7 +873,7 @@ class Interactions implements SceneModule {
     // Validação mínima, com recusa honesta: teto de tamanho e a assinatura "AB"
     // num dos layouts que o WebMSX aceita (header em 0, 0x4000 ou 0x8000 — há
     // imagens de 32–64 KB com a página inteira e dumps pequenos legítimos).
-    // O que passa aqui o WebMSX sempre aceita, no pior caso como ROM simples.
+    // Acima de 32 KB o WebMSX ainda pode recusar o arquivo, com um aviso dele, em inglês.
     if (bytes.length > LOCAL_ROM_MAX_BYTES) {
       this.setNote(TXT.romTooBig, true)
       return false

@@ -68,10 +68,12 @@ could start a second game after death.
 On 2026-12-23 the page ran in Mobile Safari, on an iPhone 17 simulator with iOS
 27.3: the game by touch, both orientations, orbit and pinch, typing on the 3D keys,
 a cartridge from the Files app with its sound, and leaving Safari and returning.
-That found two faults Chrome's touch emulation hides. The panel did not scroll,
-because iOS scrolls only a box that takes touches itself, and the file picker
-greyed out every cartridge. A drag or pinch that starts on the glass belongs to
-the glass, on every device, and does not move the camera.
+That found four faults Chrome's touch emulation hides. The panel did not scroll,
+because iOS scrolls only a box that takes touches itself. The file picker greyed
+out every cartridge. In landscape, iOS enlarged part of the panel's text, and the
+strip it reserves at the bottom pushed the panel button against the red key. A
+drag or pinch that starts on the glass belongs to the glass, on every device, and
+does not move the camera.
 
 A simulator cannot settle thumb comfort, speed or sustained thermal performance.
 Check a small phone and a tablet with

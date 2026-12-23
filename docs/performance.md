@@ -49,13 +49,13 @@ Bytes of the built files, packed locally at the levels the edge uses:
 | --- | ---: | ---: | ---: |
 | TypeScript in `src`, lines | 29,044 | 17,048 | −41.3% |
 | Entry script, unpacked | 879,332 | 698,507 | −20.6% |
-| — zstd, what Chrome gets | 252,248 | 210,571 | −16.5% |
+| — zstd, what Chrome gets | 252,248 | 210,572 | −16.5% |
 | — gzip | 243,870 | 204,128 | −16.3% |
 | — Brotli 5 | 226,876 | 189,782 | −16.3% |
 | Emulator chunk, unpacked | 57,900 | 29,317 | −49.4% |
-| — zstd | 20,806 | 12,302 | −40.9% |
-| All four files, zstd | 278,795 | 228,676 | −18.0% |
-| All four files, Brotli 5 | 250,743 | 206,071 | −17.8% |
+| — zstd | 20,806 | 12,301 | −40.9% |
+| All four files, zstd | 278,795 | 228,686 | −18.0% |
+| All four files, Brotli 5 | 250,743 | 206,084 | −17.8% |
 
 - The bundler cannot tell that nothing calls a class method, nor read the `#if` lines inside a
   shader string, so it kept both. `tools/shrink.mjs` removes them: 6% of the entry script.

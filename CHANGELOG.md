@@ -11,7 +11,7 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 ### Changed
 
 - Open the page about four times sooner in Chrome, and almost six times sooner in Safari's engine, on a first visit, when the browser has compiled none of its shaders yet. Boot used to compile many programs that no frame used, one at a time, after building the scene. It now asks for exactly the ones frames need while the scene is still being built. Turning the camera afterwards no longer compiles anything.
-- Download 18% less. The page's own files fell from 278,795 to 228,676 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,048 lines without changing the picture.
+- Download 18% less. The page's own files fell from 278,795 to 228,686 bytes in the encoding Chrome gets, and the emulator code to half. The build now drops class members that nothing calls and shader branches that no material turns on, and the source shrank from 29,044 to 17,048 lines without changing the picture.
 - Use 11 to 25% less graphics memory, depending on the screen and the quality level.
 - Restart the machine when a second cartridge goes in while a game runs, as ejecting one already did. The emulator no longer starts by itself while it is out of sight, and the tube stops drawing once it is off and cold.
 - Clear the BASIC program when the power goes off, and accept `let` in lowercase.
@@ -27,9 +27,10 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 - Scroll the control panel by touch on an iPhone or iPad. It stayed still, so slot B, "Carregar ROM…" and everything below them could not be reached.
 - Let an iPhone or iPad visitor choose a cartridge of their own. The file picker greyed out every one, because iOS does not know their extensions.
 - Close the control panel on a phone with a tap outside it from the first instant. Right after it opened, that tap could reach the computer behind it.
+- Keep the panel's text at one size on an iPhone held sideways. iOS enlarged some of it, up to 1.6 times, and left the rest.
 - Let a visitor's own cartridge be heard in Safari, which lets sound start only during a click, a touch or a key press. None of them reached the emulator, so a cartridge that took a while to load stayed silent.
 - Refuse ZIP and GZIP files as cartridges. When two files are chosen in a row, load the last one, even if the first is slower to read.
-- Leave a gap between "Carregar ROM…" and the buttons above it, and between the list of gestures and "Redefinir vista". They touched.
+- Leave a gap between "Carregar ROM…" and the buttons above it, between the list of gestures and "Redefinir vista" and, on an iPhone held sideways, between the red "Espaço" key and "Painel". They touched.
 - Show BASIC text sharply. The picture has 240 lines and was squeezed into 192 before it reached the tube.
 - Print the front lettering in its real proportions. The wordmark was 1.3 times too tall, ran into the POWER strip and crossed the CARTRIDGE label. The arrow on the Enter key is now the slim one of the photographs, and its tip no longer falls off the key.
 - Bring the BASIC prompt back after a program that runs itself or a string that keeps doubling, and always on a line of its own.

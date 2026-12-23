@@ -21,10 +21,10 @@
   },
   "size": {
     "unit": "bytes, baseline then candidate",
-    "allFilesZstd": [278795, 228676],
-    "allFilesBrotli5": [250743, 206071],
-    "entryZstd": [252248, 210571],
-    "emulatorZstd": [20806, 12302],
+    "allFilesZstd": [278795, 228686],
+    "allFilesBrotli5": [250743, 206084],
+    "entryZstd": [252248, 210572],
+    "emulatorZstd": [20806, 12301],
     "sourceLines": [29044, 17048]
   },
   "quickTaps": {
