@@ -12,7 +12,9 @@ Reaches production together with 0.7.0, which only staging served.
 
 ### Changed
 
-- Match the machine to the reference photographs. The keyboard is a mid-gray metallic case with gray keys, dark sloping key sides and white legends at the lower left of each key, instead of an almost white one with legends that were hard to read. Enter is dark, the arrow keys are teal, and slot B has its teal label. The console is a darker brown graphite.
+- Match the machine to the reference photographs. The keyboard is a mid-gray metallic case with gray keys, dark sloping key sides and white legends at the lower left of each key, instead of an almost white one with legends that were hard to read. Enter is dark, with a low step at its upper left, the space bar is darker than the letters, the MSX badge has the slanted logotype, the arrow keys are teal, and slot B has its teal label. The console is a darker brown graphite.
+- Bring the keys together. Their bases almost touch, as in the photograph, instead of standing apart over black gaps.
+- Give the console its orange-brown service sticker, dark front buttons and, on the back, a small brass volume shaft.
 - Light a real table. The machine used to float over a black void; it now stands on a graphite desk in front of a dark gray backdrop.
 - Give the plastics a finer grain, with soft wear and a few scratches (new `case.normalMap` and `case.roughnessMap` textures). The console's lid no longer shows a quilted pattern or rows of painted dashes, nor the monitor and joystick a leathery or marbled one.
 - Dim the studio light's reflection on the tube, and let the picture fall off a little toward its corners.
@@ -20,6 +22,7 @@ Reaches production together with 0.7.0, which only staging served.
 ### Fixed
 
 - Stop the power cord and the joystick cable from stretching the black contact shadow beside the machine, and turn each shadow with its object.
+- Turn the printed ring around the volume control the right way up.
 
 ## [0.7.0] — 2026-12-23
 

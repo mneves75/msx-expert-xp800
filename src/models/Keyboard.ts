@@ -19,6 +19,7 @@
  */
 
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 import { yieldToMain } from '../core/cooperative'
 import { derive, PALETTE, type MaterialLibrary } from '../core/Materials'
@@ -28,6 +29,7 @@ import { catenary } from '../interaction/Physics'
 import {
   createRng, dustMap, hashString, retile, silkscreenDecal, type DecalDraw, type DecalMaps,
 } from '../textures/procedural'
+import { msxLogotype } from './MainUnit'
 
 // ---------------------------------------------------------------------------
 // Escala foto → cena
@@ -61,7 +63,7 @@ const dz = (px: number): number => px * PZ_M
 /** Passo de tecla medido na foto: 88,4 px ≈ 20,1 mm. */
 const PITCH = 88.4
 /** Folga entre teclas vizinhas, em px de foto. */
-const GAP = 4.4
+const GAP = 2.2
 
 // ---------------------------------------------------------------------------
 // Convenções verticais
@@ -105,11 +107,15 @@ const CAP_H_LOW = 0.0042
 /** Cursor: capas quase rasantes dentro da moldura. */
 const CAP_H_CURSOR = 0.0056
 /**
- * Recuo da face superior em relação à base, por lado. Na foto a capa mede 110 px e o topo,
- * 82: 2,4 mm por lado numa capa de 19 mm. São as quatro paredes largas e escuras em volta
- * do topo claro que dão a silhueta de tronco de pirâmide.
+ * Recuo da face superior em relação à base, por lado. Na foto as bases quase se tocam e o topo
+ * ocupa 68 % do passo: 3,1 mm por lado. São as quatro paredes largas e escuras em volta do topo
+ * claro, e não um vão preto, que separam uma tecla da outra.
  */
-const CAP_TAPER = 0.0024
+const CAP_TAPER = 0.0031
+/** O mesmo recuo nas teclas baixas (F1..F5, STOP..DELETE). */
+const CAP_TAPER_LOW = 0.0013
+/** Largura da parte alta do Enter, em px da foto. O resto, à esquerda, é um degrau baixo. */
+const ENTER_TALL_W = 1.25 * PITCH - GAP
 /** Profundidade da calha cilíndrica no topo da capa. */
 const CAP_DISH = 0.00092
 /** Curso de acionamento. */
@@ -253,13 +259,13 @@ function buildLayout(): KeyDef[] {
   const topZ = 470
   for (let i = 0; i < 5; i++) {
     const [low, high] = [`F${i + 1}`, `F${i + 6}`]
-    add('fn', 'mod', 138 + i * 108, topZ, 105, 48, [low, `${low} / ${high}`, `${low}/${high}`])
+    add('fn', 'mod', 138 + i * 108, topZ, 107, 48, [low, `${low} / ${high}`, `${low}/${high}`])
   }
-  add('cmd', 'stop', 867, topZ, 113, 48, ['Pause', 'STOP — interrompe o programa', 'STOP'])
-  add('cmd', 'mod', 984, topZ, 113, 48, ['Home', 'HOME / CLS — cursor ao início, limpa a tela', "HOME 'CLS"])
-  add('cmd', 'mod', 1100, topZ, 113, 48, ['End', 'SELECT', 'SELECT'])
-  add('cmd', 'mod', 1216, topZ, 113, 48, ['Insert', 'INSERT — inserir', 'INSERT'])
-  add('cmd', 'mod', 1332, topZ, 113, 48, ['Delete', 'DELETE — apagar', 'DELETE'])
+  add('cmd', 'stop', 867, topZ, 115, 48, ['Pause', 'STOP — interrompe o programa', 'STOP'])
+  add('cmd', 'mod', 984, topZ, 115, 48, ['Home', 'HOME / CLS — cursor ao início, limpa a tela', "HOME 'CLS"])
+  add('cmd', 'mod', 1100, topZ, 115, 48, ['End', 'SELECT', 'SELECT'])
+  add('cmd', 'mod', 1216, topZ, 115, 48, ['Insert', 'INSERT — inserir', 'INSERT'])
+  add('cmd', 'mod', 1332, topZ, 115, 48, ['Delete', 'DELETE — apagar', 'DELETE'])
 
   // ── Teclado numérico — 4 × 4 ──────────────────────────────────────────────
   const digit = (n: number): KeyText => [`Numpad${n}`, `${n} (numérico)`, `${n}`]
@@ -320,7 +326,7 @@ const COMMAND_PLATE: PxRect = [807, 442, 1392, 498]
 /** Retângulo gravado do indicador "IN USE". */
 const INUSE_SLOT: PxRect = [812, 505, 1392, 549]
 /** Barra escura rebaixada acima do teclado numérico. */
-const STRIP_SLOT: PxRect = [1500, 380, 1772, 406]
+const STRIP_SLOT: PxRect = [1500, 372, 1780, 412]
 /** Painel vermelho rebaixado do emblema MSX. */
 const MSX_SLOT: PxRect = [1786, 372, 1858, 412]
 /** Sulco fino que separa o bloco principal do numérico. */
@@ -541,9 +547,9 @@ function capGeometry({ outline, height, taper, dishX, dishZ, rings }: CapSpec): 
 
   // ── Saia: dois raios diferentes, como uma capa injetada de verdade ────────
   // Filete de 0,4 mm no perímetro do topo, parede reta (é ela que dá os quatro planos
-  // escuros da foto macro) e filete de 0,8 mm na base: um chanfro único e uniforme lê
+  // escuros da foto macro) e filete de 0,3 mm na base, que o afundamento esconde quase todo: um chanfro único e uniforme lê
   // como caixa extrudada. O primeiro anel repete o contorno do topo, com a mesma calha.
-  const baseFillet = Math.min(0.0008, taper * 0.42)
+  const baseFillet = 0.0003
   const skirt: ReadonlyArray<readonly [offset: number, y: number]> = [
     [0.00012, height - 0.00014],
     [0.0004, height - 0.0005],
@@ -582,22 +588,30 @@ function capGeometry({ outline, height, taper, dishX, dishZ, rings }: CapSpec): 
   return geometry
 }
 
-/** Contorno em L do Enter: ombro largo na linha de cima, haste estreita embaixo. */
-function enterOutline(w: number, d: number): THREE.Vector2[] {
-  const a = w / 2
-  const b = d / 2
-  // A haste inferior ocupa 71 % da largura, alinhada à direita (medido na foto).
-  const notchX = a - w * 0.71
-  const notchZ = -b + d * 0.47
-  const corners = [
-    new THREE.Vector2(a, -b),
-    new THREE.Vector2(a, b),
-    new THREE.Vector2(notchX, b),
-    new THREE.Vector2(notchX, notchZ),
-    new THREE.Vector2(-a, notchZ),
-    new THREE.Vector2(-a, -b),
-  ]
-  return roundedOutline(corners, 0.0011, 3)
+/**
+ * Enter: uma capa alta e retangular e, à esquerda dela, um degrau mais baixo com a altura de uma
+ * linha. O degrau entra por baixo da parede da capa alta, e as duas viram uma malha só.
+ */
+function enterGeometry(def: KeyDef, w: number, d: number): THREE.BufferGeometry {
+  const total = dx(def.w)
+  const tall = capGeometry({
+    outline: roundedCapOutline(w, d, 0.0012, 4),
+    height: CAP_H, taper: CAP_TAPER, dishX: 0.00028, dishZ: 0.00028, rings: 4,
+  })
+  tall.translate((total - dx(ENTER_TALL_W)) / 2, 0, 0)
+
+  const taper = 0.002
+  const stepW = total * 0.45
+  const stepD = dz(PITCH - GAP)
+  const step = capGeometry({
+    outline: roundedCapOutline(stepW - 2 * taper, stepD - 2 * taper, 0.0008, 4),
+    height: CAP_H * 0.6, taper, dishX: 0, dishZ: 0, rings: 1,
+  })
+  step.translate((stepW - total) / 2, 0, (stepD - dz(def.d)) / 2)
+  // O degrau não tem legenda: a face dele lê o canto vazio da célula.
+  const legend = step.getAttribute('legendUv')
+  for (let i = 0; i < legend.count; i++) if (legend.getX(i) >= 0) legend.setXY(i, 0, 0)
+  return mergeGeometries([tall, step])
 }
 
 /**
@@ -722,12 +736,12 @@ function drawKeyLegend(ctx: CanvasRenderingContext2D, w: number, h: number, { co
 
 /**
  * Seta do Enter: haste longa e fina à direita, ponta pequena à esquerda, só o contorno. Eixos
- * do traço em frações da face, medidos na foto dentro da parte alta do L (que começa em 0,33).
+ * do traço em frações da face alta, medidos na foto.
  */
 function drawEnterArrow(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const path = [
-    [0.788, 0.198], [0.853, 0.198], [0.853, 0.766], [0.623, 0.766], [0.623, 0.804],
-    [0.485, 0.74], [0.623, 0.68], [0.623, 0.715], [0.788, 0.715],
+    [0.68, 0.19], [0.78, 0.19], [0.78, 0.77], [0.43, 0.77], [0.43, 0.81],
+    [0.22, 0.74], [0.43, 0.67], [0.43, 0.71], [0.68, 0.71],
   ] as const
   ctx.filter = 'blur(0.4px)'
   ctx.lineWidth = h * 0.0153
@@ -761,7 +775,7 @@ function drawBrand(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const end = textX + ctx.measureText('gradiente').width
 
   ctx.font = `700 ${(h * 0.4).toFixed(1)}px ${LEGEND_FONT}`
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(h * 0.07).toFixed(1)}px`
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(h * 0.02).toFixed(1)}px`
   ctx.fillText('PERSONAL KEYBOARD', end + h * 0.55, cy + h * 0.16)
 }
 
@@ -790,12 +804,11 @@ function drawExpert(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fillText('XPERT', left, h * 0.5 + size * 0.38)
 }
 
-/** `MSX` — só a tipografia. O fundo vermelho é o painel rebaixado de {@link MSX_SLOT}. */
+/** O logotipo MSX, mais estreito que no console. O fundo é o painel rebaixado de {@link MSX_SLOT}. */
 function drawMsx(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#EDE9E0'
   ctx.filter = 'blur(0.5px)'
-  const size = fitFont(ctx, 'MSX', h * 0.6, w * 0.78)
-  ctx.fillText('MSX', (w - ctx.measureText('MSX').width) / 2, h * 0.5 + size * 0.35)
+  ctx.scale(0.7, 1)
+  msxLogotype(ctx, (w * 0.49) / 0.7, h * 0.8, h * 0.6, '#EDE9E0')
 }
 
 /**
@@ -845,7 +858,10 @@ function packAtlas(items: readonly AtlasItem[]): Array<AtlasItem & { readonly x:
 }
 
 /** Lados da face de cima de uma capa, em metros. É ela que recebe a legenda. */
-const topFace = (def: KeyDef): [w: number, d: number] => [dx(def.w) - 2 * CAP_TAPER, dz(def.d) - 2 * CAP_TAPER]
+const topFace = ({ profile, w, d }: KeyDef): [w: number, d: number] => {
+  const inset = 2 * (profile === 'fn' || profile === 'cmd' ? CAP_TAPER_LOW : CAP_TAPER)
+  return [dx(profile === 'enter' ? ENTER_TALL_W : w) - inset, dz(d) - inset]
+}
 
 interface Atlas {
   readonly maps: DecalMaps
@@ -962,7 +978,7 @@ const TONES: Readonly<Record<Tone, { readonly hex: number; readonly pigment?: re
   stop: { hex: PALETTE.keycapStop, pigment: [0.50, 0.26, 0.20] },
   gra: { hex: PALETTE.keycapGra, pigment: [0.22, 0.16, 0.14] },
   cursor: { hex: PALETTE.keycapCursor, pigment: [0.2, 0.2, 0.14] },
-  worn: { hex: PALETTE.keycapMain },
+  worn: { hex: 0x53524b },
 }
 
 /**
@@ -1169,7 +1185,7 @@ function capShapeFor(def: KeyDef): THREE.BufferGeometry {
   const tall = { height: CAP_H, taper: CAP_TAPER }
   switch (def.profile) {
     case 'enter':
-      return capGeometry({ ...tall, outline: enterOutline(w, d), dishX: 0.00028, dishZ: 0.00028, rings: 4 })
+      return enterGeometry(def, w, d)
     case 'space':
       // Barra de espaço real é quase plana no eixo longo; a calha é só no curto.
       return capGeometry({ ...tall, outline: roundedCapOutline(w, d, 0.0016, 3), dishX: 0, dishZ: 0.00045, rings: 3 })
@@ -1177,7 +1193,7 @@ function capShapeFor(def: KeyDef): THREE.BufferGeometry {
     case 'cmd':
       return capGeometry({
         outline: roundedCapOutline(w, d, 0.0011, 3),
-        height: CAP_H_LOW, taper: 0.0013, dishX: 0.00022, dishZ: 0.00008, rings: 3,
+        height: CAP_H_LOW, taper: CAP_TAPER_LOW, dishX: 0.00022, dishZ: 0.00008, rings: 3,
       })
     default:
       return capGeometry({
@@ -1401,7 +1417,7 @@ export class KeyboardModule implements SceneModule {
       name: 'teclado-msx',
       // O `#CC2229` da SPEC entregue direto ao AgX volta rosa; entrando um pouco
       // mais escuro, a curva devolve o tijolo saturado da foto.
-      color: 0x6f1215,
+      color: 0x7a2210,
       map: null,
       roughness: 0.46,
       specularIntensity: 0.4,

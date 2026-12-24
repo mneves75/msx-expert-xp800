@@ -38,7 +38,7 @@ import { addValueNoise, dataTexture, makeField } from '../textures/procedural'
  * Intensidade do reflexo, sobre o termo de Fresnel. 1.05 punha a bancada em primeiro plano
  * acima do produto em brilho: o espelho é um detalhe de material, não um segundo assunto.
  */
-const MIRROR_STRENGTH = 0.5
+const MIRROR_STRENGTH = 0.28
 /**
  * Segundos entre dois reflexos. O espelho é escuro e desfocado, então 30 Hz é indistinguível
  * de 60 Hz e devolve metade do custo. A matriz de textura só muda junto com o alvo, portanto
@@ -160,7 +160,7 @@ if ( uDeskReflectStrength > 0.0 && vDeskReflect.w > 0.0 ) {
 
   // Longe da base do objeto = ponto refletido mais alto = caminho óptico maior. O último mip
   // usado fica abaixo do topo da cadeia, que levaria o fundo inteiro junto.
-  float deskLod = clamp( ( deskRadius - 0.1 ) * 6.5, 0.0, 6.0 );
+  float deskLod = clamp( ( deskRadius - 0.05 ) * 11.0, 0.0, 6.0 );
   vec3 deskMirror = textureLod( uDeskReflectMap, clamp( deskUv, vec2( 0.0 ), vec2( 1.0 ) ), deskLod ).rgb;
 
   // Fresnel com a normal geométrica (não a perturbada): mantém o reflexo estável.

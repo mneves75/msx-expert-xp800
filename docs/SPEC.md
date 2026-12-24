@@ -69,7 +69,8 @@ rounded-rectangle group outlines. Left → right:
 
 - Vent slot bank — two stacked left banks, 42 slots above and 28 below *(counted in
   `reference/raw/Gradiente_expert_XP-800_back.jpg`; the right bank has 19)*
-- `SPEAKER LEVEL` — small rotary knob, `−` / `+` legends
+- `SPEAKER LEVEL` — small splined brass shaft inside a printed white ring that opens at the
+  bottom, between the `−` and `+` legends
 - `AUDIO` — white RCA jack
 - `VIDEO MONOC` — yellow RCA jack
 - `DATA CORDER` — 8-pin DIN
@@ -140,11 +141,14 @@ silkscreen, and a red `MSX` box far top-right. `IN USE` is white too. *(`EXPERT`
 were dark until 2026-12-24, to stay legible on a shell that was too light.)*
 
 Keycaps are **cylindrical-dish sculpted**, not flat — a subtle concave top. The top is inset
-**2.4 mm** from the base on each side (82 of 110 px in the keyboard photograph), and the wide
-walls read darker than it: rgb(87,86,68) against rgb(138,141,124) at J. Legends are
+**3.1 mm** from the base on each side, because in the keyboard photograph the bases almost
+touch and the top takes 68 % of the 20.1 mm pitch. The wide walls read darker than it: rgb(87,86,68) against rgb(138,141,124) at J. Legends are
 pad-printed, slightly worn: letters and digits sit at the **lower left** of the face, shifted
 symbols at the upper right; only the modifiers and the numeric keypad are centered.
-STOP…DELETE nearly touch, over a black plate. Spacebar and Enter get a faint sheen from finger wear.
+F1…F5 and STOP…DELETE sit edge to edge, the second group over a black plate. Enter is a tall
+rectangle 1.25 pitches wide with a lower step at its upper left, not a flush L. The spacebar is
+darker than the letters: 0.76–0.82× in both photographs, `#53524B`. The MSX badge carries the
+slanted logotype on orange-red, rgb(108,38,22), beside a dark strip of the same height. Spacebar and Enter get a faint sheen from finger wear.
 
 ## 4. Materials — PBR targets
 
