@@ -136,7 +136,7 @@ const FUNCTION_KEYS = new Map([
   ['Tab', '    '],
 ])
 
-export function characterFor(code: string, shift: boolean, caps: boolean): string | undefined {
+function characterFor(code: string, shift: boolean, caps: boolean): string | undefined {
   const pair = CHARACTERS.get(code)
   if (pair === undefined) return undefined
   // CAPS turns only the letters around, and SHIFT turns them back.
@@ -170,7 +170,7 @@ export class ProceduralScreen implements ScreenSource {
   /** The frame, in palette indices. */
   private readonly frame = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT)
 
-  private mode: 'off' | 'splash' | 'basic' | 'attract' = 'off'
+  mode: 'off' | 'splash' | 'basic' | 'attract' = 'off'
   private modeTime = 0
   private idleTime = 0
   private clock = 0

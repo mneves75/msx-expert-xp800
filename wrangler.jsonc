@@ -4,6 +4,8 @@
   "compatibility_date": "2026-07-27",
   "routes": [{ "pattern": "msx.mvneves.dev", "custom_domain": true }],
   "workers_dev": true,
+  // Old versions stay available for a rollback, not at public addresses of their own.
+  "preview_urls": false,
 
   // Pure static site — no Worker script, no D1, no R2. Workers Static Assets serves
   // `dist/` straight from the edge. Nothing dynamic, so there is no `main` entrypoint.

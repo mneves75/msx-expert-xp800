@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { parseAst } from 'vite'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
-import { targetUrl } from './browser.mjs'
+import { targetUrl, WEBMSX_INTEGRITY, WEBMSX_URL } from './browser.mjs'
 import { buildSmaaAreaData, buildSmaaSearchData } from '../src/core/smaaTables.ts'
 import { packLights } from './pack-lights.mjs'
 import { dropUnusedBranches, findUnusedMembers, UNUSED_SHADER_FEATURES } from './shrink.mjs'
@@ -107,7 +107,8 @@ test('unused members are found by reachability, and anything mentioned in text s
   }
 })
 
-const headerText = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
+// The deployed file: the build rewrites public/_headers.
+const headerText = readFileSync(new URL('../dist/_headers', import.meta.url), 'utf8')
 const headers = Object.fromEntries([...headerText.matchAll(/^  ([\w-]+): (.+)$/gm)]
   .map(([, name, value]) => [name.toLowerCase(), value]))
 const valid = (candidate) => checkDeploymentHeaders(candidate).every((check) => check.pass)
@@ -188,4 +189,16 @@ test('the built page names the commit it was built from', () => {
   if (expected) assert.equal(commit, expected)
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(meta('application-version'), version)
+})
+
+test('the emulator can load: its address and hash agree with the policy and the checks', () => {
+  // A mismatch leaves the visitor on BASIC without an error, and every offline check still passes.
+  const bridge = readFileSync(new URL('../src/emulator/WebMsxBridge.ts', import.meta.url), 'utf8')
+  assert.ok(bridge.includes(`'${WEBMSX_URL}'`) && bridge.includes(`'${WEBMSX_INTEGRITY}'`))
+})
+
+test('only files the build emitted are cached for a year', () => {
+  const cached = [...headerText.matchAll(/^(\/\S*)\n {2}Cache-Control: .*immutable$/gm)].map(([, path]) => path)
+  const emitted = readdirSync(new URL('../dist/assets/', import.meta.url)).map((name) => `/assets/${name}`)
+  assert.deepEqual(cached.sort(), emitted.sort())
 })

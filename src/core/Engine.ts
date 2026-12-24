@@ -81,6 +81,7 @@ export class Engine {
 
   constructor(readonly container: HTMLElement) {
     const canvas = document.createElement('canvas')
+    canvas.setAttribute('role', 'img')
     canvas.setAttribute('aria-label', 'Cena 3D do Gradiente Expert XP-800')
     container.appendChild(canvas)
 

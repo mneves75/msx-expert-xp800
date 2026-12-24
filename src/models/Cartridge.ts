@@ -302,7 +302,7 @@ interface CartridgeInfo {
 
 /**
  * Biblioteca de cartuchos. Os `id` valem como `romId` no contrato de
- * `ScreenSource.insertCartridge()` — nenhuma ROM real é distribuída, o emulador
+ * `ScreenPipeline.setCartridge()` — nenhuma ROM real é distribuída, o emulador
  * decide o que fazer com o id (SPEC §9).
  */
 export const CARTRIDGE_MANIFEST: readonly CartridgeInfo[] = [
@@ -816,7 +816,7 @@ async function buildCartridge(
 
   const data: InteractiveUserData & { readonly romId: string; readonly slot: 'A' | 'B' } = {
     partId: slot === 'A' ? 'cartridge-a' : 'cartridge-b',
-    label: `${nome} — encaixe no compartimento ${slot}`,
+    label: `${nome} — encaixe no slot ${slot}`,
     cursor: 'grab',
     romId: id,
     slot,

@@ -87,7 +87,7 @@ const OVERSCAN = { u: 0.988, v: 0.982 } as const
 
 /**
  * Ganho do derramamento da tela sobre o que o rig de iluminação chama de "1". Lá a tela vale
- * 4,5 nits contra 10,6 da luz principal, e um tubo de 14" de verdade marca 80–150 cd/m².
+ * 2,6 nits contra 5 da luz principal, e um tubo de verdade marca 80–150 cd/m².
  */
 const SCREEN_LIGHT_GAIN = 6.0
 

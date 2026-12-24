@@ -55,6 +55,12 @@ export interface InteractionsState {
   readonly error?: string
 }
 
+/**
+ * A Mac tells of the Caps Lock light, not of the key: Chrome and Safari send a keydown when it
+ * goes on and a keyup when it goes off, and Firefox a keydown for both. Each is one stroke.
+ */
+const MAC = navigator.platform.startsWith('Mac')
+
 /** Teto de uma ROM local — o Expert nunca viu cartucho maior; o HUD recusa antes de ler. */
 export const LOCAL_ROM_MAX_BYTES = 2 * 1024 * 1024
 
@@ -73,11 +79,11 @@ declare global {
 // ---------------------------------------------------------------------------
 
 const TXT = {
-  emulatorMissing: 'Nenhuma fonte de vídeo encontrada — a tela fica apagada.',
+  emulatorMissing: 'A imagem da tela não carregou. Recarregue a página para tentar de novo.',
   emulatorStarting: 'A tela ainda está iniciando — tente novamente em instantes.',
-  cartridgeBusy: 'Este cartucho já está no outro compartimento.',
-  cartridgeNone: 'Não há cartucho disponível na mesa para este compartimento.',
-  slotOccupied: 'O compartimento já está ocupado — ejete o cartucho antes.',
+  cartridgeBusy: 'Este cartucho já está no outro slot.',
+  cartridgeNone: 'Não há cartucho disponível na mesa para este slot.',
+  slotOccupied: 'O slot já está ocupado — ejete o cartucho antes.',
   romSelected: 'ROM selecionada para o cartucho preto. O arquivo fica só no navegador.',
   romInvalid:
     'Arquivo não parece uma ROM de MSX (compactado ou sem a assinatura "AB") — nada foi carregado.',
@@ -85,7 +91,9 @@ const TXT = {
   romUnreadable: 'Não foi possível ler o arquivo escolhido — nada foi carregado.',
   romNeedsEmulator:
     'ROM local pronta; ela roda quando o emulador WebMSX estiver ativo (requer internet).',
-  resetDone: 'Reinício suave — tampa do compartimento empurrada.',
+  romWithoutEmulator:
+    'o WebMSX não carregou nesta visita. Recarregue a página e escolha o arquivo de novo.',
+  resetDone: 'Reinício suave — tampa do slot empurrada.',
   resetBlocked: 'Ejete um cartucho para alcançar a tampa.',
   resetPowerOff: 'O Expert está desligado — ligue-o antes de reiniciar.',
   coverIsReset: 'empurre para reiniciar',
@@ -428,7 +436,7 @@ class Interactions implements SceneModule {
         rig.pushing,
     )
     const shadowCastersMoving =
-      this.powerSwitch.moving || slotsBusy || this.keyRigs.size > 0 || cablesAwake
+      this.powerSwitch.moving || slotsBusy || cablesAwake || [...this.keyRigs.values()].some((rig) => rig.travel.moving)
     if (shadowCastersMoving) this.ctx.renderer.shadowMap.needsUpdate = true
 
     const oneShot = this.wakeFrames > 0
@@ -873,7 +881,7 @@ class Interactions implements SceneModule {
     // Validação mínima, com recusa honesta: teto de tamanho e a assinatura "AB"
     // num dos layouts que o WebMSX aceita (header em 0, 0x4000 ou 0x8000 — há
     // imagens de 32–64 KB com a página inteira e dumps pequenos legítimos).
-    // Acima de 32 KB o WebMSX ainda pode recusar o arquivo, com um aviso dele, em inglês.
+    // O WebMSX ainda pode recusar um arquivo de tamanho estranho, e o `ScreenPipeline` avisa.
     if (bytes.length > LOCAL_ROM_MAX_BYTES) {
       this.setNote(TXT.romTooBig, true)
       return false
@@ -890,7 +898,6 @@ class Interactions implements SceneModule {
 
     // The machine starts switched off, and the emulator comes with the first power-on.
     this.localRom = bytes
-    this.screen?.setLocalRom(bytes)
 
     // With no slot free, the ROM waits for the black cartridge to go in.
     const free = this.freeSlot()
@@ -898,8 +905,11 @@ class Interactions implements SceneModule {
       this.insertCartridge(free, 'preto-generico')
     }
 
-    const status = this.emulator === 'webmsx' ? TXT.romSelected : TXT.romNeedsEmulator
+    let status: string = this.emulator === 'webmsx' ? TXT.romSelected : TXT.romNeedsEmulator
+    if (this.screen?.failed) status = TXT.romWithoutEmulator
     this.setNote(`“${fileName}” — ${status}`)
+    // Last, so that a refusal by WebMSX is the notice that stays.
+    this.screen?.setLocalRom(bytes)
     return true
   }
 
@@ -1120,6 +1130,13 @@ class Interactions implements SceneModule {
     for (const code of this.joystickKeys) this.driveFromJoystick(code, false)
   }
 
+  private releasePhysicalKeys(): void {
+    for (const [physical, owned] of this.physicalKeys) {
+      owned.released = true
+      this.releaseKey(owned.code, `physical:${physical}`)
+    }
+  }
+
   /** Map a physical key event onto a cap this machine actually has. */
   private resolveKey({ key, code }: KeyboardEvent): string | undefined {
     const caps = this.keyboard?.keyCodes ?? []
@@ -1129,6 +1146,8 @@ class Interactions implements SceneModule {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    // macOS sends no keyup for the other keys while Cmd is down.
+    if (event.key === 'Meta') this.releasePhysicalKeys()
     const owned = this.physicalKeys.get(event.code)
     if (owned !== undefined && (event.repeat || !owned.released)) {
       if (SWALLOW.has(owned.code)) event.preventDefault()
@@ -1157,11 +1176,20 @@ class Interactions implements SceneModule {
     // Stop the emulator's own global handler from injecting the same key a second time:
     // `ScreenSource.sendKey` is the one documented path in, and this is it.
     event.stopPropagation()
+    if (MAC && code === 'CapsLock') {
+      this.tapKey(code)
+      return
+    }
     this.physicalKeys.set(event.code, { code, released: false })
     this.pressKey(code, `physical:${event.code}`)
   }
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
+    if (MAC && event.code === 'CapsLock' && !isBrowserControl(event.target, event.code)) {
+      event.stopPropagation()
+      this.tapKey(event.code)
+      return
+    }
     const owned = this.physicalKeys.get(event.code)
     if (owned === undefined) return
     this.physicalKeys.delete(event.code)

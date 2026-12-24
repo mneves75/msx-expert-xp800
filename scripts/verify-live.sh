@@ -24,6 +24,8 @@
 #   encoding        a browser gets the entry script as Brotli, as public/_headers asks, in fewer bytes
 #                   than a client that only accepts gzip, which never gets Brotli. Cloudflare does not
 #                   document the first, and a plain body labelled Brotli would break the page.
+#   missing asset   the fallback answers it with HTML, which a browser must not keep: the year-long
+#                   cache rule in dist/_headers names only the files the build emitted.
 # No schedules, bindings or secrets exist, so there are none to compare.
 #
 # Needs bash 3.2+, curl, sed, awk, tr and grep.
@@ -108,6 +110,11 @@ if [ "$status" = 200 ]; then
   else
     check "wiring: the entry script is served as JavaScript" 0 "the page references no /assets/*.js script"
   fi
+
+  curl -sS --max-time 20 -D "$scratch/missing.headers" -o /dev/null "$base/assets/missing.js" 2> /dev/null || true
+  cache="$(header_value "$scratch/missing.headers" cache-control 2> /dev/null || true)"
+  case "$cache" in *max-age=0*) revalidates=1 ;; *) revalidates=0 ;; esac
+  check "wiring: a missing asset is asked for again, not cached" "$revalidates" "cache-control '$cache'"
 
   hsts="$(header_value "$scratch/page.headers" strict-transport-security)"
   csp="$(header_value "$scratch/page.headers" content-security-policy)"

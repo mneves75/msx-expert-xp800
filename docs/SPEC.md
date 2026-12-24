@@ -46,10 +46,11 @@ uses **1 mm**. Preserve the upper-shell overhang and its thin contact-shadow lin
 
 ### 2.1 Front fascia layout (left → right)
 
-1. **Button cluster** — 10 light warm-gray landscape buttons in a 2×5 grid, far left,
+1. **Button cluster** — 10 dark gray landscape buttons (`#4A4844`) in a 2×5 grid, far left,
    4.5 × 2.5 mm each, on 5.6 mm horizontal / 6.8 mm vertical pitch, very low profile
    (0.8 mm proud). *(Traced in `reference/raw/CF3000_and_XP800.jpg`; the former 2×3
-   cluster of dark square buttons contradicted the photograph.)*
+   cluster of square buttons contradicted the photograph. The buttons were a light
+   `#8A877F` until 2026-12-24, and are only a little lighter than the fascia there.)*
 2. **`⊚gradiente`** badge + `PERSONAL COMPUTER` in small caps, white silkscreen.
 3. **`POWER`** legend on a glossy recessed strip, with a pin-head indicator at the
    strip's right end, nearly invisible when off. *(Position verified in
@@ -108,7 +109,7 @@ Brazilian ABNT-adjacent, post-recall v1.1 layout (nine keys differ from the GPC-
 
 Row structure, main block:
 - `ESC 1 2 3 4 5 6 7 8 9 0 − = \ BS`
-- `TAB Q W E R T Y U I O P [ ] ⏎` (enter is tall, L-shaped, spans two rows)
+- `TAB Q W E R T Y U I O P [ ] ⏎` (enter is tall, spans two rows, with a lower step at its upper left)
 - `CONTROL A S D F G H J K L Ç ; ' ⏎`
 - `SHIFT Z X C V B N M , . / ~ SHIFT`
 - `CAPS LOCK | L GRA | ⎵ spacebar | R GRA`
@@ -130,7 +131,7 @@ This machine's color identity comes from five accents against graphite and silve
 | **STOP** | **red** | `#C4342A` |
 | **L GRA / R GRA** | **aged green** | `#5A9E5C`, multiplied in linear space by `[0.22, 0.16, 0.14]` and varied ±6 % per key *(target rgb(62,93,56) in `Gradiente_expert_XP-800_keyboard_correct.jpg`)* |
 | **Cursor keys** | **teal blue** | `#3E7FA8`, multiplied in linear space by `[0.2, 0.2, 0.14]` *(rgb(70,119,126) under flash and rgb(30,45,58) without it; renders at rgb(36,73,83))* |
-| **MSX badge** | **red box, white type** | `#6F1215` *(input compensation recorded in `Keyboard.ts`: direct `#CC2229` returns pink through AgX; the darker input returns the saturated brick red of the reference.)* |
+| **MSX badge** | **red box, white type** | `#7A2210` *(input compensation: direct `#CC2229` returns pink through AgX; the darker input returns the orange-red of the reference. `#6F1215` until 2026-12-24.)* |
 | Keyboard shell | metallic gray paint | `#706E67`, metalness **0.45**, modulated by a deterministic 0.88–1.00 grime map *(formerly `#8D8981` and non-metallic, which rendered at rgb(175,167,157). The photographs measure rgb(93,93,92) and rgb(132,136,130), show a speckled paint, and put the key tops at the brightness of the shell, not above it.)* |
 | Black inset panel | matte near-black | `#141414` *(formerly `#232323`; at 15% albedo the panel rendered gray under the softbox and made the keycaps appear to float. Real black ABS reflects 4–6%. Recalibrated 2026-07-28 from `shots/probe/sem-capas-topo.png`.)* |
 | Main unit shell | warm brown graphite | `#433630` *(formerly `#4A3B33`, resampled in `reference/raw/CF3000_and_XP800.jpg` at rgb(42.8,33.5,30.0), then white-balanced against the tile to rgb(42.8,34.9,33.4). Darkened 2026-12-24 with the keyboard: `tune-case` gives a console/keyboard ratio of 0.516/0.424/0.397, inside the photograph's range.)* |
@@ -158,8 +159,9 @@ no baked lighting.
 - **Case plastic (graphite/silver)** — ABS with a fine *pebble/orange-peel* grain.
   Roughness 0.55–0.72, varying with a noise map. Clearcoat 0. Slight edge wear on
   corners: roughness drops and albedo lifts where hands touch.
-- **Keycaps** — ABS, roughness **0.55** on fresh caps, **0.36 on the spacebar/Enter**
-  (finger-polished). Very subtle normal-map grain.
+- **Keycaps** — ABS, roughness **0.55** on fresh caps, **0.36 on the spacebar**
+  (finger-polished). Enter shares the modifiers' plastic and gets its sheen from the
+  per-key polish, which takes 0.16 off at the center of a worn face. Very subtle normal-map grain.
   *Calibrated 2026-07-28, superseding the original 0.42/0.28 guess: under the 1.2 m key
   softbox, 0.42 washed the QWERTY block into a specular glare (critic r1 finding,
   reproduced in `shots/pos-ajuste`). 1985-vintage keyboard ABS is more matte than fresh
@@ -225,7 +227,7 @@ TMS9918 palette (the authentic 15 colors + transparent) must be exact.
 
 ## 6. Lighting
 
-Studio void, like the reference site. Not a lit room — a photographic set.
+A photographic set, not a lit room: one graphite table under a seamless backdrop.
 
 - **Procedural IBL** — low intensity, neutral; no downloaded HDRI.
 - **Key light** — 0.8 × 0.4 m soft area light, 4500 K, intensity 5,
@@ -235,7 +237,8 @@ Studio void, like the reference site. Not a lit room — a photographic set.
 - **Rim/kicker** — hard, behind and above, separating the graphite from the dark void.
   This is what makes the silhouette read.
 - **Screen light** — the CRT is a real emissive area light spilling blue-green onto the
-  keyboard and desk, intensity 2.6 at full brightness. Must respond when the machine powers
+  keyboard and desk, intensity 2.6 for a level of 1. The tube multiplies the mean color of its
+  picture by 6 (`SCREEN_LIGHT_GAIN`), so a bright screen spills more than a dark one. Must respond when the machine powers
   on/off.
 - **Desk** — graphite studio table, `#2B2927`, under a dark gray seamless that is lighter near
   the horizon. *(Until 2026-12-24 both were almost black: with no surface to receive light, the
@@ -378,8 +381,9 @@ triangles from **677,173 to 507,817**; at 390×844 DPR 1, scene calls fell from 
 71** and triangles from **584,617 to 445,825**. A requested mobile DPR 3 is capped to an
 effective DPR 2 and a 780×1688 drawing buffer. `tools/profile.mjs` records viewport,
 effective DPR, buffer dimensions, CPU count, and load average with every artifact.
-With the corrected full-screen framing, the current default views measure **112**
-scene-only calls and **467,609** triangles at desktop DPR 1, and **110** calls /
+Measured 2026-12-24 for 0.8.0: **111** scene-only calls and **306,604** triangles at desktop
+DPR 1. With the corrected full-screen framing, 0.3.0 measured **112** scene-only calls and
+**467,609** triangles at desktop DPR 1, and **110** calls /
 **477,637** triangles at mobile DPR 3. Both full projected CRT bounds fit their viewport;
 these counters are frustum-dependent, so use an identical pose for A/B claims.
 

@@ -10,6 +10,8 @@ For the live version, read the page's `application-version` and `app-commit` met
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
 See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
 formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.8.1** reviews everything since 0.6.0: the quality ladder on 75–90 Hz screens, the
+cache rule for missing files, refused cartridge files and keys that stayed down.
 Version **0.8.0** matches the keyboard, console, desk and plastics to the reference
 photographs, from samples measured at full resolution. Values are in SPEC §3.2, §4 and §6,
 the lessons in [memory/2026-12-24.md](memory/2026-12-24.md).
@@ -45,7 +47,7 @@ all ten public files match the final build byte for byte. Release evidence is in
 - Pushing either slot cover performs soft reset; the real machine has no reset key.
 - The red cartridge runs the authorial Z80 game **Super Cósmico**. The black cartridge
   runs a user-selected ROM of at most 2 MB; bytes remain in browser memory.
-- Narrow (≤ 46rem) or short (≤ 36rem) viewports use a modal bottom sheet, at most 40rem
+- Narrow (≤ 56rem) or short (≤ 42rem) viewports use a modal bottom sheet, at most 40rem
   wide, with a sticky close control, backdrop-tap, and downward-grip-swipe dismissal.
   Closing restores focus to its launcher, and `verify-interactions2.mjs` owns the
   visibility and hit-target regression checks.
@@ -53,7 +55,8 @@ all ten public files match the final build byte for byte. Release evidence is in
   `beforeRender()`. External mutations call `engine.requestRender(2)`, and moved or hidden
   shadow casters also invalidate the frozen shadow map.
 - `wrangler.jsonc` keeps production and `msx-expert-xp800-staging` as separate Cloudflare
-  Worker targets. Staging uses `pnpm deploy:staging`; production remains `pnpm deploy`.
+  Worker targets. A release goes through
+  `scripts/release.sh`; the `deploy` package scripts are manual and run no gate.
 - Active presentation is capped near 60 Hz, the drawing buffer at 2560×1440 physical
   pixels, and the CRT target at 1536×1152. Profiling explicitly disables the presentation
   cap when measuring raw frame cost.

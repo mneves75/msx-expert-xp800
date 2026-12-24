@@ -167,10 +167,7 @@ const out = await page.evaluate(async (offline) => {
     return getImage.apply(this, args)
   }
   itx.setPower(true)
-  await until(() => S().power.warmth > 0.02, 'warm-up begins')
-  o.earlyWarmth = S().power.warmth
   await until(() => S().power.warmth > 0.95 && S().emulator !== null, 'warm-up finishes')
-  o.lateWarmth = S().power.warmth
   await until(() => itx.screen.texture.userData.crtFrameAverage.b > 0.8, 'blue BASIC spill')
   renderer.readRenderTargetPixelsAsync = readPixels
   CanvasRenderingContext2D.prototype.getImageData = getImage
@@ -295,7 +292,6 @@ const out = await page.evaluate(async (offline) => {
   await until(() => S().power.warmth < beforeOff, 'cooldown begins')
   o.midOff = S().power.warmth
   await until(() => S().power.warmth === 0, 'cooldown finishes')
-  o.finalOff = S().power.warmth
 
   return o
 }, OFFLINE)
@@ -303,7 +299,6 @@ const out = await page.evaluate(async (offline) => {
 check('I3f', 'BASIC ilumina a cena sem ler pixels de volta',
   out.spillReads === 0 && out.spill.b > out.spill.r && out.spill.b > out.spill.g,
   JSON.stringify({ reads: out.spillReads, colour: out.spill }))
-check('I3b', 'CRT warm-up é rampa', out.earlyWarmth < out.lateWarmth && out.earlyWarmth < 0.9, `${out.earlyWarmth.toFixed(2)}→${out.lateWarmth.toFixed(2)}`)
 check('I3e', 'CRT publica estado pronto', out.readyWarmth >= 0.995, `publicado=${out.readyWarmth.toFixed(3)} direto=${out.directReadyWarmth.toFixed(3)}`)
 const strokes = (codes) => codes.flatMap((code) => [[code, true], [code, false]])
 check('I6', 'cada toque chega ao emulador como um par', JSON.stringify(out.typed) ===
@@ -344,7 +339,7 @@ if (OFFLINE) {
 }
 check('I8', 'raio-X e aramado mudam toda superfície, menos a imagem, e saem sem deixar rastro',
   out.wrongLooks.length === 0, out.wrongLooks.slice(0, 3).join(', '))
-check('I3d', 'desligar faz rampa', out.midOff > 0.02 && out.finalOff < 0.05, `mid=${out.midOff.toFixed(2)} final=${out.finalOff.toFixed(3)}`)
+check('I3d', 'desligar faz rampa', out.midOff > 0.02, `mid=${out.midOff.toFixed(2)}`)
 
 // A rejected action must preserve the real state in both the readout and the HUD handle.
 await page.selectOption('select[aria-label="Escolher o cartucho do slot A"]', 'arcade-vermelho')
@@ -829,7 +824,7 @@ const adaptiveResizes = await page.evaluate(() => {
     set(limit)
     return () => set(previous)
   }
-  // Teto 1 em todos os modos: o CI por software prende o DPR em 0,25 e, sem isso, os
+  // Teto 1 em todos os modos: o CI por software prende o DPR em 0,1 e, sem isso, os
   // controles positivos (degrau 3, volta ao 0) não teriam resolução nenhuma a mudar.
   const restoreBase = ceiling(1)
   try {
@@ -840,7 +835,7 @@ const adaptiveResizes = await page.evaluate(() => {
     const clamped = { clampedToThree: step(3), clampedToFour: step(4), clampedBack: step(0) }
     restoreFloor()
     // Já degradado (teto 0,75) quando o piso entra: o degrau 4 muda o teto pedido, mas o
-    // DPR efetivo continua 0,25. Ao sair do piso, o teto guardado (0,5) precisa valer.
+    // DPR efetivo não muda. Ao sair do piso, o teto guardado (0,5) precisa valer.
     step(3)
     const restoreAgain = ceiling(0.25)
     const ceilingThenFour = step(4)

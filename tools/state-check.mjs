@@ -74,16 +74,26 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
           key() { screen.sendKey('KeyA', random(2) === 0) },
           async arrive() {
             if (download === null) return
+            const before = boots
             machine = { awake: true, seated: new Map() }
+            broken = random(8) === 0
             download.resolve({
               texture: new Texture(), width: 272, height: 240, frameAverage: new Color(),
               wake: use(() => { machine.awake = true }),
               sleep: use(() => { machine.awake = false }),
-              seat: use((slot, rom) => rom ? machine.seated.set(slot, rom) : machine.seated.delete(slot)),
+              seat: use((slot, rom) => {
+                if (rom) machine.seated.set(slot, rom)
+                else machine.seated.delete(slot)
+                return true
+              }),
               reset: use(), sendKey: use(), update: use(), dispose: use(),
             })
             download = null
             await null
+            if (power && slots.size > 0) return
+            // It broke while it was being put to sleep.
+            if (broken) failures++
+            if (boots !== before) throw new Error('a download nobody wants any more restarted BASIC')
           },
           async fail() {
             if (download === null) return

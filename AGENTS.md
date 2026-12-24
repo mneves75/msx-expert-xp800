@@ -102,7 +102,7 @@ pnpm setup:hooks                   # install the blocking ast-grep Git hook
 pnpm exec playwright install chromium
 pnpm dev                           # interactive Vite server on :5173
 pnpm verify:all                    # build, formal/guards and offline browser QA against dist/; owns its servers
-pnpm verify:formal                 # check all 6 TLA+ models in formal/ with everystate
+pnpm verify:formal                 # check all 6 TLA+ models in formal/; needs everystate, as verify:all does
 pnpm verify:online                 # separate real CDN emulator/game integration checks
 ```
 
@@ -208,10 +208,14 @@ browser; run it against staging after the release and compare asset hashes with 
 before promotion. Staging tags use `v<semver>-betaN`; production tags use `v<semver>`. Deploy
 only with user authorization.
 
+The build writes `dist/_headers` from `public/_headers` with one year of cache for each file it
+emitted, never for `/assets/*`: a missing file answers with the page, which must not be kept.
+
 Before a real deploy, follow [the security decision procedure](SECURITY.md#release-decisions).
 Keep the independent report and record for the exact target and source tree.
 The tag binds the decision digest to the verified release. A build waiver
-cannot replace the security decision. Release production with a login made for that one
+cannot replace the security decision. Only the owner can accept a named gap there, which the
+tag records as `WAIVED`, never as `PASS`. Release production with a login made for that one
 release, named in `RELEASE_LOGIN_HOME`, and sign it out afterwards:
 [the README has the commands](README.md#deploying-your-own).
 

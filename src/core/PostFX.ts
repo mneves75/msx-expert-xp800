@@ -172,8 +172,9 @@ export class PostFX {
   setQuality(quality: PostFXQuality): void {
     const next = this.chains[quality]
     if (next === this.chain) return
+    // Each chain has its own AO pass: whoever switched it off meant the picture, not the chain.
+    next.passes.ao.enabled = this.chain.passes.ao.enabled
     this.chain = next
-    next.passes.ao.enabled = true
     this.compositor.releaseTargets()
   }
 

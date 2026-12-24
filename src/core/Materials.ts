@@ -136,7 +136,7 @@ export async function createMaterialLibrary(renderer: WebGLRenderer) {
         specularIntensity: 0.3, aoMapIntensity: 0.6,
       }),
 
-    /** `worn`: barra de espaço e Enter, polidos pelos dedos (SPEC §4). */
+    /** `worn`: a barra de espaço, polida pelos dedos (SPEC §4). */
     keycap: (hex: number, worn = false) =>
       plastic({
         name: `keycap-${hex.toString(16)}${worn ? '-worn' : ''}`,

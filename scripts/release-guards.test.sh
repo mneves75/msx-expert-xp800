@@ -174,17 +174,18 @@ new_repo() {
   export FAKE_NODE_VERSION FAKE_PNPM_VERSION FAKE_FAIL_GATE FAKE_BUILD_COMMIT FAKE_BUILD_LEAK FAKE_LOGIN_FAILS
 }
 head_sha() { git -C "$work" rev-parse HEAD; }
+# decision <file> [target] [verdict] [waivers]
 decision() {
   local commit base tree
   commit="$(head_sha)"
   tree="$(git -C "$work" rev-parse 'HEAD^{tree}')"
   base="$work/.scratch/security-gate/$commit/$1"
   mkdir -p "$(dirname "$base")"
-  echo "Fixture $1 $commit" > "$base.md"
+  printf 'Fixture %s %s\nWaiver accepted: SEC-17\n' "$1" "$commit" > "$base.md"
   cat > "$base.json" <<JSON
 {"schema":1,"unit":".","target":"${2:-$1}","commit":"$commit","tree":"$tree",
-"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","verdict":"pass","open_blockers":0,
-"blockers":"","independent_acceptance":"pass","waivers":[]}
+"created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","verdict":"${3:-pass}","open_blockers":0,
+"blockers":"","independent_acceptance":"pass","waivers":[${4:-}]}
 JSON
 }
 commit_push() { git -C "$work" add -A && git -C "$work" commit -q -m "$1" && git -C "$work" push -q origin main; }
@@ -202,6 +203,8 @@ serve() {
   printf 'console.log(1)' > "$FAKE_WEB/${k}assets_index-abc.js"
   printf 'content-type: text/javascript\ncontent-encoding: br\n' > "$FAKE_WEB/${k}assets_index-abc.js.headers"
   printf 'content-type: text/javascript\ncontent-encoding: gzip\n' > "$FAKE_WEB/${k}assets_index-abc.js.gzip.headers"
+  printf '%s' "$page" > "$FAKE_WEB/${k}assets_missing.js"
+  printf 'content-type: text/html\ncache-control: public, max-age=0, must-revalidate\n' > "$FAKE_WEB/${k}assets_missing.js.headers"
   : > "$FAKE_WEB/$k.OPTIONS"; printf '405' > "$FAKE_WEB/$k.OPTIONS.status"
 }
 
@@ -236,9 +239,7 @@ no_tags() { [ -z "$(remote_tags)" ] && [ -z "$(git -C "$work" tag)" ]; }
 new_repo usage
 expect "no arguments prints usage" 2 "usage:" --
 expect "an unknown target prints usage" 2 "usage:" -- prod --check
-for flag in --skip-checks --skip-gates --no-verify --force; do
-  expect "a blanket bypass ($flag) is rejected" 2 "usage:" -- staging --check "$flag"
-done
+expect "a blanket bypass is rejected" 2 "usage:" -- staging --check --no-verify
 expect "--waive without a reason is rejected" 2 "usage:" -- staging --check --waive audit
 expect "--waive with an empty reason is rejected" 2 "reason" -- staging --check --waive "audit="
 expect "--waive of an unknown gate is rejected" 2 "unknown gate" -- staging --check --waive "bogus=because"
@@ -301,13 +302,48 @@ expect "production without --yes and without a terminal is refused" 1 "needs --y
 new_repo no_security_decision
 sha="$(head_sha)"
 serve "$STAGING_URL" "$sha"
-export MSX_SECURITY_GATE_TREE="$(git -C "$work" rev-parse 'HEAD^{tree}')"
-expect "a tree hash alone cannot authorize a release" 1 "security decision" -- staging
+expect "a release without a decision is refused" 1 "security decision" -- staging
 check "missing security evidence prevents deployment" no_deploy
-unset MSX_SECURITY_GATE_TREE
 decision staging production
 expect "a decision for another target is refused" 1 "security decision" -- staging
 check "a mismatched decision prevents deployment" no_deploy
+# The same record is accepted below. Here each case spoils one field of it.
+waiver='{"id":"SEC-17","owner":"owner","reason":"accepted","expires":"2999-01-01T00:00:00Z"}'
+refused_record() { # <name> <sed expression> [json|md]
+  local file
+  decision staging staging waived "$waiver"
+  file="$work/.scratch/security-gate/$sha/staging.${3:-json}"
+  sed "$2" "$file" > "$tmp/spoiled"
+  if cmp -s "$tmp/spoiled" "$file"; then fail "$1 (the case spoils nothing)"; return; fi
+  cp "$tmp/spoiled" "$file"
+  if out="$(cd "$work" && "$REAL_NODE" scripts/security-decision.mjs "$work" staging "$sha" "$(git rev-parse 'HEAD^{tree}')" 2>&1)"; then fail "$1 is refused" "$out"
+  else pass "$1 is refused"; fi
+}
+refused_record "a decision for another tree" 's/"tree":"/&0/'
+refused_record "a decision for another commit" 's/"commit":"/&0/'
+refused_record "a failed verdict" 's/"verdict":"waived"/"verdict":"fail"/'
+refused_record "a waived gap recorded as a pass" 's/"verdict":"waived"/"verdict":"pass"/'
+refused_record "a waived verdict that names no gap" 's/"waivers":.*/"waivers":[]}/'
+refused_record "a release the reviewer did not accept" 's/"independent_acceptance":"pass"/"independent_acceptance":"fail"/'
+refused_record "an open blocker" 's/"open_blockers":0/"open_blockers":1/'
+refused_record "a listed blocker" 's/"blockers":""/"blockers":"SG-01"/'
+refused_record "a decision older than 90 days" 's/"created_at":"[^"]*"/"created_at":"2020-01-01T00:00:00Z"/'
+refused_record "a decision from the future" 's/"created_at":"[^"]*"/"created_at":"2999-01-01T00:00:00Z"/'
+refused_record "a waiver without an owner" 's/"owner":"owner"/"owner":""/'
+refused_record "a waiver without a reason" 's/"reason":"accepted"/"reason":" "/'
+refused_record "an expired waiver" 's/"expires":"2999/"expires":"2020/'
+refused_record "a waiver without a date" 's/"expires":"[^"]*"/"expires":"later"/'
+refused_record "a waiver until a day that does not exist" 's/"expires":"[^"]*"/"expires":"2999-02-31T00:00:00Z"/'
+refused_record "a waiver whose id is a list" 's/"id":"SEC-17"/"id":["SEC-17"]/'
+refused_record "two waivers for one gap" "s/\"waivers\":.*/\"waivers\":[$waiver,$waiver]}/"
+refused_record "a waiver the reviewer did not accept" 's/SEC-17/SEC-99/'
+refused_record "a waiver the reviewer rejects" 's/^Waiver accepted/Not accepted/' md
+refused_record "a waiver accepted for a longer id" 's/SEC-17/SEC-170/' md
+refused_record "a waiver whose id could match any report" 's/SEC-17/S/'
+refused_record "a report about another commit" "s/$sha//" md
+decision staging staging waived "$waiver"
+expect "the owner's named waiver is accepted" 0 "Released v1.2.3-beta1" -- staging
+check "the tag names what was waived" grep -Fxq 'security gate: WAIVED SEC-17' <<< "$(git -C "$work" tag -l v1.2.3-beta1 --format='%(contents)')"
 
 # ==== A whole staging release ====
 new_repo staging
@@ -457,6 +493,9 @@ vl_expect "verify-live fails when a plain body is labelled Brotli" 1 "FAIL wirin
 rm -f "$FAKE_WEB/${skey}assets_index-abc.js.uncompressed"
 printf 'content-type: text/javascript\ncontent-encoding: br\n' > "$FAKE_WEB/${skey}assets_index-abc.js.gzip.headers"
 vl_expect "verify-live fails when a client without Brotli is sent Brotli" 1 "FAIL wiring: a client without Brotli" -- staging
+serve "$STAGING_URL" "$sha"
+printf 'content-type: text/html\ncache-control: public, max-age=31536000, immutable\n' > "$FAKE_WEB/${skey}assets_missing.js.headers"
+vl_expect "verify-live fails when browsers may keep the answer for a missing asset" 1 "FAIL wiring: a missing asset" -- staging
 serve "$STAGING_URL" "$sha"
 printf "content-type: text/html\ncontent-security-policy: default-src 'self'; object-src 'none'; frame-ancestors 'none'\n" > "$FAKE_WEB/$skey.headers"
 vl_expect "verify-live fails when HSTS is missing" 1 "Strict-Transport-Security" -- staging

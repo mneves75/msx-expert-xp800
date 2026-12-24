@@ -215,6 +215,25 @@ export default defineConfig({
       },
     },
     {
+      name: 'asset-headers',
+      apply: 'build',
+      generateBundle: {
+        order: 'post',
+        // Replaces the wildcard rule of the copied public/_headers with one per emitted file.
+        handler(_, bundle) {
+          const source = readFileSync(new URL('./public/_headers', import.meta.url), 'utf8')
+          const rule = /^\/assets\/\*\n((?:[ ]+\S.*\n)+)/m
+          if (!rule.test(source)) this.error('public/_headers has no /assets/* rule')
+          const files = Object.keys(bundle).filter((name) => name.startsWith('assets/'))
+          this.emitFile({
+            type: 'asset',
+            fileName: '_headers',
+            source: source.replace(rule, (_match, headers: string) => files.map((name) => `/${name}\n${headers}`).join('\n')),
+          })
+        },
+      },
+    },
+    {
       name: 'build-version',
       transformIndexHtml: {
         order: 'post',

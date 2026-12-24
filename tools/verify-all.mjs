@@ -58,7 +58,11 @@ async function verifyModules() {
 }
 
 try {
-  if (checksModules && !verifyModels()) console.log('everystate is not installed: nobody checked the TLA+ models')
+  if (checksModules && !verifyModels()) {
+    const missing = 'everystate is not installed: nobody checked the TLA+ models'
+    if (!process.env.CI) throw new Error(missing)
+    console.log(missing)
+  }
   await Promise.all([run('pnpm', ['build']), ...(checksModules ? [run('pnpm', ['lint'])] : [])])
   if (checksModules) {
     await run(process.execPath, ['--test', 'tools/guards.test.mjs'])

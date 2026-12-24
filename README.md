@@ -154,7 +154,7 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
   not to the install or the gates. Your usual login is neither used nor changed. Afterwards run
   the same command with `logout` in place of `login` and its options.
 - **Other hosts:** serve `dist/` with SPA fallback and replicate the security and cache
-  headers from [`public/_headers`](public/_headers) (Cloudflare and Netlify read that
+  headers from the built `dist/_headers` (Cloudflare and Netlify read that
   file natively; elsewhere, port the CSP to your host's header mechanism). Leave out its
   `Content-Encoding` line: only Cloudflare's runtime compresses the files to match it.
 - Verify a deployment with `node tools/verify-prod.mjs https://your-deploy.example/`.
@@ -188,7 +188,8 @@ buffer up to 1536×1152 while retaining at least 2× source resolution. Profilin
 the presentation cap explicitly so its timings measure raw cost rather than cadence.
 
 Cloudflare Workers serves `dist/` as static assets with no Worker script. Security and
-cache headers live in `public/_headers`; its jsDelivr allowance exists only for the
+cache headers live in `public/_headers`, to which the build adds one cache rule for each
+file it emitted; its jsDelivr allowance exists only for the
 commit-pinned WebMSX hotlink and must stay aligned with that URL and SRI value.
 
 ## Documentation

@@ -11,9 +11,10 @@ constraints.
 2. Read [`docs/SPEC.md`](docs/SPEC.md) before changing geometry, materials, lighting, or
    interaction. If a reference photograph contradicts the spec, the photograph wins and
    the spec must change in the same contribution.
-3. Preserve ownership: physical models implement `SceneModule` and dispose their own GPU
-   resources; shared textures belong to the cache. Interaction code coordinates the
-   models through explicit control APIs.
+3. Preserve ownership: physical models implement `SceneModule`. Losing the WebGL context frees
+   all GPU memory at once, so a module's `dispose()` undoes only what outlives it: listeners,
+   timers, DOM and the emulator. Interaction code coordinates the models through explicit
+   control APIs.
 4. Keep TypeScript strict. Do not use `any`; use `unknown` with type guards.
 5. Keep user-facing copy in Brazilian Portuguese with correct diacritics. Code,
    identifiers, and documentation use English.

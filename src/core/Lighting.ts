@@ -6,7 +6,7 @@ import type { ModuleContext, SceneModule } from './types.ts'
 /**
  * Studio lighting rig — SPEC §6.
  *
- * A photographic set floating in a void, not a lit room. The rig is built the way a
+ * A photographic set, not a lit room. The rig is built the way a
  * stills photographer builds one, and every source has exactly one job:
  *
  *  1. **Key** — a 0.8 × 0.4 m RectAreaLight softbox, above the keyboard's front-left,
@@ -14,7 +14,7 @@ import type { ModuleContext, SceneModule } from './types.ts'
  *     graphite lid fall darker. SPEC §6 records the clean-surface capture measurements.
  *  2. **Key shadow** — a DirectionalLight co-directional with the key. RectAreaLight
  *     cannot cast, so this supplies the cast shadow at a subordinate intensity.
- *  3. **Fill** — a second RectAreaLight at ~1/10 the key, opposite side, 6000 K. Opens
+ *  3. **Fill** — a second RectAreaLight at ~1/5 the key, opposite side, 6000 K. Opens
  *     the right flank without touching the modelling.
  *  4. **Rim** and **Kicker** — two thin strips (0.032 m and 0.05 m tall). A strip is what
  *     draws a crisp specular line along the 5.5 mm case fillet; a broad soft source just lifts
@@ -105,7 +105,7 @@ const INTENSITY = {
   /** Thin strip low front-left. Rims the reverse views and lifts the fascia off black. */
   kicker: 5.3,
   /**
-   * CRT spill at full brightness. Deliberately subordinate to the key: a 14" tube throws a
+   * CRT spill at full brightness. Deliberately subordinate to the key: a tube throws a
    * legible blue-green wash over the keyboard and desk, not a second key light.
    */
   screen: 2.6,
@@ -128,8 +128,8 @@ const SCREEN_RESPONSE = 0.09
  * Shared verbatim between the backdrop shell and the desk's outer fade, so the two meet
  * with no seam whatever: for any screen pixel both evaluate the *same* view ray.
  *
- * The numbers are chosen against the tone curve, not by eye: AgX at exposure 1 maps
- * linear 0.0036 → ~3/255 and linear 0.0075 → ~7/255. That is the toe the image needs.
+ * The numbers are chosen against the tone curve, not by eye: the darkest must
+ * stay in the toe of AgX at the exposure of SPEC §6 without reaching black.
  * A flat clear colour instead lands every background pixel on the same clipped value,
  * which is what "23.9 % of the frame at ≤ 2/255" looks like.
  */

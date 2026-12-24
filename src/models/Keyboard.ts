@@ -251,7 +251,7 @@ function buildLayout(): KeyDef[] {
   add('space', 'worn', spaceL + spaceW / 2, z5, spaceW - GAP, side, ['Space', 'Barra de espaço', ''])
   wide(spaceL + spaceW + 8, z5, 1, 'gra', ['AltRight', 'R GRA — gráficos à direita', 'R\nGRA'])
 
-  // ── Enter — alto, em L, cobrindo as linhas 2 e 3 ───────────────────────────
+  // ── Enter — alto, com um degrau, cobrindo as linhas 2 e 3 ───────────────────────────
   const enterX = MAIN_L + 15 * PITCH - 0.775 * PITCH
   add('enter', 'mod', enterX, (z2 + z3) / 2, 1.55 * PITCH - GAP, 2 * PITCH - GAP, ['Enter', 'Enter', ''])
 
