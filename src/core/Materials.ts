@@ -28,11 +28,11 @@ import { retile, scratchMaps, setAnisotropy, surfaceMaps, type SurfaceMaps, type
  *    aproximarem.
  */
 export const PALETTE = {
-  caseGraphite: 0x3a2f29,
+  caseGraphite: 0x433630,
   caseFascia: 0x232120,
   caseSilver: 0xa8a49b,
   panelBlack: 0x232323,
-  keycapMain: 0x6e6c65,
+  keycapMain: 0x696760,
   keycapModifier: 0x4b4c48,
   keycapStop: 0xc4342a,
   keycapGra: 0x5a9e5c,
@@ -45,7 +45,7 @@ export const PALETTE = {
 
 /** Os dois plásticos da máquina. A tecla tem grão mais discreto, quase nenhum risco e pouca poeira. */
 export const PLASTICS = {
-  shell: { grain: 1, scratches: 0.55, dust: 0.5, smoothest: 0.78 },
+  shell: { grain: 1, scratches: 0.3, dust: 0.3, smoothest: 0.9 },
   keycap: { grain: 0.45, scratches: 0.12, dust: 0.22, smoothest: 0.86 },
 } satisfies Record<string, SurfaceSpec>
 

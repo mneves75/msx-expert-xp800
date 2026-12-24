@@ -1087,7 +1087,7 @@ async function grimeMap(clean: number, seed: number, repeat: number): Promise<TH
 async function silverPlastic(library: MaterialLibrary): Promise<THREE.MeshPhysicalMaterial> {
   const material = derive(library.caseSilver(), {
     name: 'teclado-prata',
-    color: 0x67655f,
+    color: 0x706e67,
     // Tinta metálica: nas fotos o casco é salpicado de grãos claros e muda de valor com o ângulo.
     metalness: 0.45,
     map: await grimeMap(0.88, 0x51a7, 6),

@@ -10,7 +10,7 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 - Match the machine to the reference photographs. The keyboard is a mid-gray metallic case with gray keys, dark sloping key sides and white legends at the lower left of each key, instead of an almost white one with legends that were hard to read. Enter is dark, the arrow keys are teal, and slot B has its teal label. The console is a darker brown graphite.
 - Light a real table. The machine used to float over a black void; it now stands on a graphite desk in front of a dark gray backdrop.
-- Give the plastics a finer grain, with soft wear and a few scratches. The console's lid no longer shows a quilted pattern, nor the monitor and joystick a leathery or marbled one.
+- Give the plastics a finer grain, with soft wear and a few scratches (new `case.normalMap` and `case.roughnessMap` textures). The console's lid no longer shows a quilted pattern, nor the monitor and joystick a leathery or marbled one.
 - Dim the studio light's reflection on the tube, and let the picture fall off a little toward its corners.
 
 ### Fixed

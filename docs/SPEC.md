@@ -124,15 +124,15 @@ This machine's color identity comes from five accents against graphite and silve
 
 | Element | Color | Hex (linear-corrected sRGB) |
 |---|---|---|
-| Main keycaps | mid warm gray | `#6E6C65` *(formerly `#B8B5AC`, which rendered at rgb(205,201,189) with unreadable legends. In `Gradiente_expert_XP-800_keyboard_correct.jpg` the clean faces of G, H and J measure rgb(122–138,125–141,109–124); H and K now render at rgb(132–136,127–130,118–123). Recalibrated 2026-12-24.)* |
+| Main keycaps | mid warm gray | `#696760` *(formerly `#B8B5AC`, which rendered at rgb(205,201,189) with unreadable legends. In `Gradiente_expert_XP-800_keyboard_correct.jpg` the clean faces of G, H and J measure rgb(122–138,125–141,109–124); J, K and L now render at rgb(124–131,119–126,105–113), 1.13–1.19× the shell against 1.11× in the photograph. Recalibrated 2026-12-24.)* |
 | Modifier keys, Enter | dark gray | `#4B4C48` *(formerly `#8A887F`; same measurement. Enter is as dark as the modifiers in both photographs, and the space bar is not.)* |
 | **STOP** | **red** | `#C4342A` |
 | **L GRA / R GRA** | **aged green** | `#5A9E5C`, multiplied in linear space by `[0.22, 0.16, 0.14]` and varied ±6 % per key *(target rgb(62,93,56) in `Gradiente_expert_XP-800_keyboard_correct.jpg`)* |
 | **Cursor keys** | **teal blue** | `#3E7FA8`, multiplied in linear space by `[0.2, 0.2, 0.14]` *(rgb(70,119,126) under flash and rgb(30,45,58) without it; renders at rgb(36,73,83))* |
 | **MSX badge** | **red box, white type** | `#6F1215` *(input compensation recorded in `Keyboard.ts`: direct `#CC2229` returns pink through AgX; the darker input returns the saturated brick red of the reference.)* |
-| Keyboard shell | metallic gray paint | `#67655F`, metalness **0.45**, modulated by a deterministic 0.88–1.00 grime map *(formerly `#8D8981` and non-metallic, which rendered at rgb(175,167,157). The photographs measure rgb(93,93,92) and rgb(132,136,130), show a speckled paint, and put the key tops at the brightness of the shell, not above it.)* |
+| Keyboard shell | metallic gray paint | `#706E67`, metalness **0.45**, modulated by a deterministic 0.88–1.00 grime map *(formerly `#8D8981` and non-metallic, which rendered at rgb(175,167,157). The photographs measure rgb(93,93,92) and rgb(132,136,130), show a speckled paint, and put the key tops at the brightness of the shell, not above it.)* |
 | Black inset panel | matte near-black | `#141414` *(formerly `#232323`; at 15% albedo the panel rendered gray under the softbox and made the keycaps appear to float. Real black ABS reflects 4–6%. Recalibrated 2026-07-28 from `shots/probe/sem-capas-topo.png`.)* |
-| Main unit shell | warm brown graphite | `#3A2F29` *(formerly `#4A3B33`, resampled in `reference/raw/CF3000_and_XP800.jpg` at rgb(42.8,33.5,30.0), then white-balanced against the tile to rgb(42.8,34.9,33.4). Darkened 2026-12-24 with the keyboard, to keep the measured contrast between the two.)* |
+| Main unit shell | warm brown graphite | `#433630` *(formerly `#4A3B33`, resampled in `reference/raw/CF3000_and_XP800.jpg` at rgb(42.8,33.5,30.0), then white-balanced against the tile to rgb(42.8,34.9,33.4). Darkened 2026-12-24 with the keyboard: `tune-case` gives a console/keyboard ratio of 0.516/0.424/0.397, inside the photograph's range.)* |
 | Front fascia | near-black graphite | `#232120` *(formerly `#2E2C29`; resampled from the same photograph to preserve the light-shell/dark-panel separation)* |
 
 Badges: `⊚gradiente  PERSONAL KEYBOARD` top-left, stylised `EXPERT` top-right, both in white
