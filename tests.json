@@ -49,7 +49,7 @@
     "checker": "everystate 0.4.13",
     "models": 6,
     "items": [
-      "AdaptiveQuality.tla (208 generated / 32 distinct)",
+      "AdaptiveQuality.tla (132 generated / 22 distinct)",
       "EngineLifecycle.tla (51 generated / 19 distinct)",
       "HudState.tla (41 generated / 11 distinct)",
       "InputOwnership.tla (34 generated / 9 distinct)",

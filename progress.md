@@ -1,5 +1,13 @@
 # XP-800 field notes · 2026-12-24
 
+## Review of everything since 0.6.0 · v0.8.1
+
+- Four fresh reviewers read the code, the documents, the tests and the release path. Each finding was reproduced before its fix, and the fixes were then seen working on the built site.
+- Quality ladder: a simulation of the frame cap and the controller put a machine that needs 4 ms per frame on the lowest level at 75, 80, 85 and 90 Hz. With a mean of at least 19 ms also required, it stays at full quality, and the 60 other cases tried end where they did before.
+- Missing files: `/assets/anything.js` answered with the page and `immutable` for a year, on production too. The build now writes one cache rule for each file it emitted.
+- Cartridge files: the pinned WebMSX refuses files whose size fits no known cartridge, such as 70,000 bytes, with a dialog that stops the page. The page now says so in Portuguese and empties the slot.
+- The route check gained a rule for a download that arrives when nobody wants it any more. The old code fails it.
+
 ## Matched to the photographs · v0.8.0
 
 - The render was about a stop brighter than the photographs, which the ratio checks could not show. On clean faces the keys went from about rgb(204,200,188) to rgb(131,126,113), against rgb(122–138,125–141,109–124) in the keyboard photograph. The console/keyboard ratio is 0.516/0.424/0.397, inside the photograph's range.

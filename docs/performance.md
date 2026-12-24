@@ -218,7 +218,7 @@ Cold desktop preview at 1440×900 (Chrome, 5 cold runs after 1 discarded warm-up
 
 Key changes in 0.5.0:
 - Named Three.js imports in `main.ts`, duck-type checks in `Picker.ts`, and virtual stubs for unused `n8ao` neural denoise/upsample models.
-- Build-time GLSL minification and unused `ShaderLib`/`ShaderChunk` pruning (`tools/pack-shaders.mjs`), validated by the `dist/` production shader smoke check in `tools/verify-all.mjs`.
+- Build-time GLSL minification and unused `ShaderLib`/`ShaderChunk` pruning (`tools/pack-shaders.mjs`, now part of `vite.config.ts` and `tools/shrink.mjs`), validated by the `dist/` production shader smoke check in `tools/verify-all.mjs`.
 - LTC tables packed with 1/2048-quantized 2D-predicted ZigZag LEB128 varints (omitting zero `LTC_MAT_2` ch2; `three` table chunk `30.10 → 14.42 kB gz`).
 - SMAA active rows (`160×96`, R+G) packed with lossless 2D delta + zero-RLE (`6,916 → 6,701 B gz`).
 - `src/ui/boot.css` bundled into the hashed CSS asset; single initial JS bundle won an A/B against 2- and 3-chunk splits (`286.8 kB / 4 reqs` vs `288.3 kB / 5 reqs` and `289.0 kB / 6 reqs` pre-shader-fix).
