@@ -14,6 +14,10 @@
 # insert cartridge — shows the emulator arriving as a single `script` request and no fetch
 # or XHR to jsDelivr at all, so the third-party connect grant was buying nothing.
 #
+# worker-src is 'none' and no directive grants blob: — neither the app nor the pinned wmsx.js
+# creates a worker, and the one object URL in wmsx.js is a file download. img-src needs data:
+# for the images inside wmsx.js.
+#
 # style-src carries no 'unsafe-inline': all boot and HUD styles live in the single
 # Vite-emitted same-origin stylesheet, so every stylesheet is same-origin. Runtime styling
 # goes through CSSOM (element.style / cssText), which style-src does not govern. Keep it
@@ -26,7 +30,7 @@
 # i.e. nothing visible changes. Do not add 'unsafe-inline' to silence them.
 
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/gh/ppeccin/WebMSX@4f4009e86d3e0bb9be7dcd7f0a582b0cd411d660/release/stable/6.0/cbios/embedded/wmsx.js; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/gh/ppeccin/WebMSX@4f4009e86d3e0bb9be7dcd7f0a582b0cd411d660/release/stable/6.0/cbios/embedded/wmsx.js; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -35,7 +39,9 @@
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=()
 
-# Vite emits hashed filenames into /assets/, so these are safe to pin forever.
+# Vite emits hashed filenames into /assets/, so these are safe to pin forever. The build writes
+# this rule once per emitted file (vite.config.ts): the wildcard would also match a missing
+# file, and browsers would keep the HTML that answers it for a year.
 #
 # Content-Encoding makes Cloudflare's runtime compress these files itself, at a higher Brotli
 # level than its edge picks alone; clients without Brotli still get gzip or plain bytes.

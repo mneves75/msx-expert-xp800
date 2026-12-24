@@ -316,6 +316,8 @@ fi
 # ---- Deploy ----
 decision="$(node scripts/security-decision.mjs "$root" "$target" "$commit" "$(git rev-parse "$commit^{tree}")")" ||
   die "missing or invalid security decision for $target at $commit"
+verdict="${decision#* }" # PASS, or WAIVED and the ids the owner accepted
+decision="${decision%% *}"
 [[ "$decision" =~ ^[0-9a-f]{64}$ ]] || die "invalid security decision digest"
 say "Deploy $tag ($short) to $target"
 wrangler_env deploy --tag "$tag" --message "$tag $short" < /dev/null 2>&1 | tee "$evidence/deploy.log"
@@ -353,7 +355,7 @@ say "Tag $tag"
 tag_failed=0
 tag_message="$target release $tag ($short)
 
-security gate: PASS
+security gate: $verdict
 decision sha256: $decision"
 if git -C "$root" tag -a "$tag" "$commit" -m "$tag_message" && git -C "$root" push --quiet origin "refs/tags/$tag"; then
   echo "pushed $tag"

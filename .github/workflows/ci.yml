@@ -46,6 +46,10 @@ jobs:
         if: matrix.group == 'machine'
         run: pnpm audit --audit-level moderate
 
+      - name: Release script guards
+        if: matrix.group == 'interface'
+        run: pnpm test:release
+
       - name: Cache verification browser
         id: pw-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

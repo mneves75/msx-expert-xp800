@@ -33,11 +33,16 @@ basename. The Markdown report must identify the full commit and target.
 
 The matching JSON record uses schema 1 with `unit` set to `.`, the exact
 `target`, `commit` and Git `tree`, and a UTC `created_at` in
-`YYYY-MM-DDTHH:MM:SSZ` format within 90 days. Both `verdict` and
-`independent_acceptance` must be `pass`, with `open_blockers` set to 0,
-`blockers` to an empty string and `waivers` to an empty array. Record the
-reviewer's evidence privately. Recheck advisories and the staging deployment
-before approving production.
+`YYYY-MM-DDTHH:MM:SSZ` format within 90 days. `independent_acceptance` must be
+`pass`, with `open_blockers` set to 0 and `blockers` to an empty string. The
+`verdict` is `pass` with an empty `waivers` array. Record the reviewer's evidence
+privately. Recheck advisories and the staging deployment before approving production.
+
+The owner can accept a named gap for a release. The `verdict` is then `waived`,
+never `pass`, and each entry in `waivers` gives the finding's `id`, the `owner`, the
+`reason` and a future `expires` time in the same format. The report must discuss every
+waived ID, and the independent reviewer must still accept the release. The tag then
+reads `security gate: WAIVED <id>` instead of `security gate: PASS`.
 
 [The validator](scripts/security-decision.mjs) checks this operator-supplied
 record before deployment. The annotated tag records the SHA-256 digest of the
@@ -69,6 +74,6 @@ the release checkout and retain both files unchanged with the release evidence.
 - Staging uses a separate Worker name, so validation cannot overwrite production.
 - Header checks parse each required directive and reject broadened script/connect
   sources and unsafe inline/eval grants. Positive and negative controls test the guards.
-- The 2026-09-05 audit found that the previous `nanoid` 3.3.17 override remained affected
-  by [GHSA-2v37-7h3g-55p8](https://github.com/advisories/GHSA-2v37-7h3g-55p8). The override
-  now uses the patched 3.3.18 line within the consumer's existing major version.
+- An override pins a transitive package only while an advisory needs it. The last five were
+  removed on 2026-12-24: their consumers had moved past the patched versions, and the pins
+  held two of them below the versions their consumers ask for.

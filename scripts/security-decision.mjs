@@ -9,17 +9,27 @@ const base = resolve(root, '.scratch/security-gate', commit, target)
 const record = readFileSync(base + '.json')
 const report = readFileSync(base + '.md', 'utf8')
 const gate = JSON.parse(record)
+const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 const age = Date.now() - Date.parse(gate.created_at)
+// The owner may accept a named gap, for a reason and until a date. The report must discuss it.
+const validWaiver = ({ id, owner, reason, expires }) =>
+  /^(?:[A-Z]{2,4}-\d{2}|gate:[a-z-]+)$/.test(id) && report.includes(id) &&
+  [owner, reason].every((text) => typeof text === 'string' && text.trim() !== '') &&
+  UTC.test(expires) && Date.parse(expires) > Date.now()
 if (
   gate.schema !== 1 || gate.unit !== '.' || gate.commit !== commit ||
   gate.tree !== tree || gate.target !== target ||
-  gate.verdict !== 'pass' || gate.independent_acceptance !== 'pass' ||
+  !Array.isArray(gate.waivers) || !gate.waivers.every(validWaiver) ||
+  // A waived gap never reads as a pass.
+  gate.verdict !== (gate.waivers.length === 0 ? 'pass' : 'waived') ||
+  gate.independent_acceptance !== 'pass' ||
   gate.open_blockers !== 0 || gate.blockers !== '' ||
-  !Array.isArray(gate.waivers) || gate.waivers.length !== 0 ||
-  !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(gate.created_at) ||
+  !UTC.test(gate.created_at) ||
   !Number.isFinite(age) || age < 0 || age > 90 * 86_400_000 ||
   !report.includes(commit) || !report.includes(target)
 ) {
   throw new Error('Expected an independently accepted, current decision for this release')
 }
-console.log(createHash('sha256').update(record).update('\0').update(report).digest('hex'))
+// `<digest> PASS` or `<digest> WAIVED <id>...`: the release tag repeats both parts.
+const digest = createHash('sha256').update(record).update('\0').update(report).digest('hex')
+console.log([digest, gate.verdict.toUpperCase(), ...gate.waivers.map(({ id }) => id)].join(' '))
