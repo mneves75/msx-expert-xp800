@@ -41,6 +41,9 @@
 #
 # The browser gate honors MSX_BROWSER_CHANNEL from the caller's environment (for example
 # MSX_BROWSER_CHANNEL=chrome where Playwright's headless shell is unusable).
+# RELEASE_LOGIN_HOME names a folder that holds a separate, narrower Wrangler login (README.md says
+# how to make one). Only the Wrangler calls receive it: it leaves the environment before the install
+# and the gates run. Without it Wrangler uses its usual login.
 # Needs bash 3.2+, git, curl, sed, awk, tr, node, pnpm at the version package.json pins, and a
 # Wrangler login. The repository ignores `.scratch/`: evidence and the build checkout live there.
 set -euo pipefail
@@ -62,6 +65,10 @@ dist-scan=! grep -rEq '/(Users|home)/[A-Za-z0-9._-]+/' dist/ && test -f dist/_he
 die() { echo "release: $*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
 bad_usage() { echo "release: $*" >&2; echo "$usage" >&2; exit 2; }
+
+login_home="${RELEASE_LOGIN_HOME:-}"
+unset RELEASE_LOGIN_HOME
+[ -z "$login_home" ] || [ -d "$login_home" ] || die "RELEASE_LOGIN_HOME is not a folder"
 
 gate_names() { printf '%s\n' "$GATES" | sed -n 's/^\([^=]*\)=.*/\1/p'; }
 
@@ -231,6 +238,7 @@ PATH="$work/node_modules/.bin:$PATH"
 pnpm install --frozen-lockfile < /dev/null
 
 # Wrangler runs under Node from the checkout's own install, never through a shim that could pick Bun.
+wrangler() { HOME="${login_home:-$HOME}" node node_modules/wrangler/bin/wrangler.js "$@"; }
 wrangler_env() {
   if [ "$target" = staging ] && [ "$1" = deploy ]; then
     # Only the release checkout needs a public URL for verify-live and promotion.
@@ -244,7 +252,7 @@ wrangler_env() {
     set -- "$@" --config "$config"
   fi
   # An explicit empty --env selects the top level even with CLOUDFLARE_ENV set.
-  node node_modules/wrangler/bin/wrangler.js "$@" --env "$wrangler_target"
+  wrangler "$@" --env "$wrangler_target"
 }
 # live_version: the version id serving 100% of the target Worker; fails when it cannot be read.
 live_version() {
@@ -255,7 +263,7 @@ live_version() {
 }
 
 say "Cloudflare login"
-node node_modules/wrangler/bin/wrangler.js whoami > /dev/null 2> "$wrangler_err" ||
+wrangler whoami > /dev/null 2> "$wrangler_err" ||
   die "Cloudflare login check failed: $(cat "$wrangler_err")"
 echo "logged in"
 

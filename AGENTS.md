@@ -211,7 +211,9 @@ only with user authorization.
 Before a real deploy, follow [the security decision procedure](SECURITY.md#release-decisions).
 Keep the independent report and record for the exact target and source tree.
 The tag binds the decision digest to the verified release. A build waiver
-cannot replace the security decision.
+cannot replace the security decision. Release production with a login made for that one
+release, named in `RELEASE_LOGIN_HOME`, and sign it out afterwards:
+[the README has the commands](README.md#deploying-your-own).
 
 Production checks target `https://msx.mvneves.dev`. Keep the custom domain on the
 top-level Worker and `env.staging.routes` empty. Keep the old production

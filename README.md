@@ -148,6 +148,11 @@ so a fork deploys to any static host (Cloudflare, Netlify, GitHub Pages, S3, ngi
   open it with the same command and `--config` naming a copy of `wrangler.jsonc` in the
   same folder, with `workers_dev` set to `true` under `staging`. `--dry-run --show-diff`
   prints the change first. Publish the GitHub releases for the verified tags.
+- **A login for one release:** make an empty folder with mode 700 and sign in to it with
+  `HOME=<folder> node node_modules/wrangler/bin/wrangler.js login --device --scopes account:read user:read workers_scripts:write workers_routes:write zone:read`.
+  Name the folder in `RELEASE_LOGIN_HOME` and `scripts/release.sh` gives it to Wrangler alone,
+  not to the install or the gates. Your usual login is neither used nor changed. Afterwards run
+  the same command with `logout` in place of `login` and its options.
 - **Other hosts:** serve `dist/` with SPA fallback and replicate the security and cache
   headers from [`public/_headers`](public/_headers) (Cloudflare and Netlify read that
   file natively; elsewhere, port the CSP to your host's header mechanism). Leave out its

@@ -38,6 +38,7 @@ export REAL_NODE="$(command -v node)"
 cat > "$tmp/bin/pnpm" <<'FAKE'
 #!/bin/bash
 echo "pnpm $*" >> "$FAKE_STATE/calls.log"
+echo "pnpm-login home=$HOME folder=${RELEASE_LOGIN_HOME:-}" >> "$FAKE_STATE/calls.log"
 build() {
   mkdir -p dist
   c="${FAKE_BUILD_COMMIT:-$RELEASE_COMMIT}"
@@ -60,6 +61,7 @@ if [ "${1:-}" = scripts/security-decision.mjs ]; then exec "$REAL_NODE" "$@"; fi
 if [ "${1:-}" = "node_modules/wrangler/bin/wrangler.js" ]; then
   shift
   echo "wrangler $*" >> "$FAKE_STATE/calls.log"
+  echo "wrangler-login home=$HOME" >> "$FAKE_STATE/calls.log"
   env="${CLOUDFLARE_ENV:-}"; prev=""
   for a in "$@"; do [ "$prev" = --env ] && env="$a"; prev="$a"; done
   if [ -n "$env" ] && [ "$env" != staging ]; then echo "No environment named $env" >&2; exit 1; fi
@@ -327,6 +329,19 @@ check "the install is frozen to the lockfile" log_has '^pnpm install --frozen-lo
 check "the deploy is the target's own environment" log_has '^wrangler deploy .*--env staging( |$)'
 check "the staging release opens only the proof route and leaves the default config disabled" log_has "^staging route only$"
 check "the deploy carries the tag and a message" log_has '^wrangler deploy --tag v1.2.3-beta1 --message'
+
+# ==== A separate login reaches Wrangler only ====
+new_repo login
+decision staging
+serve "$STAGING_URL" "$(head_sha)"
+mkdir "$tmp/login-home"
+export RELEASE_LOGIN_HOME="$tmp/login-home"
+expect "a release with a separate login succeeds" 0 "Released v1.2.3-beta1" -- staging
+check "every Wrangler call uses the separate login" test "$(grep '^wrangler-login' "$FAKE_STATE/calls.log" | sort -u)" = "wrangler-login home=$tmp/login-home"
+check "the install and the gates never learn of the separate login" test "$(grep '^pnpm-login' "$FAKE_STATE/calls.log" | sort -u)" = "pnpm-login home=$HOME folder="
+export RELEASE_LOGIN_HOME="$tmp/no-such-folder"
+expect "a login folder that does not exist is refused" 1 "RELEASE_LOGIN_HOME is not a folder" -- staging --check
+unset RELEASE_LOGIN_HOME
 
 # ==== A waiver ====
 new_repo waive
