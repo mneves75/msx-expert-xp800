@@ -10,6 +10,9 @@ For the live version, read the page's `application-version` and `app-commit` met
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
 See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
 formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.8.0** matches the keyboard, console, desk and plastics to the reference
+photographs, from samples measured at full resolution. Values are in SPEC §3.2, §4 and §6,
+the lessons in [memory/2026-12-24.md](memory/2026-12-24.md).
 Version **0.7.0** links only the shader programs that frames use, while the scene is still
 being built, so a first visit is about four times sooner. It drops code that the bundler
 keeps and nothing runs (`tools/shrink.mjs`), gives the tube one route, and has 41% less

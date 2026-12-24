@@ -617,26 +617,10 @@ function drawCoverFace(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   msxLogotype(ctx, 56 * s, h * 0.62, 4.0 * s)
 }
 
-/**
- * Top surface wear: micro-scratches and an amber service decal, nothing else. Real ABS does not
- * stain in soft blotches; it collects fine directional scuffing from being wiped down, and
- * whatever the service shop stuck to it.
- */
-function drawTopWear(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+/** The amber decal the service shop stuck to the lid. The wear map draws the scratches. */
+function drawServiceLabel(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const rnd = createRng(0x51f3c7)
   const s = w / 400 // px per mm
-
-  // Front-to-back scuffs, denser towards the front third, where hands and cloths actually land.
-  for (let i = 0; i < 420; i++) {
-    const x = rnd() * w
-    const y = h * (0.35 + Math.pow(rnd(), 0.65) * 0.65)
-    const len = 8 + rnd() * 70
-    const drift = (rnd() - 0.5) * 10
-    ctx.strokeStyle = `rgba(228,224,214,${0.010 + rnd() * 0.016})`
-    ctx.lineWidth = 0.5 + rnd() * 0.8
-    trace(ctx, 1, [[x, y], [x + drift, y + len]])
-    ctx.stroke()
-  }
 
   // Amber service decal (SPEC §2.2). Reference: a ~45 × 14 mm strip on the top shell, left of
   // centre and about 60 mm back from the front lip, ink long since faded, one corner lifted.
@@ -1942,10 +1926,9 @@ async function addDecals(
   back.rotation.y = Math.PI
   sharpen(back.material, anisotropy)
 
-  // Top surface: no type, only 41 years of dust and wiping marks.
   const riseAngle = Math.atan2(REAR_RISE, BODY_D)
   const top = await addDecal(root, {
-    name: 'top-wear', draw: drawTopWear, px: [1024, 780],
+    name: 'top-wear', draw: drawServiceLabel, px: [1024, 780],
     width: BODY_W, height: BODY_D / Math.cos(riseAngle),
     position: [0, Y_FASCIA_TOP + SHELL_H + mm(0.15), 0],
     roughness: 0.72, relief: 1.1, normalScale: 0.5, wear: 0.05, seed: 0x9f14c2,
