@@ -105,11 +105,11 @@ const CAP_H_LOW = 0.0042
 /** Cursor: capas quase rasantes dentro da moldura. */
 const CAP_H_CURSOR = 0.0056
 /**
- * Recuo da face superior em relação à base, por lado. 1,9 mm numa capa de 19 mm
- * deixa o topo com ~80 % da pegada — a proporção medida na foto macro, em que as
- * quatro paredes laterais leem como planos distintos e escuros.
+ * Recuo da face superior em relação à base, por lado. Na foto a capa mede 110 px e o topo,
+ * 82: 2,4 mm por lado numa capa de 19 mm. São as quatro paredes largas e escuras em volta
+ * do topo claro que dão a silhueta de tronco de pirâmide.
  */
-const CAP_TAPER = 0.0019
+const CAP_TAPER = 0.0024
 /** Profundidade da calha cilíndrica no topo da capa. */
 const CAP_DISH = 0.00092
 /** Curso de acionamento. */
@@ -247,19 +247,19 @@ function buildLayout(): KeyDef[] {
 
   // ── Enter — alto, em L, cobrindo as linhas 2 e 3 ───────────────────────────
   const enterX = MAIN_L + 15 * PITCH - 0.775 * PITCH
-  add('enter', 'worn', enterX, (z2 + z3) / 2, 1.55 * PITCH - GAP, 2 * PITCH - GAP, ['Enter', 'Enter', ''])
+  add('enter', 'mod', enterX, (z2 + z3) / 2, 1.55 * PITCH - GAP, 2 * PITCH - GAP, ['Enter', 'Enter', ''])
 
   // ── Faixa superior — F1/F6…F5/F10 e STOP…DELETE ───────────────────────────
   const topZ = 470
   for (let i = 0; i < 5; i++) {
     const [low, high] = [`F${i + 1}`, `F${i + 6}`]
-    add('fn', 'mod', 138 + i * 108, topZ, 100, 48, [low, `${low} / ${high}`, `${low}/${high}`])
+    add('fn', 'mod', 138 + i * 108, topZ, 105, 48, [low, `${low} / ${high}`, `${low}/${high}`])
   }
-  add('cmd', 'stop', 867, topZ, 108, 48, ['Pause', 'STOP — interrompe o programa', 'STOP'])
-  add('cmd', 'mod', 984, topZ, 108, 48, ['Home', 'HOME / CLS — cursor ao início, limpa a tela', "HOME 'CLS"])
-  add('cmd', 'mod', 1102, topZ, 108, 48, ['End', 'SELECT', 'SELECT'])
-  add('cmd', 'mod', 1216, topZ, 108, 48, ['Insert', 'INSERT — inserir', 'INSERT'])
-  add('cmd', 'mod', 1332, topZ, 108, 48, ['Delete', 'DELETE — apagar', 'DELETE'])
+  add('cmd', 'stop', 867, topZ, 113, 48, ['Pause', 'STOP — interrompe o programa', 'STOP'])
+  add('cmd', 'mod', 984, topZ, 113, 48, ['Home', 'HOME / CLS — cursor ao início, limpa a tela', "HOME 'CLS"])
+  add('cmd', 'mod', 1100, topZ, 113, 48, ['End', 'SELECT', 'SELECT'])
+  add('cmd', 'mod', 1216, topZ, 113, 48, ['Insert', 'INSERT — inserir', 'INSERT'])
+  add('cmd', 'mod', 1332, topZ, 113, 48, ['Delete', 'DELETE — apagar', 'DELETE'])
 
   // ── Teclado numérico — 4 × 4 ──────────────────────────────────────────────
   const digit = (n: number): KeyText => [`Numpad${n}`, `${n} (numérico)`, `${n}`]
@@ -315,6 +315,8 @@ const PAD_WELL: PxRect = [1508, 490, 1880, 862]
 const CURSOR_WELL: PxRect = [1508, 878, 1878, 1039]
 /** Rasgo raso e cego abaixo das teclas de função. */
 const BLANK_SLOT: PxRect = [95, 505, 645, 549]
+/** Fundo preto de STOP…DELETE: aparece como um fio em volta das cinco teclas encostadas. */
+const COMMAND_PLATE: PxRect = [807, 442, 1392, 498]
 /** Retângulo gravado do indicador "IN USE". */
 const INUSE_SLOT: PxRect = [812, 505, 1392, 549]
 /** Barra escura rebaixada acima do teclado numérico. */
@@ -650,7 +652,7 @@ const LEGEND_FONT = '"Arial Narrow", "Helvetica Neue", Helvetica, Arial, sans-se
  * Tinta da tampografia. Branco-quente sujo, nunca `#FFFFFF`: a legenda de 1985
  * é um branco-osso que amarelou junto com a capa.
  */
-const INK = '#D8D6C6'
+const INK = '#E6E4D8'
 
 interface AtlasItem {
   readonly id: string
@@ -698,19 +700,23 @@ function drawKeyLegend(ctx: CanvasRenderingContext2D, w: number, h: number, { co
   // mata a aresta vetorial que denuncia render num crop 1:1.
   ctx.filter = `blur(${(0.35 + rng() * 0.25).toFixed(2)}px)`
 
-  if (legend2 === undefined) {
+  if (legend.length === 1 && legend2 === undefined && !code.startsWith('Numpad')) {
+    // Foto: a letra encosta no canto de baixo, à esquerda. Só o teclado numérico é centrado.
+    ctx.globalAlpha = 0.92 + rng() * 0.08
+    drawCentred(ctx, legend, w * 0.2, h * 0.7, h * 0.38, w * 0.4)
+  } else if (legend2 === undefined) {
     const wide = w / h > 1.7
     const size = wide ? h * 0.56 : h * (legend.includes('\n') ? 0.33 : 0.46)
     ctx.globalAlpha = 0.88 + rng() * 0.12
     drawCentred(ctx, legend, w * 0.5, h * 0.5, size, w * (wide ? 0.84 : 0.8))
   } else {
-    // Foto: símbolo de shift em cima e ao centro, base embaixo e à esquerda. O
+    // Foto: símbolo de shift em cima e à direita, base embaixo e à esquerda. O
     // símbolo de shift sempre imprime mais fino que o dígito — na referência o
     // "%" e o "&" saem visivelmente mais fracos que os números.
-    ctx.globalAlpha = 0.7 + rng() * 0.16
-    drawCentred(ctx, legend2, w * 0.53, h * 0.31, h * 0.33, w * 0.62)
+    ctx.globalAlpha = 0.8 + rng() * 0.16
+    drawCentred(ctx, legend2, w * 0.7, h * 0.28, h * 0.36, w * 0.5)
     ctx.globalAlpha = 0.9 + rng() * 0.1
-    drawCentred(ctx, legend, w * 0.36, h * 0.74, h * 0.35, w * 0.56)
+    drawCentred(ctx, legend, w * (legend.length > 1 ? 0.36 : 0.22), h * 0.7, h * 0.36, w * 0.56)
   }
 }
 
@@ -762,14 +768,13 @@ function drawBrand(ctx: CanvasRenderingContext2D, w: number, h: number): void {
 /**
  * `EXPERT` — "E" em caixa cheia, resto em grotesca fina e espaçada.
  *
- * Na foto o emblema é **escuro sobre o prateado** (marca quente, não serigrafia
- * branca), com terminais levemente redondos e um fio de desregistro.
+ * Nas duas fotos ele é serigrafia branca, como a marca, com terminais levemente redondos e um
+ * fio de desregistro.
  */
 function drawExpert(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const size = h * 0.72
   const boxW = size * 0.78
   const bar = size * 0.17
-  ctx.fillStyle = '#2A2A28'
   ctx.filter = 'blur(0.6px)'
   ctx.fillRect(0, h * 0.5 - size * 0.6, boxW, size * 1.16)
   // O "E" é recortado do quadrado cheio.
@@ -794,11 +799,10 @@ function drawMsx(ctx: CanvasRenderingContext2D, w: number, h: number): void {
 }
 
 /**
- * `IN USE` e a segunda linha gravada, concêntrica com o rebaixo. Na foto o letreiro é escuro,
- * gravado no prateado, e não impresso em branco.
+ * `IN USE`, em branco, e a segunda linha gravada, escura e concêntrica com o rebaixo.
  */
 function drawInUse(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = ctx.strokeStyle = '#3A3A38'
+  ctx.strokeStyle = '#1E1E1D'
   ctx.lineWidth = Math.max(1, h * 0.055)
   ctx.strokeRect(h * 0.28, h * 0.28, w - h * 0.56, h - h * 0.56)
   ctx.filter = 'blur(0.5px)'
@@ -923,6 +927,9 @@ const LEGEND_FRAG_COLOR = /* glsl */ `
 // claras em ângulo rasante e as capas parecem flutuar (shots/probe/prod-rest.png).
 msxGrime = 1.0 - smoothstep(0.0, 0.68, vCapRise);
 diffuseColor.rgb *= mix(1.0, 0.52, msxGrime);
+// A parede inteira é mais escura que o topo: na foto, cerca de metade do brilho em sRGB. A
+// luz e a oclusão entre capas dão parte disso; o resto é o pó que o dedo não limpa.
+if (vLegendUv.x < 0.0) diffuseColor.rgb *= 0.62;
 // Polimento de dedo: uma mancha macia na zona de impacto, não uma troca de
 // material na capa inteira. A gordura fecha o poro, então o albedo sobe um fio.
 if (vCapVar.z > 0.0 && vLegendUv.x >= 0.0) {
@@ -953,8 +960,8 @@ const TONES: Readonly<Record<Tone, { readonly hex: number; readonly pigment?: re
   main: { hex: PALETTE.keycapMain },
   mod: { hex: PALETTE.keycapModifier },
   stop: { hex: PALETTE.keycapStop, pigment: [0.50, 0.26, 0.20] },
-  gra: { hex: PALETTE.keycapGra, pigment: [0.28, 0.33, 0.27] },
-  cursor: { hex: PALETTE.keycapCursor, pigment: [0.36, 0.48, 0.44] },
+  gra: { hex: PALETTE.keycapGra, pigment: [0.22, 0.16, 0.14] },
+  cursor: { hex: PALETTE.keycapCursor, pigment: [0.2, 0.2, 0.14] },
   worn: { hex: PALETTE.keycapMain },
 }
 
@@ -1041,7 +1048,7 @@ function capAging(code: string, tone: Tone): CapAging {
     // sala derrubam o ABS de fábrica cerca de 20 % em linear. Se a exposição do
     // set mudar, mexa na exposição — não aqui.
     const v = value * (polished ? 0.85 : 0.80)
-    tint.setRGB(v * (1 - 0.05 * y), v * (1 + 0.055 * y), v * (1 - 0.135 * y), THREE.LinearSRGBColorSpace)
+    tint.setRGB(v * (1 - 0.02 * y), v * (1 + 0.02 * y), v * (1 - 0.1 * y), THREE.LinearSRGBColorSpace)
   } else {
     // A curva AgX dessatura o que passa do meio-tom, então um vermelho de fábrica
     // entregue cheio volta salmão: o albedo entra escuro o bastante para a curva
@@ -1084,7 +1091,9 @@ async function grimeMap(clean: number, seed: number, repeat: number): Promise<TH
 async function silverPlastic(library: MaterialLibrary): Promise<THREE.MeshPhysicalMaterial> {
   const material = derive(library.caseSilver(), {
     name: 'teclado-prata',
-    color: 0x8d8981,
+    color: 0x67655f,
+    // Tinta metálica: nas fotos o casco é salpicado de grãos claros e muda de valor com o ângulo.
+    metalness: 0.45,
     map: await grimeMap(0.88, 0x51a7, 6),
     aoMapIntensity: 0.9,
     // SPEC §4: a casca de laranja real quase não aparece — ela é uma quebra do
@@ -1403,6 +1412,8 @@ export class KeyboardModule implements SceneModule {
       envMapIntensity: 0.25,
     })
     deck.add(slab('msx', rectShape(MSX_SLOT, 0.0006), -0.0004, 0.004, 0.0002, red))
+
+    deck.add(slab('comando', rectShape(COMMAND_PLATE, 0.0006), 0.0002, 0.002, 0.0001, black))
 
     // Fundo prateado do rebaixo "IN USE" (o furo do casco dá as paredes).
     deck.add(slab('in-use', rectShape(INUSE_SLOT, 0.0008), -0.0021, 0.004, 0.0003, silver))

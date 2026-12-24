@@ -23,7 +23,7 @@ import {
   toCreasedNormals,
 } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { yieldToMain } from '../core/cooperative'
-import { derive, PALETTE, type MaterialLibrary } from '../core/Materials'
+import { derive, PALETTE, spreadWear, type MaterialLibrary } from '../core/Materials'
 import { catenary } from '../interaction/Physics'
 import { createRng, silkscreenDecal, type DecalDraw } from '../textures/procedural'
 import type { InteractiveUserData, ModuleContext, PowerState, SceneModule } from '../core/types'
@@ -160,6 +160,9 @@ const UV_SCALE = 0.4
  * 0.10–0.40 mm band of real Mold-Tech tooling grain. Ten times coarser reads as pebbled vinyl.
  */
 const GRAIN_REPEAT = UV_SCALE / 0.01
+
+/** Repeat of the wear, dust and smudges: one tile every 230 mm, wider than any face but the lid. */
+const WEAR_REPEAT = UV_SCALE / 0.23
 
 /**
  * Back-plate paint albedo. Warm khaki-silver, NOT a cool grey: the reference plate samples
@@ -512,7 +515,8 @@ const INK_WHITE = '#E6E3DA'
  * against the warm khaki plate (the reference measures ≈1.6:1).
  */
 const INK_BACK = '#FBFAF4'
-const INK_BLUE = '#2E7CC8'
+/** Label strips of slots A and B: blue and teal in the photograph. */
+const INK_SLOTS = { A: '#2E7CC8', B: '#1F9A93' } as const
 const INK_AMBER = '#C9A55E'
 
 /**
@@ -572,7 +576,7 @@ function drawButtonBezel(ctx: CanvasRenderingContext2D, w: number): void {
 }
 
 /**
- * Floor of the cartridge recess: the two blue `CARTRIDGE` label strips, each tapering into a
+ * Floor of the cartridge recess: the blue and teal `CARTRIDGE` label strips, each tapering into a
  * thin rule that ends in a boxed slot letter. The box is a crisp *square* outline, ~1.4× the
  * rule's height, tight against the bay.
  */
@@ -584,7 +588,7 @@ function drawRecess(ctx: CanvasRenderingContext2D, w: number): void {
     // Local millimetres inside the recess.
     const l = x0 - RECESS.x0
     const r = l + 106
-    ctx.fillStyle = INK_BLUE
+    ctx.fillStyle = INK_SLOTS[letter]
     trace(ctx, s, [[l, 1.6], [l + 26, 1.6], [l + 29.5, 3.4], [r - 8.2, 3.4], [r - 8.2, 4.5], [l, 4.5]])
     ctx.closePath()
     ctx.fill()
@@ -1015,13 +1019,14 @@ function createMaterials(lib: MaterialLibrary, anisotropy: number) {
     // Not quite square: a square repeat lets the noise lattice line up with itself from tile to
     // tile and read as a woven diagonal.
     const m = derive(base, { ...changes, normalScale }, GRAIN_REPEAT, GRAIN_REPEAT * 0.91)
+    spreadWear(m, WEAR_REPEAT, WEAR_REPEAT * 0.87)
     sharpen(m, anisotropy)
     return m
   }
   const panel = lib.panelBlack()
   return {
     dark: grained(panel, 0.1, { name: 'panel-black-fine' }),
-    graphite: grained(lib.caseGraphite(), 0.05, { name: 'case-graphite-fine' }),
+    graphite: grained(lib.caseGraphite(), 0.05, { name: 'case-graphite-fine', specularIntensity: 0.6 }),
     fascia: grained(lib.caseFascia(), 0.11, { name: 'case-fascia-fine', roughness: 0.66 }),
     // Painted steel: a ~0.2 mm speckle that breaks the specular into a stipple instead of one broad
     // sheen. At the library's own density (6) the plate read as leather.

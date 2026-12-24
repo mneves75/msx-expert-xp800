@@ -28,12 +28,12 @@ import { retile, scratchMaps, setAnisotropy, surfaceMaps, type SurfaceMaps, type
  *    aproximarem.
  */
 export const PALETTE = {
-  caseGraphite: 0x4a3b33,
+  caseGraphite: 0x3a2f29,
   caseFascia: 0x232120,
   caseSilver: 0xa8a49b,
   panelBlack: 0x232323,
-  keycapMain: 0xb8b5ac,
-  keycapModifier: 0x8a887f,
+  keycapMain: 0x6e6c65,
+  keycapModifier: 0x4b4c48,
   keycapStop: 0xc4342a,
   keycapGra: 0x5a9e5c,
   keycapCursor: 0x3e7fa8,
@@ -70,6 +70,16 @@ export function derive(
   const material = base.clone()
   material.setValues(changes)
   return u ? tile(material, u, v) : material
+}
+
+/**
+ * Espalha manchas, desgaste e poeira por ladrilhos bem maiores que os do grão. Numa peça real
+ * essas marcas têm centímetros. Na densidade do grão elas se repetem a cada poucos milímetros, e
+ * a face plana lê como colcha, couro ou mármore.
+ */
+export function spreadWear(material: MeshPhysicalMaterial, u: number, v = u): MeshPhysicalMaterial {
+  if (material.roughnessMap) material.roughnessMap = material.aoMap = retile(material.roughnessMap, u, v)
+  return material
 }
 
 interface Plastic extends MeshPhysicalMaterialParameters {

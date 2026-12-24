@@ -15,7 +15,7 @@ import * as THREE from 'three'
 import { clamp, clamp01, smoothstep } from '../core/util'
 import { yieldToMain } from '../core/cooperative'
 import type { InteractiveUserData, ModuleContext, PartId, PowerState, SceneModule } from '../core/types'
-import { derive, type MaterialLibrary } from '../core/Materials'
+import { derive, spreadWear, type MaterialLibrary } from '../core/Materials'
 import { lightingModule } from '../core/Lighting'
 import { catenary } from '../interaction/Physics'
 import { dustMap, retile, silkscreenDecal } from '../textures/procedural'
@@ -808,7 +808,13 @@ function buildBezel(material: THREE.Material): THREE.Mesh {
       return zInner * (1 - lip) + crown * lip
     })
   })
-  return makeMesh('monitor-moldura', loft(rings), material, 'both')
+  // Os anéis mudam de comprimento da abertura para fora, e as UVs do `loft` torciam o grão em
+  // redemoinhos. A moldura olha para a frente: a projeção plana serve à peça inteira.
+  const geometry = loft(rings)
+  const position = geometry.getAttribute('position')
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i), position.getY(i) + position.getZ(i))
+  return makeMesh('monitor-moldura', geometry, material, 'both')
 }
 
 function buildScreen(uniforms: Record<string, THREE.IUniform>): ScreenMesh {
@@ -873,11 +879,11 @@ async function buildGlass(): Promise<THREE.Group> {
     name: 'crt-glass-reflexo',
     // Sem difuso, só o lobo especular é somado; com ele viria um véu leitoso.
     color: 0x000000,
-    roughness: 0.23,
+    roughness: 0.17,
     roughnessMap: retile(dust, 2.1, 1.7),
     // Vidro de TRC não é incolor: o reflexo puxa levemente para verde.
     specularColor: new THREE.Color(0.94, 1.0, 0.96),
-    specularIntensity: 1.05,
+    specularIntensity: 0.6,
     envMapIntensity: 1.35,
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -1191,7 +1197,7 @@ export class CrtMonitorModule implements SceneModule {
     uBrightness: { value: 1 },
     uContrast: { value: 1 },
     uWarmth: { value: 0 },
-    uVignette: { value: 0.3 },
+    uVignette: { value: 0.5 },
     // Profundidade da máscara e da varredura, 0..1. As duas entram com peso alto para as
     // tríades serem contáveis no macro.
     uMask: { value: 0.9 },
@@ -1234,10 +1240,13 @@ export class CrtMonitorModule implements SceneModule {
     // A origem fica no nível da mesa: a escala cresce o gabinete sem descolar os pés do tampo.
     root.scale.setScalar(DIM.scale)
 
-    // As UVs daqui são métricas: 15 ladrilhos por metro, calibrado com `Materials.ts`
-    // (repeat 6 em 0,40 m).
+    // As UVs daqui são métricas, antes da escala do gabinete. O grão do ABS injetado mede
+    // décimos de milímetro: com um ladrilho de 67 mm as células passavam de 2 mm e o plástico
+    // lia como couro. Desgaste e poeira ficam largos, como no console.
     const metric = (material: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial =>
-      derive(material, { name: `${material.name}-x15x15` }, 15)
+      spreadWear(
+        derive(material, { name: `${material.name}-monitor`, normalScale: new THREE.Vector2(0.14, 0.14) }, 62), 5,
+      )
     const shellMat = metric(materials.caseGraphite())
     const bezelMat = metric(materials.caseFascia())
     const darkMat = metric(materials.panelBlack())
