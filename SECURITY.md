@@ -41,8 +41,8 @@ privately. Recheck advisories and the staging deployment before approving produc
 The owner can accept a named gap for a release. The `verdict` is then `waived`,
 never `pass`, and each entry in `waivers` gives the finding's `id`, the `owner`, the
 `reason` and a future `expires` time in the same format. The report must discuss every
-waived ID, and the independent reviewer must still accept the release. The tag then
-reads `security gate: WAIVED <id>` instead of `security gate: PASS`.
+waived ID and carry the reviewer's agreement on a line of its own, `Waiver accepted: <id>`.
+The independent reviewer must still accept the release. The tag then reads `security gate: WAIVED <id>` instead of `security gate: PASS`.
 
 [The validator](scripts/security-decision.mjs) checks this operator-supplied
 record before deployment. The annotated tag records the SHA-256 digest of the

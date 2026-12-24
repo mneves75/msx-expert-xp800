@@ -200,9 +200,12 @@ export class WebMsxBridge implements ScreenSource {
       return true
     }
     const before = cartridgeSlot.cartridgeInserted(port)
-    this.seated.set(slot, rom)
     fileLoader.loadFromContent('cartucho.rom', rom, 'ROM', port, false)
-    if (cartridgeSlot.cartridgeInserted(port) !== before) return true
+    if (cartridgeSlot.cartridgeInserted(port) !== before) {
+      this.seated.set(slot, rom)
+      return true
+    }
+    this.seated.delete(slot)
     if (before !== null) cartridgeSlot.removeCartridge(port, false)
     return false
   }

@@ -181,7 +181,7 @@ decision() {
   tree="$(git -C "$work" rev-parse 'HEAD^{tree}')"
   base="$work/.scratch/security-gate/$commit/$1"
   mkdir -p "$(dirname "$base")"
-  echo "Fixture $1 $commit SEC-17" > "$base.md"
+  printf 'Fixture %s %s\nWaiver accepted: SEC-17\n' "$1" "$commit" > "$base.md"
   cat > "$base.json" <<JSON
 {"schema":1,"unit":".","target":"${2:-$1}","commit":"$commit","tree":"$tree",
 "created_at":"$(date -u +%Y-%m-%dT%H:%M:%SZ)","verdict":"${3:-pass}","open_blockers":0,
@@ -333,7 +333,12 @@ refused_record "a waiver without an owner" 's/"owner":"owner"/"owner":""/'
 refused_record "a waiver without a reason" 's/"reason":"accepted"/"reason":" "/'
 refused_record "an expired waiver" 's/"expires":"2999/"expires":"2020/'
 refused_record "a waiver without a date" 's/"expires":"[^"]*"/"expires":"later"/'
-refused_record "a waiver the report does not discuss" 's/SEC-17/SEC-99/'
+refused_record "a waiver until a day that does not exist" 's/"expires":"[^"]*"/"expires":"2999-02-31T00:00:00Z"/'
+refused_record "a waiver whose id is a list" 's/"id":"SEC-17"/"id":["SEC-17"]/'
+refused_record "two waivers for one gap" "s/\"waivers\":.*/\"waivers\":[$waiver,$waiver]}/"
+refused_record "a waiver the reviewer did not accept" 's/SEC-17/SEC-99/'
+refused_record "a waiver the reviewer rejects" 's/^Waiver accepted/Not accepted/' md
+refused_record "a waiver accepted for a longer id" 's/SEC-17/SEC-170/' md
 refused_record "a waiver whose id could match any report" 's/SEC-17/S/'
 refused_record "a report about another commit" "s/$sha//" md
 decision staging staging waived "$waiver"

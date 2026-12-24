@@ -1,7 +1,8 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.1",
+  "date": "2026-12-24",
+  "measured": "The times, sizes and key counts below compare 0.6.0 with 0.7.0 and were not taken again. The checks are of 0.8.1.",
   "baseline": "95b6559",
-  "date": "2026-12-23",
   "browser": "Installed Chrome via Playwright",
   "firstVisit": {
     "command": "node tools/bench-load.mjs --cold-shaders",
@@ -59,19 +60,17 @@
   },
   "checks": [
     { "command": "pnpm audit --audit-level low", "result": "pass", "vulnerabilities": 0 },
-    { "command": "pnpm test:release", "result": "pass", "passed": 100 },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 46, "models": 6, "guards": 7, "keys": 89, "routeSteps": 12000, "textures": 7 },
-    { "command": "GitHub Actions, software renderer", "result": "pass", "jobSeconds": { "machine": 60, "interface": 60 } },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 48, "gameProbe": 11 },
+    { "command": "pnpm test:release", "result": "pass", "passed": 126 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 45, "models": 6, "guards": 9, "keys": 89, "routeSteps": 12000, "textures": 7 },
+    { "command": "GitHub Actions, software renderer", "result": "pass", "jobSeconds": { "machine": 92, "interface": 106 }, "note": "the interface job now runs the release guard tests too" },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 47, "gameProbe": 11 },
     { "command": "node tools/layout-audit.mjs", "result": "pass", "viewports": ["1440x900", "390x844", "320x640"], "shifts": 0, "moves": 0 },
     { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15 },
-    { "command": "scripts/release.sh staging", "result": "pass", "tag": "v0.7.0-beta1", "commit": "cc3f215", "waivers": 0, "liveAssertions": 11 },
-    { "command": "node tools/verify-prod.mjs <staging>", "result": "pass" },
-    { "command": "node tools/probe-game.mjs <staging>", "result": "pass", "gameProbe": 11 }
+    { "command": "scripts/release.sh and the live checks", "result": "in the release tags and the GitHub releases" }
   ],
   "limits": [
     "Half the source was not reached: 36% fewer lines than 0.3.0, the version live when that goal was set, and 41% fewer than 0.6.0.",
     "Physical phones and tablets, the Safari app of macOS and blind photographic comparisons were not tested. Mobile Safari was, in the iOS 27.3 simulator, Safari's engine in a window on the WebKit of macOS 27.4, and Firefox 162 without a window.",
-    "The formal models and the release guard tests run locally and in the release gates, not in CI."
+    "The formal models run locally and in the release gates, not in CI."
   ]
 }

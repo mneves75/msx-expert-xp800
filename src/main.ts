@@ -210,8 +210,9 @@ async function assemble(engine: Engine): Promise<void> {
     const linked = postFX.linkEffects()
     ao.enabled = false
     await linked
-    // Lido de novo: a qualidade pode ter mudado durante a espera.
-    postFX.passes.ao.enabled = adaptiveQuality.tier < 2
+    // A qualidade pode ter mudado durante a espera, e cada perfil tem os seus shaders.
+    if (postFX.passes.ao !== ao) return enableAO()
+    ao.enabled = adaptiveQuality.tier < 2
     engine.requestRender(2)
   }
 

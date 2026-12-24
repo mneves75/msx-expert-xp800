@@ -170,7 +170,7 @@ export class ProceduralScreen implements ScreenSource {
   /** The frame, in palette indices. */
   private readonly frame = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT)
 
-  private mode: 'off' | 'splash' | 'basic' | 'attract' = 'off'
+  mode: 'off' | 'splash' | 'basic' | 'attract' = 'off'
   private modeTime = 0
   private idleTime = 0
   private clock = 0

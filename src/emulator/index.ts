@@ -182,9 +182,9 @@ export class ScreenPipeline {
     this.route = { phase: 'failed' }
     console.warn('[MSX] WebMSX', error)
     this.notify(notice)
-    // While WebMSX was still loading, the internal screen was already up.
     if (route.phase !== 'live') return
-    if (this.powered) this.internal.boot()
+    // It may be up already, with the visitor's program in it.
+    if (this.powered && this.internal.mode === 'off') this.internal.boot()
     try {
       route.bridge.dispose()
     } catch {

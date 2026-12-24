@@ -14,7 +14,7 @@ The first version since 0.6.0 to reach production, together with the changes of 
 
 - Redraw the shadows only while a key moves. Holding one down used to redraw them in every frame.
 - Send each stroke of Caps Lock on a Mac. The browser reports the light, not the key, so the key stayed down on screen and the machine missed every second stroke.
-- Let the release gate record a gap that the owner accepts, with its reason and an end date. The tag then says `WAIVED` with the name of the gap, never `PASS`, and an independent reviewer still has to accept the release.
+- Let the release gate record a gap that the owner accepts, with its reason and an end date. The reviewer has to agree on a line of the report, and the tag then says `WAIVED` with the name of the gap, never `PASS`.
 - Require `everystate` for `pnpm verify:all` outside CI, and run the release script's own tests in CI.
 - Update Vite to 8.4.5 and Wrangler to 4.177.0, and drop `pngjs` and five version overrides that no advisory needs any more.
 - Drop checks that could not fail or that repeated another.
@@ -24,7 +24,7 @@ The first version since 0.6.0 to reach production, together with the changes of 
 - Keep full quality on 75 to 90 Hz screens. The 60 fps cap alternates one and two refreshes there, which the quality controller took for a slow machine, so it lowered the resolution step by step.
 - Stop caching the page under the address of a missing script. For a year, a browser that asked for a file between two releases would have kept the page's HTML in its place. Only files that exist are now cached that long.
 - Say in Portuguese that WebMSX does not know a cartridge file, such as one with an odd size. The emulator stopped the page with a dialog in English and left the previous cartridge running.
-- Leave a BASIC program alone when WebMSX finishes downloading after its cartridge has gone out.
+- Leave a BASIC program alone when WebMSX finishes downloading, or breaks, after its cartridge has gone out.
 - Release the keys held down when Cmd is pressed. macOS never reports that they came up, so they stayed stuck.
 - Say what to do when WebMSX or the screen could not load: reload the page.
 - Return the focus to where it was after pressing Alt+P twice, and move it to Eject when a cartridge goes in while the focus is on its selector.

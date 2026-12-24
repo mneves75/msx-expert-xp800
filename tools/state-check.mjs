@@ -76,6 +76,7 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
             if (download === null) return
             const before = boots
             machine = { awake: true, seated: new Map() }
+            broken = random(8) === 0
             download.resolve({
               texture: new Texture(), width: 272, height: 240, frameAverage: new Color(),
               wake: use(() => { machine.awake = true }),
@@ -89,7 +90,10 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
             })
             download = null
             await null
-            if (!(power && slots.size > 0) && boots !== before) throw new Error('a download nobody wants any more restarted BASIC')
+            if (power && slots.size > 0) return
+            // It broke while it was being put to sleep.
+            if (broken) failures++
+            if (boots !== before) throw new Error('a download nobody wants any more restarted BASIC')
           },
           async fail() {
             if (download === null) return
