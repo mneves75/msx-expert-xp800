@@ -94,7 +94,7 @@ const KELVIN = {
  * area key, it has no distance falloff and otherwise lifts the console relative to the keyboard.
  */
 const INTENSITY = {
-  key: 10.6,
+  key: 5,
   keyShadow: 1.0,
   fill: 1.05,
   /**
@@ -108,7 +108,7 @@ const INTENSITY = {
    * CRT spill at full brightness. Deliberately subordinate to the key: a 14" tube throws a
    * legible blue-green wash over the keyboard and desk, not a second key light.
    */
-  screen: 4.5,
+  screen: 2.6,
   /** For reflections, not exposure. Raising it flattens the key and desaturates the accents. */
   environment: 0.11,
 } as const
@@ -159,10 +159,10 @@ vec3 msxVoidRadiance( vec3 rayDirection ) {
 
 /** One object for the backdrop and the desk, so they can never drift apart. Linear radiances. */
 export const voidUniforms = {
-  uVoidLow: { value: new THREE.Color(0.0019, 0.0019, 0.0021) },
-  uVoidHorizon: { value: new THREE.Color(0.0039, 0.0038, 0.004) },
-  uVoidHigh: { value: new THREE.Color(0.0014, 0.0015, 0.0018) },
-  uVoidSpill: { value: new THREE.Color(0.0046, 0.0042, 0.0035) },
+  uVoidLow: { value: new THREE.Color(0.0052, 0.005, 0.005) },
+  uVoidHorizon: { value: new THREE.Color(0.0115, 0.0111, 0.0112) },
+  uVoidHigh: { value: new THREE.Color(0.0026, 0.0027, 0.0031) },
+  uVoidSpill: { value: new THREE.Color(0.016, 0.0147, 0.0128) },
   /** Horizontal direction the key throws towards. */
   uVoidSpillDir: { value: new THREE.Vector3() },
 }

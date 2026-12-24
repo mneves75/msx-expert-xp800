@@ -1,4 +1,11 @@
-# XP-800 field notes · 2026-12-23
+# XP-800 field notes · 2026-12-24
+
+## Matched to the photographs · v0.8.0
+
+- The render was about a stop brighter than the photographs, which the ratio checks could not show. On clean faces the keys went from about rgb(204,200,188) to rgb(131,126,113), against rgb(122–138,125–141,109–124) in the keyboard photograph. The console/keyboard ratio is 0.516/0.424/0.397, inside the photograph's range.
+- The desk receives light, wear is centimeters wide instead of sharing the grain's density, and each contact shadow follows its own object.
+- Cost at 1920×1080: 111 scene draw calls and 307 thousand triangles. The files total about 220 KB gzipped.
+- The monitor and the joystick have no reference photograph, so their finish is a judgement.
 
 ## First visits, one screen route and fewer checks · v0.7.0
 

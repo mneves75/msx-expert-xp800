@@ -38,7 +38,7 @@ import { addValueNoise, dataTexture, makeField } from '../textures/procedural'
  * Intensidade do reflexo, sobre o termo de Fresnel. 1.05 punha a bancada em primeiro plano
  * acima do produto em brilho: o espelho é um detalhe de material, não um segundo assunto.
  */
-const MIRROR_STRENGTH = 0.72
+const MIRROR_STRENGTH = 0.28
 /**
  * Segundos entre dois reflexos. O espelho é escuro e desfocado, então 30 Hz é indistinguível
  * de 60 Hz e devolve metade do custo. A matriz de textura só muda junto com o alvo, portanto
@@ -71,6 +71,7 @@ const FRAGMENT_DECLARATIONS = /* glsl */ `
 uniform sampler2D uDeskReflectMap;
 uniform float uDeskReflectStrength;
 uniform vec4 uContactRect[ ${CONTACT_MAX} ];
+uniform vec2 uContactTurn[ ${CONTACT_MAX} ];
 uniform int uContactCount;
 varying vec3 vDeskWorld;
 varying vec4 vDeskReflect;
@@ -104,7 +105,9 @@ float deskNoise( vec2 p ) {
 float deskContact( vec2 p ) {
   float occlusion = 0.0;
   for ( int i = 0; i < uContactCount; i ++ ) {
-    vec2 d = abs( p - uContactRect[ i ].xy ) - uContactRect[ i ].zw;
+    vec2 turn = uContactTurn[ i ];
+    vec2 q = vec2( turn.x * p.x - turn.y * p.y, turn.y * p.x + turn.x * p.y );
+    vec2 d = abs( q - uContactRect[ i ].xy ) - uContactRect[ i ].zw;
     // A mesa cai a 22 % do valor iluminado no contato e volta a 96 % em 33 mm.
     occlusion = max( occlusion, 0.78 * exp( -length( max( d, vec2( 0.0 ) ) ) / 0.011 ) );
   }
@@ -157,7 +160,7 @@ if ( uDeskReflectStrength > 0.0 && vDeskReflect.w > 0.0 ) {
 
   // Longe da base do objeto = ponto refletido mais alto = caminho óptico maior. O último mip
   // usado fica abaixo do topo da cadeia, que levaria o fundo inteiro junto.
-  float deskLod = clamp( ( deskRadius - 0.1 ) * 3.6, 0.0, 6.0 );
+  float deskLod = clamp( ( deskRadius - 0.05 ) * 11.0, 0.0, 6.0 );
   vec3 deskMirror = textureLod( uDeskReflectMap, clamp( deskUv, vec2( 0.0 ), vec2( 1.0 ) ), deskLod ).rgb;
 
   // Fresnel com a normal geométrica (não a perturbada): mantém o reflexo estável.
@@ -228,8 +231,8 @@ async function grainMaps(anisotropy: number): Promise<{ normalMap: THREE.DataTex
   const texture = (rgba: Uint8Array): THREE.DataTexture => {
     const map = dataTexture(rgba, field)
     map.anisotropy = anisotropy
-    // Sobre o disco inteiro: ~16 cm por ladrilho.
-    map.repeat.set(40, 40)
+    // Sobre o disco inteiro: 6 cm por ladrilho, grão de 1 mm. Com 16 cm ele lia como couro.
+    map.repeat.set(106, 106)
     return map
   }
   return { normalMap: texture(normal), roughnessMap: texture(roughness) }
@@ -247,8 +250,10 @@ class StudioDesk implements SceneModule {
     uDeskReflectMap: { value: null as THREE.Texture | null },
     /** Zero desliga o passe do espelho, que custa uma renderização extra da cena. */
     uDeskReflectStrength: { value: MIRROR_STRENGTH },
-    /** Centro e meia largura, em metros. */
+    /** Centro e meia largura, em metros, nos eixos do próprio objeto. */
     uContactRect: { value: Array.from({ length: CONTACT_MAX }, () => new THREE.Vector4()) },
+    /** Cosseno e seno do giro do objeto sobre a mesa. */
+    uContactTurn: { value: Array.from({ length: CONTACT_MAX }, () => new THREE.Vector2(1, 0)) },
     uContactCount: { value: 0 },
   }
 
@@ -299,8 +304,9 @@ class StudioDesk implements SceneModule {
     const { normalMap, roughnessMap } = await grainMaps(Math.min(16, this.ctx.renderer.capabilities.getMaxAnisotropy()))
     const material = new THREE.MeshPhysicalMaterial({
       name: 'mesa-estudio',
-      // Grafite quase preto, levemente frio.
-      color: 0x0b0b0d,
+      // Bancada grafite de estúdio. Com um preto de 0,3 % de albedo não havia mesa para receber
+      // luz: os objetos boiavam num vazio e as sombras eram recortes pretos em cima de preto.
+      color: 0x2b2927,
       // De pico: o mapa só reduz a partir daqui.
       roughness: 0.84,
       // Superfície fosca e escura devolve pouco especular direto; o brilho que
@@ -336,48 +342,60 @@ class StudioDesk implements SceneModule {
    * redimensionar ou substituir o console sem que a sombra de contato saia do lugar.
    * Só entram as malhas que *encostam* na mesa. A caixa envolvente do objeto inteiro seria
    * muito maior que o apoio real — o tubo do monitor avança bem além do seu pé — e a sombra
-   * viraria um retângulo preto óbvio ao redor da peça.
+   * viraria um retângulo preto óbvio ao redor da peça. Cabos também encostam, mas a caixa de um
+   * cabo é quase toda vazia: o de força esticava em 22 cm a sombra do console.
+   *
+   * Cada giro sobre a mesa tem a sua pegada, medida nos eixos dele. Nos eixos do mundo, os
+   * cantos da caixa de um cartucho torto apareciam como pontas pretas soltas na mesa.
    */
   refreshContacts(): void {
-    const found: THREE.Vector4[] = []
+    const found: Array<{ readonly rect: THREE.Vector4; readonly yaw: number }> = []
     const matrix = new THREE.Matrix4()
+    const unturn = new THREE.Matrix4()
     const box = new THREE.Box3()
-    const footprint = new THREE.Box3()
 
     for (const child of this.ctx.scene.children) {
       if (child === this.mirror.parent || !child.visible) continue
-      footprint.makeEmpty()
+      const footprints = new Map<number, THREE.Box3>()
       child.updateWorldMatrix(true, true)
       child.traverseVisible((node) => {
-        if (!(node instanceof THREE.Mesh)) return
+        if (!(node instanceof THREE.Mesh) || /cabo|plugue/.test(node.name)) return
         const geometry: THREE.BufferGeometry = node.geometry
         if (geometry.boundingBox === null) geometry.computeBoundingBox()
         const count = node instanceof THREE.InstancedMesh ? node.count : 1
         for (let i = 0; i < count; i++) {
           if (node instanceof THREE.InstancedMesh) node.getMatrixAt(i, matrix)
           else matrix.identity()
-          box.copy(geometry.boundingBox!).applyMatrix4(matrix.premultiply(node.matrixWorld))
-          if (box.min.y <= 0.012 && box.min.y >= -0.05) footprint.union(box)
+          const { elements } = matrix.premultiply(node.matrixWorld)
+          // Para um retângulo, um quarto de volta não muda nada.
+          const angle = Math.atan2(-elements[2]!, elements[0]!)
+          const yaw = Math.round((angle - Math.round(angle / (Math.PI / 2)) * (Math.PI / 2)) * 100) / 100
+          box.copy(geometry.boundingBox!).applyMatrix4(matrix.premultiply(unturn.makeRotationY(-yaw)))
+          if (box.min.y > 0.012 || box.min.y < -0.05) continue
+          footprints.set(yaw, (footprints.get(yaw) ?? new THREE.Box3()).union(box))
         }
       })
 
-      const { min, max } = footprint
-      const width = max.x - min.x
-      const depth = max.z - min.z
-      // Conservador: nada rasteiro demais (cabos deitados) nem maior que um set de estúdio (a
-      // cúpula do vazio). Uma pegada vazia tem largura negativa.
-      if (!(width >= 0.03 && depth >= 0.03 && width <= 0.8 && depth <= 0.8)) continue
-      // Recolhe 1 mm: a caixa envolvente é sempre um pouco maior que o apoio real.
-      found.push(new THREE.Vector4(
-        (min.x + max.x) * 0.5, (min.z + max.z) * 0.5, width * 0.5 - 0.001, depth * 0.5 - 0.001,
-      ))
+      for (const [yaw, { min, max }] of footprints) {
+        const width = max.x - min.x
+        const depth = max.z - min.z
+        // Conservador: nada pequeno demais nem maior que um set de estúdio (a cúpula do vazio).
+        if (!(width >= 0.03 && depth >= 0.03 && width <= 0.8 && depth <= 0.8)) continue
+        // Recolhe 1 mm: a caixa envolvente é sempre um pouco maior que o apoio real.
+        found.push({ yaw, rect: new THREE.Vector4(
+          (min.x + max.x) * 0.5, (min.z + max.z) * 0.5, width * 0.5 - 0.001, depth * 0.5 - 0.001,
+        ) })
+      }
     }
 
     // As maiores primeiro, se um dia não couberem todas.
-    found.sort((a, b) => b.z * b.w - a.z * a.w)
-    const { uContactRect, uContactCount } = this.uniforms
+    found.sort(({ rect: a }, { rect: b }) => b.z * b.w - a.z * a.w)
+    const { uContactRect, uContactTurn, uContactCount } = this.uniforms
     uContactCount.value = Math.min(CONTACT_MAX, found.length)
-    uContactRect.value.forEach((rect, i) => { if (found[i]) rect.copy(found[i]) })
+    found.slice(0, CONTACT_MAX).forEach(({ rect, yaw }, i) => {
+      uContactRect.value[i]!.copy(rect)
+      uContactTurn.value[i]!.set(Math.cos(yaw), Math.sin(yaw))
+    })
   }
 
   /**

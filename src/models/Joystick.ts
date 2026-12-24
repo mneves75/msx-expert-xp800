@@ -9,7 +9,7 @@
  */
 
 import * as THREE from 'three'
-import { derive, PALETTE, type MaterialLibrary } from '../core/Materials'
+import { derive, PALETTE, spreadWear, type MaterialLibrary } from '../core/Materials'
 import type { InteractiveUserData, ModuleContext, SceneModule } from '../core/types'
 import { clamp, smoothstep } from '../core/util'
 import { silkscreenDecal } from '../textures/procedural'
@@ -331,8 +331,8 @@ function createMaterials(library: MaterialLibrary) {
     // Preto de ABS de periférico: mais quente e menos "buraco" que o painel fosco. A SPEC §4
     // manda 0,55–0,72 no plástico de gabinete: abaixo disso a peça "acende" em ângulo
     // rasante sob a área de luz principal e vira cinza claro.
-    shell: derive(graphite, { name: 'joy-shell', color: 0x232120, roughness: 0.66 }, GRAIN_PER_M),
-    deck: derive(graphite, { name: 'joy-deck', color: 0x1b1a19, roughness: 0.74 }, GRAIN_PER_M * 1.3),
+    shell: spreadWear(derive(graphite, { name: 'joy-shell', color: 0x232120, roughness: 0.66 }, GRAIN_PER_M), 5),
+    deck: spreadWear(derive(graphite, { name: 'joy-deck', color: 0x1b1a19, roughness: 0.74 }, GRAIN_PER_M * 1.3), 6),
     // O poço é visto por dentro pela folga do botão — precisa das duas faces.
     well: derive(
       graphite,

@@ -23,7 +23,7 @@ import {
   toCreasedNormals,
 } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { yieldToMain } from '../core/cooperative'
-import { derive, PALETTE, type MaterialLibrary } from '../core/Materials'
+import { derive, PALETTE, spreadWear, type MaterialLibrary } from '../core/Materials'
 import { catenary } from '../interaction/Physics'
 import { createRng, silkscreenDecal, type DecalDraw } from '../textures/procedural'
 import type { InteractiveUserData, ModuleContext, PowerState, SceneModule } from '../core/types'
@@ -160,6 +160,9 @@ const UV_SCALE = 0.4
  * 0.10–0.40 mm band of real Mold-Tech tooling grain. Ten times coarser reads as pebbled vinyl.
  */
 const GRAIN_REPEAT = UV_SCALE / 0.01
+
+/** Repeat of the wear, dust and smudges: one tile every 230 mm, wider than any face but the lid. */
+const WEAR_REPEAT = UV_SCALE / 0.23
 
 /**
  * Back-plate paint albedo. Warm khaki-silver, NOT a cool grey: the reference plate samples
@@ -479,12 +482,14 @@ const MSX_GLYPHS: readonly { readonly path: Points; readonly advance: number }[]
  * slight forward slant; no installed face is close enough, and a bold italic sans is the most
  * obvious tell on the covers. `cx`/`baseline` position the mark; `size` is its cap height.
  */
-function msxLogotype(ctx: CanvasRenderingContext2D, cx: number, baseline: number, size: number): void {
+export function msxLogotype(
+  ctx: CanvasRenderingContext2D, cx: number, baseline: number, size: number, ink = 'rgba(96,93,88,0.85)',
+): void {
   const slant = 0.16
   const width = MSX_GLYPHS.reduce((sum, glyph) => sum + glyph.advance, 0)
   const left = cx - (width * size) / 2
   ctx.save()
-  ctx.strokeStyle = 'rgba(96,93,88,0.85)'
+  ctx.strokeStyle = ink
   ctx.lineWidth = size * 0.26
   ctx.lineJoin = 'miter'
   ctx.lineCap = 'butt'
@@ -512,7 +517,8 @@ const INK_WHITE = '#E6E3DA'
  * against the warm khaki plate (the reference measures ≈1.6:1).
  */
 const INK_BACK = '#FBFAF4'
-const INK_BLUE = '#2E7CC8'
+/** Label strips of slots A and B: blue and teal in the photograph. */
+const INK_SLOTS = { A: '#2E7CC8', B: '#1F9A93' } as const
 const INK_AMBER = '#C9A55E'
 
 /**
@@ -572,7 +578,7 @@ function drawButtonBezel(ctx: CanvasRenderingContext2D, w: number): void {
 }
 
 /**
- * Floor of the cartridge recess: the two blue `CARTRIDGE` label strips, each tapering into a
+ * Floor of the cartridge recess: the blue and teal `CARTRIDGE` label strips, each tapering into a
  * thin rule that ends in a boxed slot letter. The box is a crisp *square* outline, ~1.4× the
  * rule's height, tight against the bay.
  */
@@ -584,7 +590,7 @@ function drawRecess(ctx: CanvasRenderingContext2D, w: number): void {
     // Local millimetres inside the recess.
     const l = x0 - RECESS.x0
     const r = l + 106
-    ctx.fillStyle = INK_BLUE
+    ctx.fillStyle = INK_SLOTS[letter]
     trace(ctx, s, [[l, 1.6], [l + 26, 1.6], [l + 29.5, 3.4], [r - 8.2, 3.4], [r - 8.2, 4.5], [l, 4.5]])
     ctx.closePath()
     ctx.fill()
@@ -613,48 +619,26 @@ function drawCoverFace(ctx: CanvasRenderingContext2D, w: number, h: number): voi
   msxLogotype(ctx, 56 * s, h * 0.62, 4.0 * s)
 }
 
-/**
- * Top surface wear: micro-scratches and an amber service decal, nothing else. Real ABS does not
- * stain in soft blotches; it collects fine directional scuffing from being wiped down, and
- * whatever the service shop stuck to it.
- */
-function drawTopWear(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+/** The amber decal the service shop stuck to the lid. The wear map draws the scratches. */
+function drawServiceLabel(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const rnd = createRng(0x51f3c7)
   const s = w / 400 // px per mm
 
-  // Front-to-back scuffs, denser towards the front third, where hands and cloths actually land.
-  for (let i = 0; i < 420; i++) {
-    const x = rnd() * w
-    const y = h * (0.35 + Math.pow(rnd(), 0.65) * 0.65)
-    const len = 8 + rnd() * 70
-    const drift = (rnd() - 0.5) * 10
-    ctx.strokeStyle = `rgba(228,224,214,${0.010 + rnd() * 0.016})`
-    ctx.lineWidth = 0.5 + rnd() * 0.8
-    trace(ctx, 1, [[x, y], [x + drift, y + len]])
-    ctx.stroke()
-  }
-
-  // Amber service decal (SPEC §2.2). Reference: a ~45 × 14 mm strip on the top shell, left of
+  // Amber service decal (SPEC §2.2). Reference: a ~68 × 14 mm orange-brown strip on the top shell, left of
   // centre and about 60 mm back from the front lip, ink long since faded, one corner lifted.
   const sx = 34 * s
   const sy = h - 78 * s
-  const sw = 45 * s
-  const sh = 13 * s
+  const sw = 68 * s
+  const sh = 14 * s
   ctx.save()
   ctx.translate(sx, sy)
   ctx.rotate(-0.018)
-  ctx.fillStyle = INK_AMBER
+  ctx.fillStyle = '#6A4022'
   trace(ctx, 1, [[0, 0], [sw, 0.6], [sw - 1.5, sh], [1.2, sh - 0.4]])
   ctx.closePath()
   ctx.fill()
-  // Sun-bleached: the right end has lost most of its pigment.
-  const fade = ctx.createLinearGradient(0, 0, sw, 0)
-  fade.addColorStop(0, 'rgba(180,150,96,0)')
-  fade.addColorStop(1, 'rgba(196,178,140,0.5)')
-  ctx.fillStyle = fade
-  ctx.fillRect(0, 0, sw, sh)
   // Illegible remains of the printing.
-  ctx.fillStyle = 'rgba(96,70,32,0.42)'
+  ctx.fillStyle = 'rgba(52,34,20,0.5)'
   microLegend(ctx, sw * 0.44, sh * 0.34, sw * 0.66, sh * 0.16, rnd)
   microLegend(ctx, sw * 0.42, sh * 0.62, sw * 0.58, sh * 0.14, rnd)
   ctx.restore()
@@ -842,12 +826,12 @@ function drawBackPanel(ctx: CanvasRenderingContext2D, w: number, h: number): voi
 
   // ── Left audio / video cluster ───────────────────────────────────────────
   groupBox(ctx, s, { x: 19, y: 47, w: 23, h: 32, label: ['SPEAKER', 'LEVEL'], labelX: 1.5 })
-  // Travel arc: on the reference a broad printed ring segment round the knob, not a hairline.
+  // Travel arc: a broad printed ring over the knob, open at the bottom between − and +.
   ctx.save()
-  ctx.lineWidth = 1.5 * s
+  ctx.lineWidth = 1.7 * s
   ctx.lineCap = 'butt'
   ctx.beginPath()
-  ctx.arc(29.5 * s, 63 * s, 7.4 * s, Math.PI * 0.12, Math.PI * 0.88, false)
+  ctx.arc(29.5 * s, 63 * s, 6.6 * s, Math.PI * 0.75, Math.PI * 0.3, false)
   ctx.stroke()
   ctx.restore()
   text('−', 22.6, 76.2, { size: 3.6, weight: '700', align: 'center' })
@@ -1015,13 +999,14 @@ function createMaterials(lib: MaterialLibrary, anisotropy: number) {
     // Not quite square: a square repeat lets the noise lattice line up with itself from tile to
     // tile and read as a woven diagonal.
     const m = derive(base, { ...changes, normalScale }, GRAIN_REPEAT, GRAIN_REPEAT * 0.91)
+    spreadWear(m, WEAR_REPEAT, WEAR_REPEAT * 0.87)
     sharpen(m, anisotropy)
     return m
   }
   const panel = lib.panelBlack()
   return {
     dark: grained(panel, 0.1, { name: 'panel-black-fine' }),
-    graphite: grained(lib.caseGraphite(), 0.05, { name: 'case-graphite-fine' }),
+    graphite: grained(lib.caseGraphite(), 0.05, { name: 'case-graphite-fine', specularIntensity: 0.6 }),
     fascia: grained(lib.caseFascia(), 0.11, { name: 'case-fascia-fine', roughness: 0.66 }),
     // Painted steel: a ~0.2 mm speckle that breaks the specular into a stipple instead of one broad
     // sheen. At the library's own density (6) the plate read as leather.
@@ -1043,7 +1028,7 @@ function createMaterials(lib: MaterialLibrary, anisotropy: number) {
     dinShell: lib.metal(0xb4b8ba, 0.46),
     dinInsert: derive(panel, { name: 'din-insert', color: 0x232427, roughness: 0.72 }),
     // Reference: the ten pushbuttons are a *light* grey, roughly twice the fascia's luminance.
-    buttonCap: grained(panel, 0.1, { name: 'button-cap', color: 0x8a877f, roughness: 0.5 }),
+    buttonCap: grained(panel, 0.1, { name: 'button-cap', color: 0x4a4844, roughness: 0.5 }),
     // Aged ivory and chrome-yellow RCA insulators: *saturated* pigment in bulk PVC. Any darker and
     // the panel's grazing key renders them blue-grey and olive.
     rcaWhite: derive(panel, { name: 'rca-white', color: 0xe4dcc6, roughness: 0.5 }),
@@ -1553,7 +1538,7 @@ function buildBackHardware(bucket: Bucket, materials: Materials): {
 
   // ── SPEAKER LEVEL knob ───────────────────────────────────────────────────
   // Collar ring stays with the panel; the knob body is a named, rotatable child.
-  put(bucket, 'dark', ringZ(3.4, 5.6, 29.5, 63, Z_PLATE_FACE - mm(0.05), 26))
+  put(bucket, 'dark', ringZ(3.4, 4.9, 29.5, 63, Z_PLATE_FACE - mm(0.05), 26))
   put(bucket, 'dark', cylZ(3.4, 3.4, 1.6, 29.5, 63, Z_PLATE_FACE - mm(1.5), 26, 'open'))
   const knobPivot = new THREE.Object3D()
   knobPivot.name = 'speaker-level-knob-pivot'
@@ -1628,7 +1613,7 @@ function buildBackHardware(bucket: Bucket, materials: Materials): {
 }
 
 /**
- * Splined volume knob, built at the origin so its pivot can spin it. The splines are real
+ * Splined brass volume shaft with a screwdriver slot, built at the origin so its pivot can spin it. The splines are real
  * geometry, not a normal map: at this camera the knob's *silhouette* is what sells it.
  */
 function speakerKnob(materials: Materials): THREE.Object3D {
@@ -1643,25 +1628,24 @@ function speakerKnob(materials: Materials): THREE.Object3D {
     g.translate(0, 0, -mm(z))
     return prep(g, 0.05)
   }
-  // Chamfered collar at the panel, then the barrel.
-  const parts = [turned(5.2, 4.7, 1.2, 0.6), turned(4.7, 4.3, 5.4, 3.9)]
-  // 20 splines standing 0.7 mm off the barrel.
+  const parts = [turned(3.2, 3.0, 6.6, 3.3)]
+  // 20 splines standing 0.3 mm off the barrel.
   for (let i = 0; i < 20; i++) {
-    const rib = new THREE.BoxGeometry(mm(0.85), mm(1.5), mm(4.6))
-    rib.translate(0, mm(4.6), -mm(3.9))
+    const rib = new THREE.BoxGeometry(mm(0.5), mm(0.8), mm(5.4))
+    rib.translate(0, mm(2.95), -mm(3.7))
     rib.rotateZ((i / 20) * Math.PI * 2)
     parts.push(prep(rib, 0.05))
   }
   // Flat top with a rounded edge break.
-  parts.push(turned(4.3, 3.5, 0.8, 7.0))
-  const cap = new THREE.CircleGeometry(mm(3.5), 32)
+  parts.push(turned(3.0, 2.5, 0.8, 7.0))
+  const cap = new THREE.CircleGeometry(mm(2.5), 32)
   cap.rotateY(Math.PI)
   cap.translate(0, 0, -mm(7.4))
   parts.push(prep(cap, 0.05))
-  knob.add(makeMesh('speaker-level-knob-body', mergeGeometries(parts), materials.dark, 'cast'))
+  knob.add(makeMesh('speaker-level-knob-body', mergeGeometries(parts), materials.brass, 'cast'))
 
-  // Milled pointer indent: a dark groove across the face, so the setting reads.
-  const groove = boxAt(mm(0.9), mm(3.0), mm(0.6), 0, mm(1.5), -mm(7.5))
+  // The slot: a dark groove across the face, so the setting reads.
+  const groove = boxAt(mm(0.9), mm(4.4), mm(0.6), 0, 0, -mm(7.2))
   knob.add(makeMesh('speaker-level-knob-pointer', groove, materials.deepDark, 'none'))
   return knob
 }
@@ -1937,10 +1921,9 @@ async function addDecals(
   back.rotation.y = Math.PI
   sharpen(back.material, anisotropy)
 
-  // Top surface: no type, only 41 years of dust and wiping marks.
   const riseAngle = Math.atan2(REAR_RISE, BODY_D)
   const top = await addDecal(root, {
-    name: 'top-wear', draw: drawTopWear, px: [1024, 780],
+    name: 'top-wear', draw: drawServiceLabel, px: [1024, 780],
     width: BODY_W, height: BODY_D / Math.cos(riseAngle),
     position: [0, Y_FASCIA_TOP + SHELL_H + mm(0.15), 0],
     roughness: 0.72, relief: 1.1, normalScale: 0.5, wear: 0.05, seed: 0x9f14c2,

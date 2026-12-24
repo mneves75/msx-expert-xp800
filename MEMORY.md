@@ -10,6 +10,9 @@ For the live version, read the page's `application-version` and `app-commit` met
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
 See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
 formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.8.0** matches the keyboard, console, desk and plastics to the reference
+photographs, from samples measured at full resolution. Values are in SPEC §3.2, §4 and §6,
+the lessons in [memory/2026-12-24.md](memory/2026-12-24.md).
 Version **0.7.0** links only the shader programs that frames use, while the scene is still
 being built, so a first visit is about four times sooner. It drops code that the bundler
 keeps and nothing runs (`tools/shrink.mjs`), gives the tube one route, and has 41% less
@@ -62,6 +65,11 @@ all ten public files match the final build byte for byte. Release evidence is in
 - AgX exposure: **0.72**, retained after the clean-surface lighting calibration.
   Keycap material RGB is not a target for illuminated output pixels; the former mixed
   crop included dark gaps. See SPEC §6 for the corrected measurement provenance.
+- Key light **5**, screen light **2.6**, desk `#2B2927`: lowered with the keyboard and
+  console albedos on 2026-12-24. A contrast ratio inside the photograph's range does not
+  show that every surface is a stop too bright; compare absolute clean samples too.
+- Wear, dust and smudge maps tile at about **0.2 m**, grain at 1–2 cm. Sharing one density
+  makes plastic look like leather or a quilt.
 - Bloom: **threshold 1.45, intensity 0.6**. A/B showed that threshold 1.0 admitted the
   light keycaps and washed out the QWERTY block.
 - Keycap roughness: **0.55 fresh / 0.36 worn**. The former 0.42/0.28 values produced

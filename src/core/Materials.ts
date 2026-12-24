@@ -28,12 +28,12 @@ import { retile, scratchMaps, setAnisotropy, surfaceMaps, type SurfaceMaps, type
  *    aproximarem.
  */
 export const PALETTE = {
-  caseGraphite: 0x4a3b33,
+  caseGraphite: 0x433630,
   caseFascia: 0x232120,
   caseSilver: 0xa8a49b,
   panelBlack: 0x232323,
-  keycapMain: 0xb8b5ac,
-  keycapModifier: 0x8a887f,
+  keycapMain: 0x696760,
+  keycapModifier: 0x4b4c48,
   keycapStop: 0xc4342a,
   keycapGra: 0x5a9e5c,
   keycapCursor: 0x3e7fa8,
@@ -45,7 +45,7 @@ export const PALETTE = {
 
 /** Os dois plásticos da máquina. A tecla tem grão mais discreto, quase nenhum risco e pouca poeira. */
 export const PLASTICS = {
-  shell: { grain: 1, scratches: 0.55, dust: 0.5, smoothest: 0.78 },
+  shell: { grain: 1, scratches: 0.3, dust: 0.3, smoothest: 0.9 },
   keycap: { grain: 0.45, scratches: 0.12, dust: 0.22, smoothest: 0.86 },
 } satisfies Record<string, SurfaceSpec>
 
@@ -70,6 +70,16 @@ export function derive(
   const material = base.clone()
   material.setValues(changes)
   return u ? tile(material, u, v) : material
+}
+
+/**
+ * Espalha manchas, desgaste e poeira por ladrilhos bem maiores que os do grão. Numa peça real
+ * essas marcas têm centímetros. Na densidade do grão elas se repetem a cada poucos milímetros, e
+ * a face plana lê como colcha, couro ou mármore.
+ */
+export function spreadWear(material: MeshPhysicalMaterial, u: number, v = u): MeshPhysicalMaterial {
+  if (material.roughnessMap) material.roughnessMap = material.aoMap = retile(material.roughnessMap, u, v)
+  return material
 }
 
 interface Plastic extends MeshPhysicalMaterialParameters {

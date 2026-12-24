@@ -1,5 +1,5 @@
 // RGB exibido de faces limpas, separado do recorte histórico que inclui vãos e biséis.
-// #B8B5AC é albedo do material, não um alvo absoluto para pixels iluminados/tonemapeados.
+// #696760 é albedo do material, não um alvo absoluto para pixels iluminados/tonemapeados.
 // CRT desligado: o conteúdo e a promoção do emulador não alteram a luz durante a varredura.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { launchBrowser, targetUrl } from './browser.mjs'
