@@ -953,8 +953,8 @@ roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.82, msxInk.a);
 
 /**
  * Cor de cada família (SPEC §3.2). `pigment` é o multiplicador linear de albedo das capas
- * pigmentadas, calibrado medindo o render contra a foto: STOP ≈ (170,70,55), L/R GRA ≈
- * (133,147,122) e cursor ≈ (66,116,123).
+ * pigmentadas, calibrado medindo o render contra as fotos: STOP ≈ (170,70,55), L/R GRA ≈
+ * (62,93,56) e cursor entre (30,45,58) e (70,119,126).
  */
 const TONES: Readonly<Record<Tone, { readonly hex: number; readonly pigment?: readonly [number, number, number] }>> = {
   main: { hex: PALETTE.keycapMain },
@@ -1024,11 +1024,10 @@ interface CapAging {
 }
 
 /**
- * Envelhecimento determinístico de uma capa. O ABS claro de 1985 amarela por
- * fotólise, e amarela *desigual*: o canal verde sobe em relação ao vermelho e o
- * azul despenca, o que na foto de referência dá (185,190,170) em vez do
- * `#B8B5AC` de fábrica. Capas pigmentadas (STOP, GRA, cursor) não amarelam —
- * elas desbotam e escurecem de sujeira.
+ * Envelhecimento determinístico de uma capa. O ABS cinza de 1985 amarela por fotólise, e
+ * amarela *desigual*: o azul cai. Na foto a diferença entre capas é pequena; maior que isto,
+ * o teclado vira um mosaico de rosa e oliva. Capas pigmentadas (STOP, GRA, cursor) não
+ * amarelam — elas desbotam e escurecem de sujeira.
  */
 function capAging(code: string, tone: Tone): CapAging {
   const rng = createRng(hashString(`aging|${code}`))
@@ -1039,10 +1038,7 @@ function capAging(code: string, tone: Tone): CapAging {
   const tint = new THREE.Color()
 
   if (pigment === undefined) {
-    // ~60 % das capas puxam claramente para o oliva; o resto fica quase neutro.
-    // Os coeficientes vêm de medição: a chave é 4500 K contra um branco de
-    // 5600 K, ou seja *quente*, e sem sobrecompensar no albedo o canal verde
-    // nunca sobe acima do vermelho. Alvo medido no render: (185,190,170).
+    // ~60 % das capas puxam para o oliva; o resto fica quase neutro.
     const y = yellow > 0.4 ? 0.45 + yellow * 0.35 : yellow * 0.4
     // 0,80 é sujeira e envelhecimento, não compensação de exposição: 41 anos de
     // sala derrubam o ABS de fábrica cerca de 20 % em linear. Se a exposição do
@@ -1081,8 +1077,8 @@ async function grimeMap(clean: number, seed: number, repeat: number): Promise<TH
 }
 
 /**
- * Prateado do teclado: o plástico da biblioteca envelhecido. 41 anos de sala escurecem o
- * `#A8A49B` de fábrica, e o salpico de pigmento no albedo faz o ABS ler como ABS.
+ * Cinza metálico do teclado: o plástico da biblioteca com a cor das fotos (SPEC §3.2) e um
+ * salpico de pigmento no albedo.
  *
  * As UVs das peças extrudadas estão **em metros** (o gerador do `ExtrudeGeometry` copia x/y
  * da shape), então a densidade é o inverso do lado do ladrilho: 22 dá 45 mm. Com o 6 da

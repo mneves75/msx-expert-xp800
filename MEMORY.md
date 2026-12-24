@@ -62,6 +62,11 @@ all ten public files match the final build byte for byte. Release evidence is in
 - AgX exposure: **0.72**, retained after the clean-surface lighting calibration.
   Keycap material RGB is not a target for illuminated output pixels; the former mixed
   crop included dark gaps. See SPEC §6 for the corrected measurement provenance.
+- Key light **5**, screen light **2.6**, desk `#2B2927`: lowered with the keyboard and
+  console albedos on 2026-12-24. A contrast ratio inside the photograph's range does not
+  show that every surface is a stop too bright; compare absolute clean samples too.
+- Wear, dust and smudge maps tile at about **0.2 m**, grain at 1–2 cm. Sharing one density
+  makes plastic look like leather or a quilt.
 - Bloom: **threshold 1.45, intensity 0.6**. A/B showed that threshold 1.0 admitted the
   light keycaps and washed out the QWERTY block.
 - Keycap roughness: **0.55 fresh / 0.36 worn**. The former 0.42/0.28 values produced

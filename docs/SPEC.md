@@ -55,7 +55,7 @@ uses **1 mm**. Preserve the upper-shell overhang and its thin contact-shadow lin
    strip's right end, nearly invisible when off. *(Position verified in
    `reference/raw/CF3000_and_XP800.jpg`; it is not below the legend.)*
 4. **Cartridge slot A** — recessed bay with a hinged dust cover. Cover face carries a
-   **blue label strip** reading `CARTRIDGE`, the `MSX` wordmark centered, and a boxed
+   **label strip**, blue on A and teal on B, reading `CARTRIDGE`, the `MSX` wordmark centered, and a boxed
    **`A`** at the right end.
 5. **Cartridge slot B** — identical, boxed **`B`**.
 
@@ -124,22 +124,27 @@ This machine's color identity comes from five accents against graphite and silve
 
 | Element | Color | Hex (linear-corrected sRGB) |
 |---|---|---|
-| Main keycaps | warm light gray | `#B8B5AC` |
-| Modifier keys | mid gray | `#8A887F` |
+| Main keycaps | mid warm gray | `#6E6C65` *(formerly `#B8B5AC`, which rendered at rgb(205,201,189) with unreadable legends. In `Gradiente_expert_XP-800_keyboard_correct.jpg` the clean faces of G, H and J measure rgb(122–138,125–141,109–124); H and K now render at rgb(132–136,127–130,118–123). Recalibrated 2026-12-24.)* |
+| Modifier keys, Enter | dark gray | `#4B4C48` *(formerly `#8A887F`; same measurement. Enter is as dark as the modifiers in both photographs, and the space bar is not.)* |
 | **STOP** | **red** | `#C4342A` |
-| **L GRA / R GRA** | **aged green** | nominal effective albedo `#2F5E2F` *(the `#5A9E5C` base is multiplied in linear space by `[0.28, 0.33, 0.27]`, then varied ±6 % per key; calibrated in `Keyboard.ts` by measuring the AgX render against `reference/raw/Gradiente_expert_XP-800_keyboard_correct.jpg`, target ≈ rgb(133,147,122))* |
-| **Cursor keys** | **blue** | `#3E7FA8` |
+| **L GRA / R GRA** | **aged green** | `#5A9E5C`, multiplied in linear space by `[0.22, 0.16, 0.14]` and varied ±6 % per key *(target rgb(62,93,56) in `Gradiente_expert_XP-800_keyboard_correct.jpg`)* |
+| **Cursor keys** | **teal blue** | `#3E7FA8`, multiplied in linear space by `[0.2, 0.2, 0.14]` *(rgb(70,119,126) under flash and rgb(30,45,58) without it; renders at rgb(36,73,83))* |
 | **MSX badge** | **red box, white type** | `#6F1215` *(input compensation recorded in `Keyboard.ts`: direct `#CC2229` returns pink through AgX; the darker input returns the saturated brick red of the reference.)* |
-| Keyboard shell | aged warm silver | `#8D8981` *(the factory `#A8A49B` material is cloned, darkened for 41 years of aging, then modulated by a deterministic 0.88–1.00 grime map; provenance: `Keyboard.ts` material calibration and `reference/raw/Gradiente_expert_XP-800_keyboard_correct.jpg`)* |
+| Keyboard shell | metallic gray paint | `#67655F`, metalness **0.45**, modulated by a deterministic 0.88–1.00 grime map *(formerly `#8D8981` and non-metallic, which rendered at rgb(175,167,157). The photographs measure rgb(93,93,92) and rgb(132,136,130), show a speckled paint, and put the key tops at the brightness of the shell, not above it.)* |
 | Black inset panel | matte near-black | `#141414` *(formerly `#232323`; at 15% albedo the panel rendered gray under the softbox and made the keycaps appear to float. Real black ABS reflects 4–6%. Recalibrated 2026-07-28 from `shots/probe/sem-capas-topo.png`.)* |
-| Main unit shell | warm brown graphite | `#4A3B33` *(formerly `#3A3733`; the top was resampled in `reference/raw/CF3000_and_XP800.jpg` at rgb(42.8,33.5,30.0), then white-balanced against the tile at rgb(81.0,77.7,72.7) to rgb(42.8,34.9,33.4). The former neutral value turned blue under the cool fill.)* |
+| Main unit shell | warm brown graphite | `#3A2F29` *(formerly `#4A3B33`, resampled in `reference/raw/CF3000_and_XP800.jpg` at rgb(42.8,33.5,30.0), then white-balanced against the tile to rgb(42.8,34.9,33.4). Darkened 2026-12-24 with the keyboard, to keep the measured contrast between the two.)* |
 | Front fascia | near-black graphite | `#232120` *(formerly `#2E2C29`; resampled from the same photograph to preserve the light-shell/dark-panel separation)* |
 
-Badges: `⊚gradiente  PERSONAL KEYBOARD` top-left, stylised `EXPERT` top-right,
-red `MSX` box far top-right.
+Badges: `⊚gradiente  PERSONAL KEYBOARD` top-left, stylised `EXPERT` top-right, both in white
+silkscreen, and a red `MSX` box far top-right. `IN USE` is white too. *(`EXPERT` and `IN USE`
+were dark until 2026-12-24, to stay legible on a shell that was too light.)*
 
-Keycaps are **cylindrical-dish sculpted**, not flat — a subtle concave top. Legends are
-pad-printed, slightly worn. Spacebar and Enter get a faint sheen from finger wear.
+Keycaps are **cylindrical-dish sculpted**, not flat — a subtle concave top. The top is inset
+**2.4 mm** from the base on each side (82 of 110 px in the keyboard photograph), and the wide
+walls read darker than it: rgb(87,86,68) against rgb(138,141,124) at J. Legends are
+pad-printed, slightly worn: letters and digits sit at the **lower left** of the face, shifted
+symbols at the upper right; only the modifiers and the numeric keypad are centered.
+STOP…DELETE nearly touch, over a black plate. Spacebar and Enter get a faint sheen from finger wear.
 
 ## 4. Materials — PBR targets
 
@@ -156,6 +161,10 @@ no baked lighting.
   reproduced in `shots/pos-ajuste`). 1985-vintage keyboard ABS is more matte than fresh
   ABS. Do not lower these without re-running the keyboard poses and comparing against
   `reference/raw/Gradiente_expert_XP-800_keyboard_correct.jpg`.*
+- **Wear, dust and smudges** — centimeters wide, so their maps tile at about 0.2 m while the
+  grain tiles at 1–2 cm. *(Sharing the grain's density made the lid read as a quilt, the
+  joystick as marble and the monitor as leather. The monitor has no reference photograph; its
+  finish follows the console's.)*
 - **Black inset panel** — matte, roughness **0.90**, specular intensity **0.08**.
   *Recalibrated 2026-07-31: in the keyboard photograph the recess remains black under
   flash, without a broad highlight; IBL over the former 0.80/0.30 values lifted and
@@ -215,16 +224,22 @@ TMS9918 palette (the authentic 15 colors + transparent) must be exact.
 Studio void, like the reference site. Not a lit room — a photographic set.
 
 - **Procedural IBL** — low intensity, neutral; no downloaded HDRI.
-- **Key light** — 0.8 × 0.4 m soft area light, 4500 K, intensity 10.6,
+- **Key light** — 0.8 × 0.4 m soft area light, 4500 K, intensity 5,
   at (−0.15, 0.40, 0.55) m, aimed at the keyboard at (0, 0.03, 0.265) m.
   A co-directional shadow light at intensity 1.0 supplies the cast shadow.
 - **Fill** — dim, opposite side, cooler, ~6000 K.
 - **Rim/kicker** — hard, behind and above, separating the graphite from the dark void.
   This is what makes the silhouette read.
 - **Screen light** — the CRT is a real emissive area light spilling blue-green onto the
-  keyboard and desk. Must respond when the machine powers on/off.
+  keyboard and desk, intensity 2.6 at full brightness. Must respond when the machine powers
+  on/off.
+- **Desk** — graphite studio table, `#2B2927`, under a dark gray seamless that is lighter near
+  the horizon. *(Until 2026-12-24 both were almost black: with no surface to receive light, the
+  machine floated and its shadows were black cut-outs.)*
 - **Contact shadows** — high-quality soft shadows, plus screen-space AO in the seams,
-  vents, and under the shell overhang.
+  vents, and under the shell overhang. The desk's analytic contact term follows the footprint
+  of each object in that object's own axes. Cables are left out: their bounding boxes are
+  almost empty and used to stretch the console's shadow by 22 cm.
 
 Tone mapping: **AgX**, exposure **0.72**. Physical lighting, color management on,
 output sRGB.
@@ -241,6 +256,9 @@ corrects that contrast while preserving material colors and exposure.*
 
 These ratios describe displayed appearance at the recorded poses, not illumination or
 albedo: AgX, camera response, flash, and local reflections do not cancel in an RGB ratio.
+The contrast above was right, but every surface was about a stop too bright, which a ratio
+cannot show. On 2026-12-24 the key light and the keyboard and console albedos went down
+together, and the clean render samples now land near the photographs' own values (§3.2).
 The keycap hex values in §3.2 are material inputs, not required output pixels.
 `tools/tune-exposure.mjs` reports clean J/K/L faces and shell contrast separately from
 the historical mixed crop. Both tools keep the CRT off to exclude changing screen spill

@@ -90,10 +90,8 @@ export class Engine {
       antialias: false,
       powerPreference: 'high-performance',
     })
-    // 0,72 permanece como calibração global: após mudanças posteriores de iluminação,
-    // a medição atual é rgb(172,169,162), abaixo do alvo rgb(184,181,172). Exposição 1,0
-    // acerta as capas mas superexpõe o conjunto; corrija a distribuição de luz com
-    // tune-case/tune-exposure, não este valor isoladamente (SPEC §6, MEMORY).
+    // Calibração global. Se uma superfície sair clara ou escura demais, corrija a luz ou o
+    // albedo dela com tune-case/tune-exposure, não este valor (SPEC §6, MEMORY).
     this.renderer.toneMappingExposure = 0.72
     this.renderer.shadowMap.enabled = true
     // A cena é estática quase sempre, mas com `autoUpdate` o three redesenha o atlas de
