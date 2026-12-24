@@ -136,7 +136,7 @@ const FUNCTION_KEYS = new Map([
   ['Tab', '    '],
 ])
 
-export function characterFor(code: string, shift: boolean, caps: boolean): string | undefined {
+function characterFor(code: string, shift: boolean, caps: boolean): string | undefined {
   const pair = CHARACTERS.get(code)
   if (pair === undefined) return undefined
   // CAPS turns only the letters around, and SHIFT turns them back.

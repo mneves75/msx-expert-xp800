@@ -41,11 +41,15 @@ interface Room {
   readonly fileLoader: {
     loadFromContent(name: string, content: Uint8Array, format: 'ROM', port: number, keepRunning: boolean): void
   }
-  readonly cartridgeSlot: { removeCartridge(port: number, keepRunning: boolean): void }
+  readonly cartridgeSlot: {
+    removeCartridge(port: number, keepRunning: boolean): void
+    cartridgeInserted(port: number): unknown
+  }
 }
 
 declare global {
   var WMSX: { start(powerOn: boolean): void; room: Room | undefined } | undefined
+  var wmsx: { Util: { message(text: string): void } }
 }
 
 const SETTINGS = {
@@ -104,10 +108,13 @@ export class WebMsxBridge implements ScreenSource {
       script.src = SCRIPT_URL
       script.integrity = SCRIPT_INTEGRITY
       script.crossOrigin = 'anonymous'
-      script.onload = () => resolve()
+      const deadline = setTimeout(() => reject(new Error('A CDN demorou demais — rodando o emulador interno.')), LOAD_TIMEOUT_MS)
+      script.onload = () => {
+        clearTimeout(deadline)
+        resolve()
+      }
       // Also when the hash is wrong: an altered file never runs.
       script.onerror = () => reject(new Error('Emulador externo bloqueado — rodando o emulador interno.'))
-      setTimeout(() => reject(new Error('A CDN demorou demais — rodando o emulador interno.')), LOAD_TIMEOUT_MS)
       document.head.append(script)
     })
     try {
@@ -134,10 +141,12 @@ export class WebMsxBridge implements ScreenSource {
       window.addEventListener(type, pass, { capture: true, signal: this.gestures.signal })
     }
 
-    const wmsx = WMSX!
-    Object.assign(wmsx, SETTINGS)
-    wmsx.start(false)
-    this.room = wmsx.room!
+    // It would stop the page with a dialog in English. {@link seat} tells of a refused file.
+    wmsx.Util.message = () => {}
+    const emulator = WMSX!
+    Object.assign(emulator, SETTINGS)
+    emulator.start(false)
+    this.room = emulator.room!
     this.canvas = container.querySelector<HTMLCanvasElement>('#wmsx-screen-canvas')!
     this.texture = signalTexture(this.canvas, 'msx-tela-webmsx')
 
@@ -177,17 +186,25 @@ export class WebMsxBridge implements ScreenSource {
     this.room.machine.reset()
   }
 
-  /** Puts a cartridge in a slot or takes it out. A change restarts the machine. */
-  seat(slot: Slot, rom: Uint8Array | undefined): void {
-    if (this.seated.get(slot) === rom) return
+  /**
+   * Puts a cartridge in a slot or takes it out. A change restarts the machine. Returns `false`
+   * for a file of no known format, such as one with an odd size, and leaves the slot empty.
+   */
+  seat(slot: Slot, rom: Uint8Array | undefined): boolean {
+    if (this.seated.get(slot) === rom) return true
+    const { cartridgeSlot, fileLoader } = this.room
     const port = slot === 'A' ? 0 : 1
     if (rom === undefined) {
       this.seated.delete(slot)
-      this.room.cartridgeSlot.removeCartridge(port, false)
-    } else {
-      this.seated.set(slot, rom)
-      this.room.fileLoader.loadFromContent('cartucho.rom', rom, 'ROM', port, false)
+      cartridgeSlot.removeCartridge(port, false)
+      return true
     }
+    const before = cartridgeSlot.cartridgeInserted(port)
+    this.seated.set(slot, rom)
+    fileLoader.loadFromContent('cartucho.rom', rom, 'ROM', port, false)
+    if (cartridgeSlot.cartridgeInserted(port) !== before) return true
+    if (before !== null) cartridgeSlot.removeCartridge(port, false)
+    return false
   }
 
   /** Frames since the machine started. A slow page gives it fewer than its own. */

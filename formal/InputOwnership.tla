@@ -1,6 +1,8 @@
 --------------------------- MODULE InputOwnership ----------------------------
 \* Key ownership reference counting across physical keyboard, 3D rig, touch pad,
 \* and 3D joystick, under input suspension (power off, blur, context loss).
+\* It covers who owns a key. The order and length of the strokes sent to the machine are checked
+\* on the code (docs/properties.md).
 
 VARIABLES suspended, phys, rig, joy, sentDown
 vars == <<suspended, phys, rig, joy, sentDown>>

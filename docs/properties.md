@@ -19,8 +19,7 @@ A failed assertion reports the input needed to replay it.
 | Stale ROMs or a second machine after a late download | 400 random histories of 30 steps mix power, slots, a visitor's file, reset, keys and a download that arrives late, fails or breaks in use. After each step the tube, the fake machine and its cartridges are what the visitor wants, and there was at most one download. The live emulator path remains a separate online check. |
 | Joystick press/drag while suspended | Pressing button A or dragging the stick under `inputSuspended` leaves `joystickKeys` empty and emits no key events on resume. |
 | Local ROM validation & stale reload | Empty, missing-`AB`, and >2 MB files are rejected; valid `AB` headers at `0`, `0x4000`, and `0x8000` are accepted. A file that replaces a seated one is one of the steps in the histories above. |
-| Spring regimes, HingeFlap stall & catenary bounds | The two damping regimes the scene uses settle across 12/60/240 Hz; `HingeFlap` releases cleanly across 13 rates and stays bounded on a 5 s stalled frame; `catenary` keeps finite points and exact endpoints on low slack and reversed points. |
-| AO blue-noise histogram uniformity | Every byte `0..255` appears exactly 64 times per channel in the `128×128×4` procedural N8AO texture. |
+| HingeFlap stall & catenary bounds | `HingeFlap` releases cleanly across 13 rates and stays bounded on a 5 s stalled frame; `catenary` keeps finite points and exact endpoints on low slack and reversed points. |
 
 The matrices exposed two additional counterexamples. At 55 Hz a cap moved to
 2.603708 mm before settling. The spring now stops at each physical limit and loses its

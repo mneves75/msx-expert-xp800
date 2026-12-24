@@ -64,6 +64,11 @@ export class ScreenPipeline {
     this.sync()
   }
 
+  /** WebMSX will not run in this visit. */
+  get failed(): boolean {
+    return this.route.phase === 'failed'
+  }
+
   /** `null` takes the cartridge out. */
   setCartridge(slot: Slot, id: string | null): void {
     if (id === (this.cartridges.get(slot) ?? null)) return
@@ -114,11 +119,15 @@ export class ScreenPipeline {
     })
   }
 
+  /** There is something for WebMSX to run. */
+  private get wanted(): boolean {
+    return this.powered && this.cartridges.size > 0
+  }
+
   /** Follows the power switch and the slots. */
   private sync(): void {
     this.attempt(() => {
-      const wanted = this.powered && this.cartridges.size > 0
-      const { route } = this
+      const { route, wanted } = this
       if (wanted && route.phase === 'unloaded') this.load()
       if (wanted && route.phase === 'asleep') {
         this.route = { phase: 'live', bridge: route.bridge }
@@ -132,7 +141,8 @@ export class ScreenPipeline {
       if (this.route.phase === 'live') {
         this.internal.stop()
         for (const slot of ['A', 'B'] as const) {
-          this.route.bridge.seat(slot, this.roms.get(this.cartridges.get(slot) ?? ''))
+          const taken = this.route.bridge.seat(slot, this.roms.get(this.cartridges.get(slot) ?? ''))
+          if (!taken) this.notify('O WebMSX não reconheceu este arquivo: o tamanho não é o de uma ROM de MSX.')
         }
       } else if (this.powered) this.internal.boot()
       else this.internal.stop()
@@ -144,8 +154,14 @@ export class ScreenPipeline {
     WebMsxBridge.open().then(
       (bridge) => {
         this.route = { phase: 'live', bridge }
-        // The visitor may have changed their mind meanwhile.
-        this.sync()
+        if (this.wanted) this.sync()
+        else {
+          // The visitor changed their mind meanwhile, and may be typing in BASIC.
+          this.attempt(() => {
+            bridge.sleep()
+            this.route = { phase: 'asleep', bridge }
+          })
+        }
       },
       (error: Error) => this.fail(error.message, error),
     )

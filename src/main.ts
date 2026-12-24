@@ -100,7 +100,8 @@ function watchInterruptions(engine: Engine): () => void {
 
   engine.onRenderInterrupted(() => {
     window.__msxReady = false
-    window.__msx?.interactions.setInputSuspended(true)
+    // Já ouve o teclado durante o boot, antes de `__msx` existir.
+    window.__msxInteractions?.setInputSuspended(true)
     window.clearTimeout(timer)
     if (!engine.isHealthy) {
       show()
@@ -112,7 +113,7 @@ function watchInterruptions(engine: Engine): () => void {
     engine.onReady(() => {
       armed = false
       withdraw()
-      window.__msx?.interactions.setInputSuspended(false)
+      window.__msxInteractions?.setInputSuspended(false)
       window.__msxReady = true
     })
   })
@@ -189,8 +190,6 @@ async function assemble(engine: Engine): Promise<void> {
   // de software nasce travada no degrau que o boot já aplicou, para não medir por cima.
   const adaptiveQuality = createAdaptiveQuality(engine, postFX)
   if (software) adaptiveQuality.lock(1)
-  // O degrau travado acima religa o AO.
-  if (deferAO) postFX.passes.ao.enabled = false
 
   window.__msx = {
     engine,
@@ -221,8 +220,7 @@ async function assemble(engine: Engine): Promise<void> {
     delete hud.element.dataset['boot']
     hideBootVeil()
     if (!deferAO) return
-    // Sem timeout um thread ocupado adia o ócio indefinidamente, e a escada adaptativa
-    // (≥ 120 quadros) religaria o AO a frio em meio à interação. O Safari não tem a função.
+    // Sem timeout um thread ocupado adia o ócio indefinidamente. O Safari não tem a função.
     if ('requestIdleCallback' in window) window.requestIdleCallback(() => void enableAO(), { timeout: 1000 })
     else setTimeout(() => void enableAO(), 250)
   })

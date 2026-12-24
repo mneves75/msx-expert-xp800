@@ -1027,7 +1027,7 @@ function createMaterials(lib: MaterialLibrary, anisotropy: number) {
     dinBody: derive(panel, { name: 'din-body', color: 0x141416, roughness: 0.62 }),
     dinShell: lib.metal(0xb4b8ba, 0.46),
     dinInsert: derive(panel, { name: 'din-insert', color: 0x232427, roughness: 0.72 }),
-    // Reference: the ten pushbuttons are a *light* grey, roughly twice the fascia's luminance.
+    // Reference: the ten pushbuttons are dark, only a little lighter than the fascia (SPEC §2.1).
     buttonCap: grained(panel, 0.1, { name: 'button-cap', color: 0x4a4844, roughness: 0.5 }),
     // Aged ivory and chrome-yellow RCA insulators: *saturated* pigment in bulk PVC. Any darker and
     // the panel's grazing key renders them blue-grey and olive.

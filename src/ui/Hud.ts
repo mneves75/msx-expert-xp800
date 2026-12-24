@@ -310,7 +310,7 @@ class Hud {
 
   private buildPower(): HTMLElement {
     const reset = actionButton(TXT.reset, 'alt+R', () => this.interactions.reset())
-    const hint = 'Empurra a tampa do slot A — o Expert não tem tecla de reset.'
+    const hint = 'Empurra a tampa de um slot vazio — o Expert não tem tecla de reset.'
     const stack = el('div', { class: 'hud__stack' }, this.powerButton, reset)
     return group('Energia', 'energia', stack, hintFor(reset, 'hud-reset-hint', hint))
   }
@@ -374,7 +374,7 @@ class Hud {
       { class: 'hud__credit' },
       'Emulação por ',
       el('strong', {}, 'WebMSX'),
-      ' com C-BIOS, carregada sob demanda do CDN jsDelivr com verificação SRI — nada é ' +
+      ' com C-BIOS, carregada sob demanda da CDN jsDelivr com verificação SRI — nada é ' +
         'redistribuído aqui. Homenagem sem vínculo oficial: MSX, Gradiente e Expert são ' +
         'marcas de seus respectivos titulares.',
     )
@@ -549,9 +549,10 @@ class Hud {
   private focusPanel(): void {
     if (!this.chromeVisible) this.setChromeVisible(true)
     if (this.mobile.matches) {
-      const previous = document.activeElement
+      // Repetido com a folha aberta, o foco está dentro dela: vale o destino já guardado.
+      const back = this.modal ? this.sheetReturnFocus : document.activeElement ?? document.body
       this.openSheet()
-      this.sheetReturnFocus = previous ?? document.body
+      this.sheetReturnFocus = back
     } else {
       this.powerButton.focus()
     }
@@ -626,9 +627,9 @@ class Hud {
     eject.disabled = !occupied
     insert.disabled = occupied
     select.disabled = occupied
-    // Desabilitar o botão sob o foco jogaria o foco no <body> e quebraria a
+    // Desabilitar o controle sob o foco jogaria o foco no <body> e quebraria a
     // navegação por teclado: passamos o foco para o par que acabou de habilitar.
-    if (focused === insert && occupied) eject.focus()
+    if ((focused === insert || focused === select) && occupied) eject.focus()
     else if (focused === eject && !occupied) insert.focus()
   }
 }

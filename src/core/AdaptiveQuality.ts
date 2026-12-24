@@ -61,6 +61,11 @@ const DEGRADE_MS = 22
  * visual; o custo é não adaptar num ambiente que nunca exibiu cadência melhor.
  */
 const FLOOR_HEADROOM = 1.35
+/**
+ * Entre 75 e 90 Hz o teto de 60 quadros do Engine alterna um e dois intervalos da tela: o p75
+ * marca dois, com a GPU ociosa, mas a média continua em 16,7 ms. Abaixo desta média não há sobrecarga.
+ */
+const HEALTHY_MEAN_MS = 19
 /** Amostras descartadas no início e após resize ou retorno de aba oculta (primeiro delta é falso). */
 const DISCARD_AFTER_DISTURBANCE = 30
 /** Delta acima disto é um stall de sistema (GC, troca de app), não um quadro típico. */
@@ -87,9 +92,12 @@ export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQ
   let resolutionBase: number | null = null
 
   function applyTier(next: AdaptiveTier): void {
+    const aoFits = next < 2
+    const aoChanges = aoFits !== (tier < 2)
     tier = next
     postFX.setQuality(next === 0 ? 'high' : 'low')
-    postFX.passes.ao.enabled = next < 2
+    // Só ao cruzar o próprio limite: no celular o AO ainda pode estar esperando os shaders.
+    if (aoChanges) postFX.passes.ao.enabled = aoFits
     // Teto ABSOLUTO derivado do ratio efetivo do momento da transição; não persegue
     // mudanças de tela depois disso — quem arrasta a janela para outro monitor no
     // meio de uma sessão já degradada fica com o teto antigo até recarregar.
@@ -119,6 +127,7 @@ export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQ
     samples.push(delta)
     if (samples.length < WINDOW) return
     const sorted = samples.sort((a, b) => a - b)
+    const mean = sorted.reduce((sum, value) => sum + value, 0) / WINDOW
     const p75 = sorted[Math.floor(WINDOW * 0.75)]!
     const p10 = sorted[Math.floor(WINDOW * 0.1)]!
     // Janela saudável, cadência ambígua (piso alto) ou piso da escada: descarta e mede a próxima.
@@ -129,7 +138,7 @@ export function createAdaptiveQuality(engine: Engine, postFX: PostFX): AdaptiveQ
     // carga real produz jitter; um rAF limitado produz deltas idênticos. Cobre o
     // Energy Saver que liga NO MEIO da sessão, quando o piso de 60 Hz já não vale.
     const cadenceLocked = p75 - p10 < 3
-    if (p75 <= threshold || cadenceLocked || tier === 4) return
+    if (p75 <= threshold || mean <= HEALTHY_MEAN_MS || cadenceLocked || tier === 4) return
 
     const next = (tier + 1) as AdaptiveTier
     console.info(

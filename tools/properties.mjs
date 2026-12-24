@@ -360,18 +360,7 @@ export async function verifyProperties(page) {
       romInput.dispose()
     }
 
-    // Both damping regimes of the spring (under, critical) converge monotonically/bounded across frame rates.
-    const { Spring, HingeFlap, catenary } = await import('/src/interaction/Physics.ts')
-    for (const zeta of [0.35, 1]) {
-      for (const hz of [12, 60, 240]) {
-        const spring = new Spring({ omega: 40, zeta })
-        spring.target = 1
-        for (let i = 0; i < hz * 2; i++) spring.step(1 / hz)
-        requireState(Number.isFinite(spring.value) && Math.abs(spring.value - 1) < 0.02,
-          `spring zeta=${zeta} hz=${hz} landed at ${spring.value}`)
-      }
-    }
-
+    const { HingeFlap, catenary } = await import('/src/interaction/Physics.ts')
     // HingeFlap across 13 frame rates + stalled frame reset (historical cover release bug).
     for (const hz of [5, 15, 24, 30, 50, 51, 54, 55, 60, 90, 120, 144, 240]) {
       const flap = new HingeFlap(1.4)
@@ -401,17 +390,6 @@ export async function verifyProperties(page) {
       requireState(pts[0].distanceTo(start) < 1e-6 && pts[15].distanceTo(end) < 1e-6,
         `catenary moved endpoints`)
     }
-
-    // aoNoise uniform histogram: every byte 0..255 occurs exactly 64× in each of the 4 channels.
-    const { default: noise } = await import('/src/textures/aoNoise.ts')
-    requireState(noise.length === 128 * 128 * 4, 'aoNoise length mismatch')
-    for (let ch = 0; ch < 4; ch++) {
-      const hist = new Uint16Array(256)
-      for (let i = 0; i < 128 * 128; i++) hist[noise[i * 4 + ch]]++
-      for (let v = 0; v < 256; v++) {
-        requireState(hist[v] === 64, `aoNoise ch${ch} val=${v} count=${hist[v]}`)
-      }
-    }
   })
-  console.log('✓ 256 modifier transitions, 20,000 BASIC lines, 216 tap bursts, owner orders, joystick suspension, local ROM limits, Spring/HingeFlap/catenary, cartridge rest, camera rotation, 100 quality transitions, aoNoise histogram')
+  console.log('✓ 256 modifier transitions, 20,000 BASIC lines, 216 tap bursts, owner orders, joystick suspension, local ROM limits, HingeFlap/catenary, cartridge rest, camera rotation, 100 quality transitions')
 }

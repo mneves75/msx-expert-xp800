@@ -46,8 +46,8 @@ its own message, and withdraws the offer.
 
 ## The models
 
-`pnpm verify:formal` checks all six, and so does `pnpm verify:all` where `everystate` is
-installed. CI has no `everystate`. TLC reads the same files:
+`pnpm verify:formal` and `pnpm verify:all` check all six, and fail without `everystate`. Only
+CI, which has none, goes on without them. TLC reads the same files:
 `java -cp "$TLA2TOOLS" tlc2.TLC -workers 1 formal/ScreenRoute.tla`.
 
 | Model | States generated / distinct | Invariants |
@@ -57,7 +57,7 @@ installed. CI has no `everystate`. TLC reads the same files:
 | `EngineLifecycle` | 51 / 19 | `StartIsKept`, `ReadyIsClean`, `LossEndsInAnOffer`, `FatalOffers`, `FailedBootIsQuiet` |
 | `InputOwnership` | 34 / 9 | `SuspendedClearsAll`, `SentMatchesOwners` |
 | `HudState` | 41 / 11 | `NoStuckTouchWhenHidden`, `DesktopNoSheet`, `HiddenChromeInert`, `OpenSheetNotInert`, `ClosedMobileInert`, `FocusNotInInertPanel` |
-| `AdaptiveQuality` | 208 / 32 | `TypeOK`, `AoOffAtTier2Plus`, `BaseMatchesHighTier`, `ScaleMatchesTier` |
+| `AdaptiveQuality` | 132 / 22 | `TypeOK`, `AoOffAtTier2Plus`, `AoWaitsForItsPrograms`, `BaseMatchesHighTier`, `ScaleMatchesTier` |
 
 Each invariant was seen to fail with a fault planted in its model.
 
