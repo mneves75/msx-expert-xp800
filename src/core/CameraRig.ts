@@ -194,7 +194,7 @@ export class CameraRig {
     return this.autoRotateEnabled && this.idleTime > IDLE_DELAY
   }
 
-  /** More than one finger is down. */
+  /** More than one pointer is down on the canvas. */
   get multiTouch(): boolean {
     return this.pointers.size > 1
   }
@@ -371,7 +371,11 @@ export class CameraRig {
 
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (!this.pointers.delete(e.pointerId)) return
-    if (this.pointers.size === 1) {
+    if (this.pointers.size === 2) {
+      // A third finger came and went.
+      this.dragMode = 'gesture'
+      this.readGesture()
+    } else if (this.pointers.size === 1) {
       // Dropped from a two-finger gesture back to one finger: re-seat the orbit anchor.
       const remaining = this.pointers.values().next().value
       if (remaining) {

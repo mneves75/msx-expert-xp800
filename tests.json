@@ -62,7 +62,7 @@
     { "command": "pnpm audit --audit-level low", "result": "pass", "vulnerabilities": 0 },
     { "command": "pnpm test:release", "result": "pass", "passed": 126 },
     { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 47, "models": 6, "guards": 9, "keys": 89, "routeSteps": 12000, "textures": 7 },
-    { "command": "GitHub Actions, software renderer", "result": "pass", "jobSeconds": { "machine": 92, "interface": 106 }, "note": "the interface job now runs the release guard tests too" },
+    { "command": "GitHub Actions, software renderer", "result": "pass", "jobSeconds": { "machine": 92, "interface": 106 }, "note": "the times are of 0.8.1" },
     { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 49, "gameProbe": 11 },
     { "command": "node tools/layout-audit.mjs", "result": "pass", "viewports": ["1440x900", "390x844", "320x640"], "shifts": 0, "moves": 0 },
     { "command": "node tools/shoot.mjs", "result": "pass", "poses": 15, "note": "at 1280x800; the entry for 0.8.1 was wrong, that run never finished" },

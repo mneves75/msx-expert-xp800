@@ -11,6 +11,7 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 ### Fixed
 
 - Zoom with two fingers wherever they land. A pinch that began on a key, a knob or a cartridge did nothing, and one whose second finger landed on a key typed it. The part now lets go and the camera takes both fingers. A first finger on a key still types it once.
+- Go on with a pinch after a third finger touches the screen and leaves. The camera used to stay still until every finger was up.
 
 ### Changed
 

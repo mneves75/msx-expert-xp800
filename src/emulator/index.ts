@@ -104,13 +104,16 @@ export class ScreenPipeline {
   update(dt: number): void {
     if (!this.powered && this.warmth === 0) return
     this.attempt(() => {
+      const { route } = this
+      // WebMSX is told of its keys here, and a stroke can be shorter than the tube's turn.
+      if (route.phase === 'live') route.bridge.update(dt)
       this.sinceDraw += dt
       this.debt += dt
       // A new size empties the tube, which cannot wait for its turn.
       if (!this.crt.resize(this.renderer.domElement.width) && this.debt < TUBE_PERIOD - 0.001) return
       this.debt = clamp(this.debt - TUBE_PERIOD, 0, TUBE_PERIOD)
       // A picture the tube does not show would be drawn for nothing.
-      this.source.update(this.sinceDraw)
+      if (route.phase !== 'live') this.internal.update(this.sinceDraw)
 
       const target = Number(this.powered)
       this.warmth += (target - this.warmth) * (1 - Math.exp(-this.sinceDraw / (this.powered ? 0.5 : 0.14)))

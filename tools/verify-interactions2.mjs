@@ -466,21 +466,25 @@ check('I14', 'ponteiro real afunda só a capa do G', Math.hypot(capX - gx, capZ 
 // Two fingers belong to the camera wherever they land. The first one lets go of the key it holds,
 // and the second one presses nothing.
 const touch = await page.context().newCDPSession(page)
-const pinch = async (first, second) => {
+const pinch = async (first, second, strokes) => {
   await aimAt('keyCode', 'KeyG', 10)
   await page.evaluate(() => { window.__keys = window.__test.listen() })
   const send = (type, ...fingers) => touch.send('Input.dispatchTouchEvent', {
-    type, touchPoints: fingers.map(([x, y], id) => ({ x, y, id })),
+    type, touchPoints: fingers.map(([x, y, id]) => ({ x, y, id })),
   })
-  const wide = [second[0] + Math.sign(second[0] - first[0]) * 200, second[1]]
+  const wide = [second[0] + Math.sign(second[0] - first[0]) * 200, second[1], 1]
+  const third = [400, 700, 2]
   await send('touchStart', first)
   await send('touchStart', first, second)
   // A key let go of comes up before the machine hears of it.
-  const held = await page.evaluate(async () => {
+  const held = await page.evaluate(async (strokes) => {
     const { keys } = window.__keys
-    for (let i = 0; i < 60 && keys.length === 1; i++) await window.__test.nextFrame()
+    for (let i = 0; i < 60 && keys.length < strokes; i++) await window.__test.nextFrame()
     return keys.slice()
-  })
+  }, strokes)
+  // A third finger that comes and goes leaves the pinch to the other two.
+  await send('touchStart', first, second, third)
+  await send('touchEnd', third)
   await send('touchMove', first, wide)
   await send('touchEnd')
   await page.waitForFunction(() => window.__msx.cameraRig.isSettled, null, { timeout: ANIMATION_TIMEOUT })
@@ -491,8 +495,8 @@ const pinch = async (first, second) => {
   }, held)
 }
 await page.evaluate(() => window.__msx.interactions.setPower(true))
-const onKey = await pinch([800, 450], [1100, 60])
-const besideKey = await pinch([1100, 60], [800, 450])
+const onKey = await pinch([800, 450, 0], [1100, 60, 1], 2)
+const besideKey = await pinch([1100, 60, 0], [800, 450, 1], 0)
 await page.evaluate(() => window.__msx.interactions.setPower(false))
 await waitForSunkCaps(0)
 check('I39', 'pinça aproxima a câmera e solta a tecla em que começou',
