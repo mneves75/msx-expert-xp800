@@ -463,6 +463,44 @@ await page.mouse.up()
 await waitForSunkCaps(0)
 check('I14', 'ponteiro real afunda só a capa do G', Math.hypot(capX - gx, capZ - gz) < 0.001)
 
+// Two fingers belong to the camera wherever they land. The first one lets go of the key it holds,
+// and the second one presses nothing.
+const touch = await page.context().newCDPSession(page)
+const pinch = async (first, second) => {
+  await aimAt('keyCode', 'KeyG', 10)
+  await page.evaluate(() => { window.__keys = window.__test.listen() })
+  const send = (type, ...fingers) => touch.send('Input.dispatchTouchEvent', {
+    type, touchPoints: fingers.map(([x, y], id) => ({ x, y, id })),
+  })
+  const wide = [second[0] + Math.sign(second[0] - first[0]) * 200, second[1]]
+  await send('touchStart', first)
+  await send('touchStart', first, second)
+  // A key let go of comes up before the machine hears of it.
+  const held = await page.evaluate(async () => {
+    const { keys } = window.__keys
+    for (let i = 0; i < 60 && keys.length === 1; i++) await window.__test.nextFrame()
+    return keys.slice()
+  })
+  await send('touchMove', first, wide)
+  await send('touchEnd')
+  await page.waitForFunction(() => window.__msx.cameraRig.isSettled, null, { timeout: ANIMATION_TIMEOUT })
+  return page.evaluate((held) => {
+    window.__keys.stop()
+    const { camera, cameraRig } = window.__msx.engine
+    return { held, keys: window.__keys.keys, distance: camera.position.distanceTo(cameraRig.goalTarget) }
+  }, held)
+}
+await page.evaluate(() => window.__msx.interactions.setPower(true))
+const onKey = await pinch([800, 450], [1100, 60])
+const besideKey = await pinch([1100, 60], [800, 450])
+await page.evaluate(() => window.__msx.interactions.setPower(false))
+await waitForSunkCaps(0)
+check('I39', 'pinça aproxima a câmera e solta a tecla em que começou',
+  onKey.distance < 0.2 && JSON.stringify(onKey.held) === '[["KeyG",true],["KeyG",false]]' && onKey.keys.length === 2,
+  JSON.stringify(onKey))
+check('I39b', 'o segundo dedo da pinça não digita', besideKey.distance < 0.2 && besideKey.keys.length === 0,
+  JSON.stringify(besideKey))
+
 // The real mouse flips the voltage switch at the back. A gesture that the system cancels does not.
 const [before] = await aimAt('partId', 'voltage-selector', 180)
 await page.mouse.down()

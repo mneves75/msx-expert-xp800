@@ -194,6 +194,11 @@ export class CameraRig {
     return this.autoRotateEnabled && this.idleTime > IDLE_DELAY
   }
 
+  /** More than one finger is down. */
+  get multiTouch(): boolean {
+    return this.pointers.size > 1
+  }
+
   /** Reset the idle timer — call this from any other system that counts as user input. */
   notifyInteraction(): void {
     this.idleTime = 0
@@ -305,7 +310,6 @@ export class CameraRig {
   }
 
   private readonly onPointerDown = (e: PointerEvent): void => {
-    if (!this.enabled) return
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     this.notifyInteraction()
 
@@ -329,11 +333,12 @@ export class CameraRig {
   }
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || !this.pointers.has(e.pointerId)) return
     const sample = this.pointers.get(e.pointerId)
     if (!sample) return
+    // Followed even while a part has the gesture: a second finger hands it back from here.
     sample.x = e.clientX
     sample.y = e.clientY
+    if (!this.enabled) return
 
     if (this.dragMode === 'gesture') {
       this.screenBounds = null

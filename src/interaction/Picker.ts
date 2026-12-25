@@ -406,7 +406,11 @@ export class RaycastPicker {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.activeHit !== null) return
+    // Two fingers belong to the camera, wherever they land. It has counted this one already.
+    if (this.orbit.multiTouch) {
+      this.releaseActive(true)
+      return
+    }
     // Secondary and middle buttons belong to the camera rig (pan).
     if (event.button !== 0 && event.pointerType === 'mouse') return
 
