@@ -194,6 +194,11 @@ export class CameraRig {
     return this.autoRotateEnabled && this.idleTime > IDLE_DELAY
   }
 
+  /** More than one pointer is down on the canvas. */
+  get multiTouch(): boolean {
+    return this.pointers.size > 1
+  }
+
   /** Reset the idle timer — call this from any other system that counts as user input. */
   notifyInteraction(): void {
     this.idleTime = 0
@@ -305,7 +310,6 @@ export class CameraRig {
   }
 
   private readonly onPointerDown = (e: PointerEvent): void => {
-    if (!this.enabled) return
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     this.notifyInteraction()
 
@@ -329,11 +333,12 @@ export class CameraRig {
   }
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || !this.pointers.has(e.pointerId)) return
     const sample = this.pointers.get(e.pointerId)
     if (!sample) return
+    // Followed even while a part has the gesture: a second finger hands it back from here.
     sample.x = e.clientX
     sample.y = e.clientY
+    if (!this.enabled) return
 
     if (this.dragMode === 'gesture') {
       this.screenBounds = null
@@ -366,7 +371,11 @@ export class CameraRig {
 
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (!this.pointers.delete(e.pointerId)) return
-    if (this.pointers.size === 1) {
+    if (this.pointers.size === 2) {
+      // A third finger came and went.
+      this.dragMode = 'gesture'
+      this.readGesture()
+    } else if (this.pointers.size === 1) {
       // Dropped from a two-finger gesture back to one finger: re-seat the orbit anchor.
       const remaining = this.pointers.values().next().value
       if (remaining) {

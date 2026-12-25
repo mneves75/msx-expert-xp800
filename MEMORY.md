@@ -10,6 +10,8 @@ For the live version, read the page's `application-version` and `app-commit` met
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
 See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
 formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.8.2** gives a pinch to the camera wherever its fingers land. Three stays at 0.187: the
+reasons are in [memory/2026-12-25.md](memory/2026-12-25.md).
 Version **0.8.1** reviews everything since 0.6.0: the quality ladder on 75–90 Hz screens, the
 cache rule for missing files, refused cartridge files and keys that stayed down.
 Version **0.8.0** matches the keyboard, console, desk and plastics to the reference

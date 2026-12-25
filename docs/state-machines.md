@@ -85,7 +85,7 @@ These have no model. The last column says what must hold.
 | --- | --- | --- |
 | Boot (`main.ts`) | building → linking shaders → first frame → ready | A module that fails to build stops the boot. The page never counts a partial scene as ready |
 | Frame loop | wanted → presented → settled | A settled scene presents nothing. Render-coupled work runs only with a frame |
-| `CameraRig` and `Picker` | hover → press → orbit, pan, pinch or a part's own drag → release or cancel | A part that is dragged does not also orbit. A cancelled press is not a click |
+| `CameraRig` and `Picker` | hover → press → orbit, pan, pinch or a part's own drag → release or cancel | A part that is dragged does not also orbit. A second finger lets go of the part and gives both to the camera. A cancelled press is not a click |
 | Slot cover | free, driven or blocked | A seated cartridge holds it open. The reset fires at the bottom of a push |
 | Keys and cables | held → released, moving → at rest | A suspended machine holds no key |
 | `WebMsxBridge` | awake ↔ asleep | It never wakes by itself. Asleep it holds no key |

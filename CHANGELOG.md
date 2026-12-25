@@ -6,6 +6,17 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-25
+
+### Fixed
+
+- Zoom with two fingers wherever they land. A pinch that began on a key, a knob or a cartridge did nothing, and one whose second finger landed on a key typed it. The part now lets go and the camera takes both fingers. A first finger on a key still types it once.
+- Go on with a pinch after a third finger touches the screen and leaves. The camera used to stay still until every finger was up.
+
+### Changed
+
+- Draw the BASIC screen only when the tube shows it. A 120 or 144 Hz display used to draw it at its own rate during the opening and the demo, for a tube that shows 60 pictures a second.
+
 ## [0.8.1] — 2026-12-24
 
 The first version since 0.6.0 to reach production, together with the changes of 0.7.0 and 0.8.0.
