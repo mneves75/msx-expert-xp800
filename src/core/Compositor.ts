@@ -18,8 +18,8 @@ import {
 /** One effect of the chain. */
 export interface Pass {
   enabled: boolean
-  /** Overwrites `output`, which it may use as scratch space until then. */
-  render(input: WebGLRenderTarget, output: WebGLRenderTarget): void
+  /** Overwrites `output`. Without a depth revision (warm-up or camera motion), rebuild all maps. */
+  render(input: WebGLRenderTarget, output: WebGLRenderTarget, depthRevision?: number): void
 }
 
 export const FULLSCREEN_VERT = /* glsl */ `

@@ -139,15 +139,19 @@ export function createAoPass(
     },
   )
 
+  let cachedDepth: number | undefined
   return {
     enabled: true,
-    render(input, output) {
-      if (half) compositor.draw(downsample, input, half)
-      compositor.draw(occlusion, input, first)
-      index.value = 0
-      compositor.draw(blur, first, second)
-      index.value = 1
-      compositor.draw(blur, second, first)
+    render(input, output, depthRevision) {
+      if (depthRevision === undefined || depthRevision !== cachedDepth) {
+        if (half) compositor.draw(downsample, input, half)
+        compositor.draw(occlusion, input, first)
+        index.value = 0
+        compositor.draw(blur, first, second)
+        index.value = 1
+        compositor.draw(blur, second, first)
+        cachedDepth = depthRevision
+      }
       compositor.draw(composite, input, output)
     },
   }

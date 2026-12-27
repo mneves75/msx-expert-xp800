@@ -11,6 +11,7 @@ import { createAoPass, type AoSettings } from './AoPass'
 import { createBloomPass } from './BloomPass'
 import { Compositor, FULLSCREEN_VERT, type Pass } from './Compositor'
 import { createDepthOfFieldPass } from './DepthOfFieldPass'
+import { DepthState } from './DepthState'
 import { readPrograms, requestPrograms } from './programs'
 import { createFxaaPass, createSmaaPass, createSmaaTables, type SmaaSettings } from './SmaaPass'
 
@@ -119,6 +120,7 @@ export class PostFX {
   private readonly ping: WebGLRenderTarget
   private readonly pong: WebGLRenderTarget
   private readonly copy: ShaderMaterial
+  private readonly depth = new DepthState()
   private readonly grainTime = { value: 0 }
   private readonly chains: Record<PostFXQuality, Chain>
   private chain: Chain
@@ -169,17 +171,24 @@ export class PostFX {
     return this.chain.passes
   }
 
+  /** A target was lost or an external change can affect depth without moving a mesh. */
+  invalidateDepth(): void {
+    this.depth.invalidate()
+  }
+
   setQuality(quality: PostFXQuality): void {
     const next = this.chains[quality]
     if (next === this.chain) return
     // Each chain has its own AO pass: whoever switched it off meant the picture, not the chain.
     next.passes.ao.enabled = this.chain.passes.ao.enabled
     this.chain = next
+    this.invalidateDepth()
     this.compositor.releaseTargets()
   }
 
   /** In drawing-buffer pixels. */
   setSize(width: number, height: number): void {
+    this.invalidateDepth()
     this.compositor.setSize(width, height)
   }
 
@@ -187,17 +196,17 @@ export class PostFX {
     this.grainTime.value += deltaTime
     this.renderer.setRenderTarget(this.chain.source)
     this.renderer.render(this.scene, this.camera)
-    this.renderEffects()
+    this.renderEffects(this.depth.capture(this.scene, this.camera))
   }
 
   /** The chain without the scene, so it depends on nothing a module builds. */
-  private readonly renderEffects = (): void => {
+  private readonly renderEffects = (depthRevision?: number): void => {
     const { source, passes } = this.chain
     let input = source
     for (const pass of Object.values(passes)) {
       if (!pass.enabled) continue
       const output = input === this.ping ? this.pong : this.ping
-      pass.render(input, output)
+      pass.render(input, output, depthRevision)
       input = output
     }
     if (!passes.antialias.enabled) this.compositor.draw(this.copy, input, null)

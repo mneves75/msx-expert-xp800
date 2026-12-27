@@ -1,4 +1,4 @@
-import { Vector3, type IUniform, type PerspectiveCamera, type Texture, type WebGLRenderTarget } from 'three'
+import { RGFormat, Vector3, type IUniform, type PerspectiveCamera, type Texture, type WebGLRenderTarget } from 'three'
 import { FULLSCREEN_VERT, type Compositor, type Pass } from './Compositor'
 
 const COC_FRAG = /* glsl */ `
@@ -166,9 +166,10 @@ function bokehKernels(): { base: number[]; fill: number[] } {
  * Kawase blur of the foreground's, masked far bokeh, near bokeh, combine.
  */
 export function createDepthOfFieldPass(compositor: Compositor, camera: PerspectiveCamera, depth: Texture | null): Pass {
-  const coc = compositor.target()
+  // Only the near and far radii survive. blurA also carries full colour during bokeh.
+  const coc = compositor.target(0, { format: RGFormat })
   const blurA = compositor.target()
-  const blurB = compositor.target()
+  const blurB = compositor.target(0, { format: RGFormat })
   const far = compositor.target()
   const near = compositor.target()
 
@@ -217,14 +218,18 @@ export function createDepthOfFieldPass(compositor: Compositor, camera: Perspecti
     compositor.draw(bokehFill, blurA, result)
   }
 
+  let cachedDepth: number | undefined
   return {
     enabled: true,
-    render(input, output) {
-      focusDistance.value = camera.getWorldPosition(position).distanceTo(FOCUS)
-      compositor.draw(circleOfConfusion, input, coc)
-      for (const [from, to, size] of [[coc, blurA, 0], [blurA, blurB, 1], [blurB, blurA, 1], [blurA, blurB, 2]] as const) {
-        kernel.value = size
-        compositor.draw(kawase, from, to)
+    render(input, output, depthRevision) {
+      if (depthRevision === undefined || depthRevision !== cachedDepth) {
+        focusDistance.value = camera.getWorldPosition(position).distanceTo(FOCUS)
+        compositor.draw(circleOfConfusion, input, coc)
+        for (const [from, to, size] of [[coc, blurA, 0], [blurA, blurB, 1], [blurB, blurA, 1], [blurA, blurB, 2]] as const) {
+          kernel.value = size
+          compositor.draw(kawase, from, to)
+        }
+        cachedDepth = depthRevision
       }
 
       cocBuffer.value = coc.texture

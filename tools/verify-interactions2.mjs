@@ -142,6 +142,70 @@ if (group !== 'machine') {
   })
   check('I36', 'o boot compila exatamente os programas que os quadros usam',
     programs.total > 0 && programs.missed.length === 0 && programs.unused.length === 0, JSON.stringify(programs))
+
+  const depth = await page.evaluate(() => {
+    const { engine, postFX, cameraRig, scene, interactions } = window.__msx
+    const desk = engine.modules.find((module) => module.name === 'Desk')
+    desk.sinceMirror = 0
+    desk.beforeRender(1 / 30)
+    const reflected = desk.uniforms.uDeskReflectMatrix.value.clone()
+    cameraRig.jumpTo({ azimuth: 0 })
+    desk.beforeRender(1 / 60)
+    const pending = desk.update() && reflected.equals(desk.uniforms.uDeskReflectMatrix.value)
+    desk.beforeRender(1 / 60)
+    const settled = !desk.update() && !reflected.equals(desk.uniforms.uDeskReflectMatrix.value)
+
+    // Same simulation time, including grain. Recomputing must give the same canvas.
+    const { info } = engine.renderer
+    const gl = engine.renderer.getContext()
+    const frame = () => {
+      const before = info.render.frame
+      postFX.render(0)
+      return info.render.frame - before
+    }
+    const pixels = () => {
+      const { drawingBufferWidth: w, drawingBufferHeight: h } = gl
+      const data = new Uint8Array(w * h * 4)
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data)
+      return data
+    }
+    frame() // Land on the new view before testing the stationary frames.
+    const fresh = frame()
+    const expected = pixels()
+    const cached = frame()
+    const actual = pixels()
+    const identical = expected.some((value, i) => i % 4 !== 3 && value > 0) &&
+      expected.every((value, i) => value === actual[i])
+    let instanced
+    scene.traverseVisible((mesh) => { if (mesh.isInstancedMesh) instanced = mesh })
+    instanced.instanceMatrix.needsUpdate = true
+    const instance = frame()
+    instanced.geometry.getAttribute('position').needsUpdate = true
+    const vertices = frame()
+    instanced.visible = false
+    const hidden = frame()
+    instanced.visible = true
+    const visible = frame()
+    interactions.setWireframe(true)
+    const wire = frame()
+    interactions.setWireframe(false)
+    frame()
+    interactions.setXRay(true)
+    const xray = frame()
+    interactions.setXRay(false)
+    frame()
+    cameraRig.resetPose(true)
+    const camera = frame()
+    engine.requestRender(2)
+    return { pending, settled, fresh, cached, identical, instance, vertices, hidden, visible, wire, xray, camera,
+      saved: postFX.passes.depthOfField ? 8 : 4 }
+  })
+  check('I40', 'o reflexo alcança a última pose antes do repouso', depth.pending && depth.settled, JSON.stringify(depth))
+  check('I41', 'mapas de profundidade preservam os pixels e acompanham câmera e instâncias',
+    depth.identical && depth.fresh - depth.cached === depth.saved &&
+    [depth.instance, depth.vertices, depth.hidden, depth.visible, depth.wire, depth.xray, depth.camera]
+      .every((n) => n === depth.fresh),
+    JSON.stringify(depth))
 }
 
 if (group !== 'interface') {

@@ -24,6 +24,7 @@ const MAX_FRAME_SECONDS = 1 / 4
 
 /** Presents the scene. */
 interface RenderPipeline {
+  invalidateDepth(): void
   render(deltaTime: number): void
   /** In drawing-buffer pixels. */
   setSize(width: number, height: number): void
@@ -154,6 +155,7 @@ export class Engine {
    * resize, restauração de contexto.
    */
   requestRender(frames: number): void {
+    this.pipeline?.invalidateDepth()
     this.framesRequested = Math.max(this.framesRequested, frames)
   }
 
@@ -293,6 +295,7 @@ export class Engine {
   private readonly onContextRestored = (): void => {
     if (this.state !== 'context-lost') return
     this.state = this.started ? 'running-warming' : 'idle'
+    this.pipeline?.invalidateDepth()
     this.renderer.shadowMap.needsUpdate = true
   }
 

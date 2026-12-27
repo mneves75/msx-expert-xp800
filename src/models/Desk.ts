@@ -263,6 +263,8 @@ class StudioDesk implements SceneModule {
   /** Quadros apresentados. */
   private frame = 0
   private sinceMirror = 0
+  private readonly mirrorView = new THREE.Matrix4()
+  private readonly mirrorProjection = new THREE.Matrix4()
 
   async build(ctx: ModuleContext): Promise<THREE.Group> {
     this.ctx = ctx
@@ -399,12 +401,11 @@ class StudioDesk implements SceneModule {
     })
   }
 
-  /**
-   * A mesa é consumidora de mudança, nunca produtora: seu reflexo e suas pegadas só mudam se
-   * a cena principal mudou, e aí outro módulo (ou a câmera) já manteve o quadro acordado.
-   */
+  /** A câmera pode parar entre dois reflexos. Não dormir com a pose anterior na mesa. */
   update(): boolean {
-    return false
+    const { camera } = this.ctx
+    return this.uniforms.uDeskReflectStrength.value !== 0 &&
+      (!this.mirrorView.equals(camera.matrixWorld) || !this.mirrorProjection.equals(camera.projectionMatrix))
   }
 
   beforeRender(dt: number): void {
@@ -432,6 +433,8 @@ class StudioDesk implements SceneModule {
     const height = Math.max(128, Math.round(width * (canvas.height / canvas.width)))
     this.mirror.getRenderTarget().setSize(width, height)
     this.renderMirror()
+    this.mirrorView.copy(this.ctx.camera.matrixWorld)
+    this.mirrorProjection.copy(this.ctx.camera.projectionMatrix)
   }
 }
 

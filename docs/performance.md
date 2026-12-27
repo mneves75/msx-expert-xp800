@@ -1,5 +1,61 @@
 # Startup, transfer and frame pacing
 
+## Depth maps while BASIC runs
+
+The phosphor, screen light, bloom, bokeh colours and grain keep updating. With the
+camera and geometry still, the occlusion and focus radii stay the same. Reusing
+their existing targets saves three full-screen draws for AO and five for focus on
+high quality. Moving the camera bypasses the mesh comparison. The first stationary
+frame takes a fresh snapshot. If a new effect changes depth through a shader, add
+that input to `DepthState` before allowing reuse.
+
+On 2026-12-27, Chrome 159 on Apple M5 Pro (WebGL2, ANGLE Metal) ran the production
+build of `487e8fa` and this change with the internal BASIC prompt, 1920 × 1080 DPR 1,
+tier 0, a 1536 × 1152 CRT and all 264 scene nodes. Each row covers 1,800 live frame
+intervals per build. Typical time is the median of the six round means. The p99
+and counts use all six rounds. The host was under heavy, varying load.
+
+| Camera | Typical ms, before → after | p99 ms | Frames over 16.67 ms |
+| --- | --- | --- | --- |
+| Opening pose | 10.47 → 8.91 | 31.4 → 25.9 | 273 → 168 |
+| Orbit | 11.21 → 11.22 | 38.0 → 33.0 | 359 → 253 |
+
+All six stationary pairs improved. Orbit time was effectively unchanged. These
+measurements include the whole active frame loop with presentation limits off,
+as in `tools/profile.mjs`. To repeat, alternate the two previews in ABBA order
+three times, with only one page rendering. Lock tier 0 and turn off auto-rotation.
+For each visit measure 300 intervals at the opening pose, then 300 with azimuth
+`38 + 12 * sin(frame * 0.025)` degrees. Allow 40 lead-in frames per segment.
+The timed path used solid materials. A subsequent fix invalidates the maps when
+switching to wireframe or X-ray, which can change depth without moving any vertex.
+
+<details>
+<summary>Round means in milliseconds, in execution order</summary>
+
+| Build | Opening pose | Orbit |
+| --- | ---: | ---: |
+| Base | 14.193 | 17.967 |
+| Candidate | 9.228 | 10.796 |
+| Candidate | 8.783 | 11.877 |
+| Base | 12.452 | 10.879 |
+| Base | 10.117 | 9.682 |
+| Candidate | 7.948 | 11.479 |
+| Candidate | 7.834 | 9.617 |
+| Base | 9.538 | 11.243 |
+| Base | 9.669 | 12.240 |
+| Candidate | 9.039 | 10.961 |
+| Candidate | 9.286 | 12.907 |
+| Base | 10.827 | 11.169 |
+
+</details>
+
+Two focus maps now store only the two half-float radii. WebGL at 1280 × 720
+allocated seven full-size RGBA16F and two RG16F targets in place of nine RGBA16F.
+At 1080p that saves 15.82 MiB of texture payload, before driver overhead.
+With fixed simulation time, opening, CRT, typed input and keyboard captures matched
+byte for byte at both 1920 × 1080 and 780 × 1688. Checks I40 and I41 exercise
+reflection settling, cache invalidation and pixel equality in the built app.
+
 ## Desk reflections in 0.8.3
 
 The [Afterlight lighting study](https://developers.openai.com/pt-BR/blog/building-afterlight-with-astra)

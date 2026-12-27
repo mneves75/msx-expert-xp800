@@ -298,7 +298,7 @@ class Interactions implements SceneModule {
   private highlighted: PickHit | null = null
   /**
    * Quadros que ainda precisam ser apresentados por causa de uma mutação one-shot
-   * (hover trocou de alvo, wireframe/X-ray, seletor de voltagem): estados que mudam
+   * (hover trocou de alvo, seletor de voltagem): estados que mudam
    * pixels sem deixar nenhuma mola ativa para o `update()` reportar.
    */
   private wakeFrames = 0
@@ -1237,7 +1237,9 @@ class Interactions implements SceneModule {
       Object.assign(material, this.xrayOn ? xray : solid)
       if ('wireframe' in material) material.wireframe = this.wireframeOn
     }
-    this.markVisualDirty(true)
+    // Both modes change depth coverage without changing a vertex or a transform.
+    this.ctx.renderer.shadowMap.needsUpdate = true
+    this.ctx.engine.requestRender(2)
     this.publish()
   }
 
