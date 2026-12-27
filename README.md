@@ -28,6 +28,8 @@ Inspired by [ps1-pi.vercel.app](https://ps1-pi.vercel.app/); built from scratch.
   black cartridge; its bytes remain in browser memory and are never uploaded.
 - **CRT simulation:** curved glass, phosphor mask, scanlines, persistence, composite
   artifacts, halation, studio reflections, warm-up, shutdown decay, and emitted light.
+- **Graphite desk:** the reflection softens with distance from each object and the roughness
+  of the surface. Lift a cartridge and its contact shadow and reflection change together.
 - **Measured interaction and rendering:** press individual 3D keys, use the physical
   keyboard, steer with the joystick, insert cartridges, and inspect wireframe or X-ray
   views. The settled scene renders on demand, active presentation is capped near 60 Hz,

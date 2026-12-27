@@ -17,8 +17,8 @@
  * O reflexo é planar de verdade (câmera espelhada renderizando num alvo próprio, o
  * `Reflector` do three), não um truque de espaço de tela: um SSR perderia justamente o
  * que interessa, a parte do objeto que fica fora do quadro. O desfoque por distância sai
- * da cadeia de mipmaps do alvo — fisicamente motivado, porque num plano espelhado a
- * distância até a base do objeto é proporcional à altura do ponto refletido.
+ * da cadeia de mipmaps do alvo. A distância ao apoio mais próximo aproxima o caminho
+ * do reflexo sem precisar de uma textura de profundidade para o espelho.
  *
  * O desvanecimento radial é feito no fragmento, misturando a cor final com a cor do
  * vazio *antes* do tone mapping. Assim o disco não tem borda: ele simplesmente deixa
@@ -102,16 +102,16 @@ float deskNoise( vec2 p ) {
  * procura é o núcleo escuro nos últimos milímetros antes do contato, onde nenhuma luz
  * ambiente consegue entrar. Sem ele tudo levita, por melhor que seja o resto.
  */
-float deskContact( vec2 p ) {
-  float occlusion = 0.0;
+float deskContactDistance( vec2 p ) {
+  // A um metro a sombra já sumiu e o reflexo chegou ao último nível de desfoque.
+  float nearestSq = 1.0;
   for ( int i = 0; i < uContactCount; i ++ ) {
     vec2 turn = uContactTurn[ i ];
     vec2 q = vec2( turn.x * p.x - turn.y * p.y, turn.y * p.x + turn.x * p.y );
-    vec2 d = abs( q - uContactRect[ i ].xy ) - uContactRect[ i ].zw;
-    // A mesa cai a 22 % do valor iluminado no contato e volta a 96 % em 33 mm.
-    occlusion = max( occlusion, 0.78 * exp( -length( max( d, vec2( 0.0 ) ) ) / 0.011 ) );
+    vec2 d = max( abs( q - uContactRect[ i ].xy ) - uContactRect[ i ].zw, vec2( 0.0 ) );
+    nearestSq = min( nearestSq, dot( d, d ) );
   }
-  return occlusion;
+  return sqrt( nearestSq );
 }
 `
 
@@ -122,6 +122,9 @@ float deskContact( vec2 p ) {
  * xadrez no rasante — este é o motivo de ela ser analítica aqui.
  */
 const ROUGHNESS_BODY = /* glsl */ `
+// RGB guarda a normal tangente. O alfa guarda a rugosidade do mesmo grão.
+vec4 deskGrain = texture2D( normalMap, vNormalMapUv );
+roughnessFactor *= deskGrain.a;
 float deskMottle =
   deskNoise( vDeskWorld.xz * 1.7 ) * 0.62 +
   deskNoise( vDeskWorld.xz * 4.1 ) * 0.38 - 0.5;
@@ -148,7 +151,9 @@ normal = normalize( mix( normal, nonPerturbedNormal, deskFlatten ) );
  */
 const FRAGMENT_BODY = /* glsl */ `
 float deskRadius = length( vDeskWorld.xz );
-float deskOcclusion = deskContact( vDeskWorld.xz );
+// A mesa cai a 22 % do valor iluminado no contato e volta a 96 % em 33 mm.
+float deskDistance = deskContactDistance( vDeskWorld.xz ) / 0.011;
+float deskOcclusion = 0.78 * exp( -deskDistance );
 outgoingLight *= ( 1.0 - deskOcclusion );
 
 if ( uDeskReflectStrength > 0.0 && vDeskReflect.w > 0.0 ) {
@@ -156,11 +161,11 @@ if ( uDeskReflectStrength > 0.0 && vDeskReflect.w > 0.0 ) {
   // Com 0.012 (quase 23 px) o reflexo claro do teclado se espalhava em fiapos de 1–2 px ao
   // longo de toda a linha de contato, uma "franja de pelo".
   vec2 deskUv = vDeskReflect.xy / vDeskReflect.w
-    + ( texture2D( normalMap, vNormalMapUv ).xy - 0.5 ) * 0.0016;
+    + ( deskGrain.xy - 0.5 ) * 0.0016;
 
-  // Longe da base do objeto = ponto refletido mais alto = caminho óptico maior. O último mip
-  // usado fica abaixo do topo da cadeia, que levaria o fundo inteiro junto.
-  float deskLod = clamp( ( deskRadius - 0.05 ) * 11.0, 0.0, 6.0 );
+  // A mancha cresce com a distância ao apoio e a rugosidade local. Cada mip dobra
+  // a largura do filtro. O teto evita misturar o fundo inteiro no reflexo.
+  float deskLod = min( log2( 1.0 + deskDistance * roughnessFactor ), 6.0 );
   vec3 deskMirror = textureLod( uDeskReflectMap, clamp( deskUv, vec2( 0.0 ), vec2( 1.0 ) ), deskLod ).rgb;
 
   // Fresnel com a normal geométrica (não a perturbada): mantém o reflexo estável.
@@ -189,7 +194,7 @@ outgoingLight = mix( msxVoidRadiance( vDeskWorld - cameraPosition ), outgoingLig
  * plano visto em ângulo rasante ela repete e o chão vira xadrez. Ruído de alta frequência não
  * tem "desenho" para o olho reconhecer.
  */
-async function grainMaps(anisotropy: number): Promise<{ normalMap: THREE.DataTexture; roughnessMap: THREE.DataTexture }> {
+async function grainMap(anisotropy: number): Promise<THREE.DataTexture> {
   // Semente fixa: a mesa é idêntica em toda máquina e em todo reload.
   let state = 0x5c9d
   const random = (): number => {
@@ -204,8 +209,7 @@ async function grainMaps(anisotropy: number): Promise<{ normalMap: THREE.DataTex
   const wrap = GRAIN_SIZE - 1
   const at = (x: number, y: number): number => height[(y & wrap) * GRAIN_SIZE + (x & wrap)]!
 
-  const normal = new Uint8Array(height.length * 4)
-  const roughness = new Uint8Array(height.length * 4)
+  const grain = new Uint8Array(height.length * 4)
   // Sobel sobre o campo de altura: relevo coerente, um único height field.
   const relief = 5.5
   await eachRow(GRAIN_SIZE, (y) => {
@@ -220,22 +224,18 @@ async function grainMaps(anisotropy: number): Promise<{ normalMap: THREE.DataTex
       const ny = -dy * relief
       const inv = 1 / Math.hypot(nx, ny, 1)
       const i = (y * GRAIN_SIZE + x) * 4
-      normal[i] = Math.round((nx * inv * 0.5 + 0.5) * 255)
-      normal[i + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255)
-      normal[i + 2] = Math.round((inv * 0.5 + 0.5) * 255)
+      grain[i] = Math.round((nx * inv * 0.5 + 0.5) * 255)
+      grain[i + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255)
+      grain[i + 2] = Math.round((inv * 0.5 + 0.5) * 255)
       // Rugosidade acompanha o micro-relevo: vale polido, crista áspera.
-      roughness[i] = roughness[i + 1] = roughness[i + 2] = Math.round((0.9 + 0.1 * at(x, y)) * 255)
-      normal[i + 3] = roughness[i + 3] = 255
+      grain[i + 3] = Math.round((0.9 + 0.1 * at(x, y)) * 255)
     }
   })
-  const texture = (rgba: Uint8Array): THREE.DataTexture => {
-    const map = dataTexture(rgba, field)
-    map.anisotropy = anisotropy
-    // Sobre o disco inteiro: 6 cm por ladrilho, grão de 1 mm. Com 16 cm ele lia como couro.
-    map.repeat.set(106, 106)
-    return map
-  }
-  return { normalMap: texture(normal), roughnessMap: texture(roughness) }
+  const map = dataTexture(grain, field)
+  map.anisotropy = anisotropy
+  // Sobre o disco inteiro: 6 cm por ladrilho, grão de 1 mm. Com 16 cm ele lia como couro.
+  map.repeat.set(106, 106)
+  return map
 }
 
 // ---------------------------------------------------------------------------
@@ -266,7 +266,9 @@ class StudioDesk implements SceneModule {
 
   async build(ctx: ModuleContext): Promise<THREE.Group> {
     this.ctx = ctx
-    const mirror = new Reflector(new THREE.CircleGeometry(3.2, 128), { clipBias: 0.003 })
+    // O espelho já é filtrado pelos mipmaps e pelo AA da cena. Sem MSAA próprio,
+    // dispensa os dois buffers multiamostra e sua resolução a cada reflexo.
+    const mirror = new Reflector(new THREE.CircleGeometry(3.2, 128), { clipBias: 0.003, multisample: 0 })
     mirror.name = 'mesa-superficie'
     mirror.rotation.x = -Math.PI / 2
     // Um quarto de milímetro abaixo do zero: evita z-fight com a base dos pés.
@@ -301,7 +303,7 @@ class StudioDesk implements SceneModule {
   }
 
   private async createMaterial(): Promise<THREE.MeshPhysicalMaterial> {
-    const { normalMap, roughnessMap } = await grainMaps(Math.min(16, this.ctx.renderer.capabilities.getMaxAnisotropy()))
+    const normalMap = await grainMap(Math.min(16, this.ctx.renderer.capabilities.getMaxAnisotropy()))
     const material = new THREE.MeshPhysicalMaterial({
       name: 'mesa-estudio',
       // Bancada grafite de estúdio. Com um preto de 0,3 % de albedo não havia mesa para receber
@@ -317,7 +319,6 @@ class StudioDesk implements SceneModule {
       normalMap,
       // Acima de ~0.5 o chão começa a "chamar atenção".
       normalScale: new THREE.Vector2(0.16, 0.16),
-      roughnessMap,
       dithering: true,
     })
     material.onBeforeCompile = (shader): void => {
