@@ -1,5 +1,32 @@
 # Startup, transfer and frame pacing
 
+## Desk reflections in 0.8.3
+
+The [Afterlight lighting study](https://developers.openai.com/pt-BR/blog/building-afterlight-with-astra)
+uses surface properties to vary reflections. On the XP-800 the camera already sees a
+planar reflection. What was missing was a local measure for its blur. In 0.8.2, 10 mm in
+front of the console, the shader chose mip level 0.40. The same gap in front of the
+keyboard gave 3.45. At roughness 0.8 both now give 0.79. The nearest footprint is a
+proxy, so an adjacent object can still affect the blur. The shadow uses the same minimum
+distance, with a single exponential after the loop over the six initial footprints.
+
+Measured in Chrome with WebGL2 on 2026-12-27, using the production build.
+
+- The desk used two 1024 × 1024 RGBA8 textures. Its tangent-space normal now occupies RGB
+  and roughness occupies alpha. Reading the four channels in that order before and after
+  gave the same SHA-256 digest, `72379c9d8f4e169cba791bccb60da38786b53f9947165b887183045e40677c34`.
+  The saved array takes 4 MiB. The corresponding mip chain costs about 5.33 MiB including
+  the base level, before driver overhead.
+- At 1920 × 1080 DPR 1 the 1344 × 756 mirror requested two multisampled renderbuffers,
+  RGBA16F and DEPTH_COMPONENT24, each with four samples. With multisampling disabled on
+  the mirror, WebGL recorded neither allocation. The resolved color texture, mipmaps,
+  depth buffer and scene antialiasing remain. Actual resident memory depends on the GPU.
+
+To compare pictures, run `node tools/shoot.mjs --power off --width 1280 --height 720 --pose front,raking,cartridge,keyboard`
+against each preview. Check the rear panel separately as described in AGENTS.md.
+These measurements establish allocation changes. Host contention prevented a reliable
+frame-time comparison.
+
 ## First visits in 0.7.0
 
 A browser and its operating system keep compiled shaders, so the `__msxReady` times in the

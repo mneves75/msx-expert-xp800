@@ -36,6 +36,9 @@ node tools/shoot.mjs --pose hero      # inspect the result before submitting
 
 Run the checks whose trigger matches your change; the complete table is in `AGENTS.md`.
 Visual changes must include reviewed before/after captures from `tools/shoot.mjs`.
+For a version bump, refresh [the verification ledger](tests.json) from the run logs
+and date any historical comparisons. Check that its version matches the package with
+`node -e "require('node:assert/strict').equal(require('./tests.json').version, require('./package.json').version)"`.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) with
 `feat|fix|refactor|build|ci|chore|docs|style|perf|test`. The setup command enables the

@@ -243,6 +243,11 @@ A photographic set, not a lit room: one graphite table under a seamless backdrop
 - **Desk** — graphite studio table, `#2B2927`, under a dark gray seamless that is lighter near
   the horizon. *(Until 2026-12-24 both were almost black: with no surface to receive light, the
   machine floated and its shadows were black cut-outs.)*
+- **Desk reflections** — keep a soft image close to each support, as under the sockets in
+  `reference/raw/Gradiente_expert_XP-800_back.jpg`. Broaden it with local roughness and
+  distance from the nearest footprint. In units of the 11 mm contact falloff, use
+  `min(log2(1 + distance × roughness), 6)` for the mip level. This approximates the reflected
+  path and avoids a second depth texture. Only the fade into the backdrop is radial.
 - **Contact shadows** — high-quality soft shadows, plus screen-space AO in the seams,
   vents, and under the shell overhang. The desk's analytic contact term follows the footprint
   of each object in that object's own axes. Cables are left out: their bounding boxes are

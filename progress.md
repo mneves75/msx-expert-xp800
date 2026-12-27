@@ -1,4 +1,13 @@
-# XP-800 field notes · 2026-12-24
+# XP-800 field notes · 2026-12-27
+
+## Desk reflections · v0.8.3
+
+- The nearest support now sets both the shadow and the reflection blur. The four channels of the packed grain map matched the two original maps. [Allocation measurements](docs/performance.md#desk-reflections-in-083) and [verification ledger](tests.json).
+- The reflection beneath the rear sockets remains fainter than in the photograph. The desk and lighting keep their calibrated values. An oblique reflection can pick up blur from a neighboring support.
+
+## Pinch and BASIC · v0.8.2
+
+- A second finger gives the gesture to the camera even over a key. BASIC draws at the tube's cadence while key handling continues on every tick.
 
 ## Review of everything since 0.6.0 · v0.8.1
 

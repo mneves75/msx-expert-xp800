@@ -176,6 +176,9 @@ Preserve these contracts, and measure active frame cost separately from idle wor
 After capturing, open the PNGs beside `reference/raw/`; an unseen change is not done. If
 a visual defect resists a material fix, A/B `window.__msx.postFX.passes` first. The
 project's costliest visual detour was chasing a bloom artifact through materials.
+For desk changes, compare `front`, `raking`, `cartridge` and `keyboard` with the power off.
+Use `--pose back-flat --hide monitor-crt,teclado,joystick --fov 16` to check the reflection
+under the sockets against `Gradiente_expert_XP-800_back.jpg`.
 
 ## Performance targets
 
