@@ -6,6 +6,17 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.8.4] — 2026-12-27
+
+### Fixed
+
+- Let the desk reflection catch up to the final camera position before the scene goes to sleep.
+
+### Changed
+
+- Reuse ambient occlusion and focus maps while the CRT picture changes and the camera and parts stay still. Moving a key, changing the view or switching display modes refreshes the maps.
+- Store only the two focus radii in each map, saving 15.82 MiB of texture data at 1080p.
+
 ## [0.8.3] — 2026-12-27
 
 ### Fixed
@@ -427,7 +438,8 @@ First public release.
 - Cloudflare response headers enforce CSP, HSTS, `nosniff`, frame denial, and immutable caching for hashed assets; CI actions are commit-pinned.
 - Reference photographs without redistribution licenses are excluded from the repository and fetched only for local comparison.
 
-[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.0-beta1...v0.8.1

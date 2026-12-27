@@ -1,7 +1,14 @@
 {
-  "version": "0.8.3",
+  "version": "0.8.4",
   "date": "2026-12-27",
-  "measured": "First visit, size, live and quick taps compare 0.6.0 with 0.7.0. The checks and desk measurements are of 0.8.3.",
+  "measured": "First visit, size, live and quick taps compare 0.6.0 with 0.7.0. Desk measurements are of 0.8.3. The renderer comparison and browser checks are for 0.8.4.",
+  "depthMaps": {
+    "unit": "0.8.3 then candidate, Chrome 159 at 1920x1080 DPR 1, tier 0, six alternating pairs under heavy load. See docs/performance.md.",
+    "stationaryBasicMedianRoundMs": [10.47, 8.91],
+    "stationaryBasicP99Ms": [31.4, 25.9],
+    "orbitMedianRoundMs": [11.21, 11.22],
+    "identicalCaptures": 8
+  },
   "desk": {
     "unit": "0.8.2 then 0.8.3, Chrome with WebGL2",
     "grainMaps1024RGBA8": [2, 1],
@@ -67,15 +74,15 @@
   "checks": [
     { "command": "pnpm audit --audit-level moderate", "result": "pass", "vulnerabilities": 0 },
     { "command": "pnpm test:release", "result": "pass", "passed": 126 },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 47, "models": 6, "guards": 9, "keys": 89, "routeSteps": 12000, "textures": 7 },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 49, "gameProbe": 11 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 49, "models": 6, "guards": 9, "keys": 89, "routeSteps": 12000, "textures": 7 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 51, "gameProbe": 11 },
     { "command": "node tools/shoot.mjs --power off --width 1280 --height 720 --pose front,raking,cartridge,keyboard", "result": "pass", "poses": 4 },
     { "command": "node tools/shoot.mjs --power off --pose back-flat --hide monitor-crt,teclado,joystick --fov 16", "result": "pass", "poses": 1 },
     { "command": "scripts/release.sh and the live checks", "result": "in the release tags and the GitHub releases" }
   ],
   "limits": [
     "Half the source was not reached: 36% fewer lines than 0.3.0, the version live when that goal was set, and 41% fewer than 0.6.0.",
-    "The 0.8.3 browser checks used Chrome, including mobile emulation. No physical device, Safari, Firefox or blind photographic comparison for this version.",
+    "The 0.8.4 browser checks used Chrome, including mobile emulation. No physical device, Safari, Firefox or blind photographic comparison for this version.",
     "The formal models run locally and in the release gates, not in CI."
   ]
 }
