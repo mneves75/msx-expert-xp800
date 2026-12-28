@@ -6,6 +6,8 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-28
+
 ### Added
 
 - Show the powered-off replica while the 3D scene loads. Visitors can select **Ligar o Expert ao iniciar** to start BASIC as soon as the first live frame appears.
@@ -449,7 +451,8 @@ First public release.
 - Cloudflare response headers enforce CSP, HSTS, `nosniff`, frame denial, and immutable caching for hashed assets; CI actions are commit-pinned.
 - Reference photographs without redistribution licenses are excluded from the repository and fetched only for local comparison.
 
-[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/mneves75/msx-expert-xp800/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.4...v0.9.0
 [0.8.4]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/mneves75/msx-expert-xp800/compare/v0.8.1...v0.8.2
