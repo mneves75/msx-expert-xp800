@@ -37,12 +37,18 @@ in scene readiness has no isolated cause. The cold p95 was essentially unchanged
 
 First-party transfer including requests rose from 214,952 to 264,237 bytes on
 desktop in this run, before the software-only change below. The full distribution
-including both images and the lazy emulator chunk totals 325,412 bytes when
-compressed file by file with gzip.
-On the final CSS, eight fresh navigations in the installed Chrome across both
-widths and paths took at most 262 ms to load and 500 ms to paint the image.
-The final interface run in bundled Chromium measured at most 125 ms and
-116 ms, respectively, across the same eight navigations.
+includes both images and the lazy emulator chunk. Compressed file by file with
+gzip, it measured 325,412 bytes before commit and 325,407 at `5b6cf2b`. The
+build stamps the revision and dirty status into the HTML.
+
+Each check below used eight fresh navigations across both widths and paths.
+
+| Browser and build | Maximum load | Maximum replica paint |
+| --- | ---: | ---: |
+| Installed Chrome, final CSS before commit | 262 ms | 500 ms |
+| Bundled Chromium, offline interface job | 125 ms | 116 ms |
+| Installed Chrome, clean `5b6cf2b` | 209 ms | 204 ms |
+
 The one-second result covers this local page. Full 3D, remote connections,
 physical phones and first-time driver compilation remain separate questions.
 

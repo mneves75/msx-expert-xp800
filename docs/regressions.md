@@ -100,6 +100,10 @@ archives and missing signatures, key travel, a 1/15 s time clamp, spurious
 restoration, fixed-rate afterglow, SMAA failure in the second profile, CRT
 endpoints and five cartridge transitions.
 
+Two focused replays separated those rules. Removing the sleeping room
+again failed the live-cartridge assertion. Opening the bridge twice failed
+the download count. The unmodified pipeline passed all 12,000 steps.
+
 An offline run against the production build also changed the page temporarily
 between probes. The twelve checks below failed and the other 46 passed.
 The browser reported no unexpected console errors.
@@ -113,6 +117,7 @@ The browser reported no unexpected console errors.
 
 These are 12 failed assertions in one combined trial. Some share a cause.
 For example, the disabled backdrop fails both the immediate hit and dismissal.
+The unmodified offline Chrome run at `5b6cf2b` passed all 58 assertions.
 
 Holding four intermediate plastic fields in a cache kept 16 MiB reachable
 without changing any of the eight hashes. The original check passed. The
