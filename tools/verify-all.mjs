@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createServer, preview } from 'vite'
 import { launchBrowser } from './browser.mjs'
@@ -76,6 +77,17 @@ try {
   if (group) env.MSX_CI_GROUP = group
   else delete env.MSX_CI_GROUP
   console.log(`Owned verification server: ${url} (${online ? 'CDN required' : 'CDN blocked'})`)
+  if (!online && group !== 'machine') {
+    const pages = readdirSync('dist', { recursive: true })
+      .filter(path => path.endsWith('.html'))
+      .map(path => '/' + path.replaceAll('\\', '/').replace(/(^|\/)index\.html$/, '$1'))
+    if (!pages.includes('/')) throw new Error('Missing built home page')
+    pages.push('/nao-existe-spa-fallback')
+    for (const [width, height] of [['1440', '900'], ['390', '844']]) {
+      await run(process.execPath, ['tools/bench-load.mjs', '--check-page', '--no-scene', '--runs', '2',
+        '--paths', pages.join(','), '--width', width, '--height', height, '--label', `page-${width}`], env)
+    }
+  }
   for (const tool of ['verify-interactions2.mjs', ...(online ? ['probe-game.mjs'] : [])]) {
     await run(process.execPath, [`tools/${tool}`], env)
   }

@@ -24,7 +24,6 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
     try {
       for (let history = 0; history < 400; history++) {
         const slots = new Map()
-        const roms = new Map()
         const said = []
         const log = []
         let power = false
@@ -46,6 +45,9 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
         }
         const renderer = { domElement: { width: 1152 }, setRenderTarget() {}, render() {} }
         const screen = new ScreenPipeline(renderer, (message) => said.push(message))
+        // Keep our own copy of the user's choice. Reading the pipeline's map
+        // after each step would also accept a stale cartridge.
+        const roms = new Map(screen.roms)
         let boots = 0
         const { internal } = screen
         const { boot } = internal
@@ -67,7 +69,9 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
           },
           file() {
             const before = boots
-            screen.setLocalRom(new Uint8Array(1))
+            const file = new Uint8Array(1)
+            roms.set('preto-generico', file)
+            screen.setLocalRom(file)
             if (boots !== before) throw new Error('choosing a file restarted BASIC')
           },
           reset() { screen.reset() },
@@ -123,11 +127,10 @@ export async function verifyRoutes(page, pipeline = '/src/emulator/index.ts') {
 
           const { phase } = screen.route
           const live = wanted && machine !== null && failures === 0
-          for (const [slot, id] of slots) roms.set(slot, screen.roms.get(id))
           const rules = {
             'WebMSX runs exactly while there is something to run': (phase === 'live') === live && (screen.kind === 'webmsx') === live,
             'it sleeps otherwise': machine === null || failures > 0 || machine.awake === live,
-            'it holds what the slots hold': !live || ['A', 'B'].every((slot) => machine.seated.get(slot) === (slots.has(slot) ? roms.get(slot) : undefined)),
+            'it holds what the slots hold': !live || ['A', 'B'].every((slot) => machine.seated.get(slot) === roms.get(slots.get(slot))),
             'one screen runs while the machine is on, and none while it is off': (internal.mode !== 'off') === (power && !live),
             'it is downloaded once, when first needed': downloads === Number(everWanted),
             'each failure is told once': said.length === failures,

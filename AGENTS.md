@@ -39,7 +39,9 @@ Each boundary protects a deliberate decision; violating one is not cleanup.
 
 2. **Everything is procedural** — every mesh and every texture is generated in code; no
    downloaded models, texture packs, or HDRIs. Budget < 3 MB gzipped excluding the
-   hotlinked emulator. This is why the site loads instantly, and it is load-bearing.
+   hotlinked emulator. The two opening WebPs are captures of this procedural scene.
+   Regenerate them from a full-quality local preview with `node tools/capture-opening.mjs`
+   when the opening poses or appearance change. Inspect both orientations.
 
 3. **The spec is the source of truth, and photographs outrank the spec.** `docs/SPEC.md`
    holds every dimension, hex value, and material target — do not invent values it lacks.
@@ -116,7 +118,9 @@ If the bundled Playwright headless shell is unusable on a host, `MSX_BROWSER_CHA
 runs every tool on installed Chrome. CI's bundled build remains the authoritative gate.
 
 CI divides the SwiftShader checks into machine and interface jobs. Run
-`MSX_SOFTWARE_RENDERER=1 pnpm verify:all` locally for the complete suite.
+`MSX_SOFTWARE_RENDERER=1 pnpm verify:all` locally for the combined suite.
+The machine job also checks starting with power selected. Reproduce that path
+with `MSX_SOFTWARE_RENDERER=1 pnpm verify:all --ci-group=machine`.
 The interaction checks drive the production build, so they also prove the build-time
 shader and table transforms. They retain both CSS viewports and the real rendering
 pipeline, but cap the drawing-buffer DPR at 0.1, render the desk mirror only in the
@@ -151,7 +155,7 @@ Source inspection cannot judge this project. Use the tool whose trigger matches:
 | You changed / suspect… | Run | It tells you |
 |---|---|---|
 | HUD sizing, notices or focus | `node tools/layout-audit.mjs` against preview | Cache-disabled shifts and control movement at three widths |
-| Transfer size or startup | `node tools/bench-load.mjs --paths / --runs 5` against preview | Cold HTTP bytes in both directions, document and scene timings. The shader cache stays warm, as on a repeat visit: add `--cold-shaders` for a first one. Add `--game --width 390 --height 844` for WebMSX |
+| Transfer size or startup | `node tools/bench-load.mjs --check-page --runs 5` against preview | Cold HTTP bytes, load, painted replica and interactive scene. Every load and opening view must take under 1 s locally. Use `--cold-shaders` to approximate a first visit and `--game --width 390 --height 844` for WebMSX |
 | Anything visible | `node tools/shoot.mjs` (15 poses; `--pose x,y` for a subset) | Renders + a lit-subject gate that fails the batch if the CRT is dark when it shouldn't be |
 | Interaction logic, power, cartridges, HUD state | `node tools/verify-interactions2.mjs` | Live behavioral checks (online mode requires actual WebMSX promotion) |
 | The panel, file picker, sound or gestures on a phone | Mobile Safari in the iOS Simulator, which reaches `127.0.0.1` itself | What Chrome's touch emulation hides: iOS scrolls only a box that takes touches itself, greys out files of unknown types and starts sound only during a gesture |
@@ -184,7 +188,7 @@ under the sockets against `Gradiente_expert_XP-800_back.jpg`.
 
 Targets: 60 fps at 1440p on Apple silicon and 1080p on mid-range hardware; fewer than 150
 scene draw calls, 900k triangles, and 256 MB texture memory. Active presentation is capped
-near 60 Hz, the physical drawing buffer at 2560×1440, and the CRT target at 1536×1152.
+near 60 Hz, the drawing-buffer area at 3,686,400 pixels and the CRT target at 1536×1152.
 Keep keycaps instanced. These targets guide design but are not yet CI-enforced.
 
 ## Releases

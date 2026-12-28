@@ -1,4 +1,9 @@
-# Performance Spec — Depth-Only AO and Real Pass Toggles
+# Historical performance spec — depth-only AO and pass toggles
+
+This is the 0.2.0 design and its measurements. The original interfaces and gates
+below describe that experiment. Today's implementation uses direct Three.js passes
+and `postFX.passes.ao.enabled`. See [the rendering spec](SPEC.md#7-post-processing-chain),
+[measurements](performance.md) and [current checks](../AGENTS.md).
 
 Addendum (2026-08-10, v0.2.0-beta5): boot-time shader-compile latency on iOS Safari is
 addressed separately — on coarse pointers the n8ao pass defers its compile past first
@@ -83,7 +88,7 @@ portrait idle cost (17.1 ms/frame from the CRT phosphor sim — real, observed,
 
 ## 3. Phase 1 — replace NormalPass+SSAOEffect with n8ao
 
-For the current renderer, see [the 0.4.0 measurements](performance.md).
+For later revisions see [the measurements by version](performance.md).
 The original design notes below describe the versions used in August.
 
 **Verified facts (2026-08-07):**
@@ -179,7 +184,7 @@ Keep NormalPass + SSAOEffect and build the toggle the harder way:
    `window.__msx.engine.requestRender(2)`; nothing may mark modules active or
    force continuous presentation.
 
-## 7. Verification gates (every change, no exceptions)
+## 7. Verification gates for the 0.2.0 experiment
 
 1. `pnpm verify` (lint + typecheck).
 2. `node tools/profile.mjs --label <change>-desktop-1080` and

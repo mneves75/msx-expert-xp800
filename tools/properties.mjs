@@ -17,6 +17,9 @@ export async function verifyProperties(page) {
     // Four bits represent two physical aliases of each modifier. Visit every
     // possible held set followed by every new held set, including repeats.
     const basic = new ProceduralScreen(new Map())
+    requireState(basic.height === 240 && basic.width === 272 &&
+      basic.height === basic.texture.image.height && basic.width === basic.texture.image.width,
+      'BASIC must send the border to the CRT at full resolution')
     const codes = ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight']
     const setMask = mask => codes.forEach((code, i) => basic.sendKey(code, !!(mask & (1 << i))))
     for (let before = 0; before < 16; before++) {
@@ -84,15 +87,48 @@ export async function verifyProperties(page) {
       seen.clear()
       for (const key of down) seen.add(key)
     }
-    const live = Object.assign(Object.create(WebMsxBridge.prototype), {
-      keys: new Map(),
-      texture: {},
-      sinceSample: -Infinity,
+    // Exercise the real adapter in offline CI. Stand in only for the room
+    // supplied by the external script, including a cartridge it refuses.
+    const inserted = new Map()
+    let gestures = 0
+    const focus = document.activeElement
+    window.wmsx = { Util: {} }
+    window.WMSX = {
+      start() {
+        const host = document.getElementById(this.SCREEN_ELEMENT_ID)
+        const canvas = document.createElement('canvas')
+        canvas.id = 'wmsx-screen-canvas'
+        canvas.width = 544
+        canvas.height = 480
+        canvas.tabIndex = 0
+        host.append(canvas)
+        canvas.focus()
+        host.addEventListener('mousedown', () => gestures++)
+      },
       room: {
+        powerOff() {},
         machine: { powerIsOn: true, cpu: { getBUSCycles: () => frames * 262 * 228 } },
         keyboard: { processMSXKey: (key, isDown) => { if (isDown) down.add(key); else down.delete(key) } },
+        cartridgeSlot: {
+          cartridgeInserted: port => inserted.get(port) ?? null,
+          removeCartridge: port => inserted.delete(port),
+        },
+        fileLoader: {
+          loadFromContent(name, bytes, format, port) { if (bytes.length === 16384) inserted.set(port, bytes) },
+        },
       },
-    })
+    }
+    const live = new WebMsxBridge()
+    requireState(window.WMSX.ALLOW_URL_PARAMETERS === false, 'page URL overrides the emulator settings')
+    requireState(document.activeElement === focus, 'external emulator stole focus')
+    requireState(live.width === 272 && live.height === 240, 'magnified canvas changed the CRT signal')
+    for (const type of ['click', 'keydown', 'touchend']) window.dispatchEvent(new Event(type))
+    requireState(gestures === 3, 'an audio activation gesture never reached the hidden screen')
+    for (const [port, slot] of ['A', 'B'].entries()) {
+      const rom = new Uint8Array(16384)
+      requireState(live.seat(slot, rom) && inserted.get(port) === rom, `wrong port for ${slot}`)
+      requireState(!live.seat(slot, new Uint8Array(17)) && !inserted.has(port), 'refused ROM left its predecessor running')
+    }
     const internal = {
       hasRead: () => true,
       sendKey(code, isDown) { if (isDown) typed.push(matrixKeyFor(code)) },
@@ -148,6 +184,11 @@ export async function verifyProperties(page) {
       }
     } finally {
       input.dispose()
+      live.dispose()
+      window.dispatchEvent(new Event('click'))
+      requireState(gestures === 3 && !document.getElementById(window.WMSX.SCREEN_ELEMENT_ID), 'bridge survived disposal')
+      delete window.WMSX
+      delete window.wmsx
     }
 
     // One real keyboard spring, with only the GPU buffer replaced by a reader.
@@ -222,9 +263,17 @@ export async function verifyProperties(page) {
         requireState(near(swung, 3, 1e-9), `${hz} fps cable ${swung}`)
         requireState(near(controls.localWarmth, 1 - Math.exp(-3 / 1.5), 1e-9), `${hz} fps lamp ${controls.localWarmth}`)
 
+        const rocker = { rotation: { x: 0.16 } }
+        const shadowMap = { needsUpdate: false }
+        monitor.chin = { rocker, led: {}, ledLight: {} }
+        monitor.renderer = { shadowMap, toneMappingExposure: 0.72 }
         monitor.setPower(true)
         run(3, dt => monitor.update(dt))
         requireState(near(monitor.power.warmth, 1 - Math.exp(-3 / 1.45), 1e-9), `${hz} fps tube ${monitor.power.warmth}`)
+        requireState(shadowMap.needsUpdate && rocker.rotation.x === -0.16, 'stale shadow during CRT switch travel')
+        shadowMap.needsUpdate = false
+        monitor.update(1 / hz)
+        requireState(!shadowMap.needsUpdate, 'settled CRT switch still invalidates shadows')
 
         rig.jumpTo({ azimuth: 0, elevation: 20, distance: 1, target: [0, 0, 0] })
         rig.goalAzimuth = 1
@@ -290,11 +339,94 @@ export async function verifyProperties(page) {
         for (let frame = 0; frame < frames; frame++) { clock += ms; engine.tick() }
         requireState(near(simulated, expected, 1e-6), `${frames} frames of ${ms} ms simulated ${simulated} s`)
       }
+      engine.onContextRestored()
+      requireState(engine.lifecycle === 'ready', 'spurious restore restarted a healthy engine')
+      let losses = 0
+      engine.onRenderInterrupted(() => losses++)
+      engine.onContextLost()
+      engine.onContextLost()
+      requireState(losses === 1 && engine.lifecycle === 'context-lost', 'lost context announced twice')
+      const paused = simulated
+      clock += 100
+      engine.tick()
+      requireState(simulated === paused, 'scene advanced during context loss')
+      engine.onContextRestored()
+      requireState(engine.lifecycle === 'running-warming', 'restored before a new frame')
+
+      const { PostFX } = await import('/src/core/PostFX.ts')
+      const fx = new PostFX(engine.renderer, engine.scene, engine.camera)
+      fx.setSize(16, 9)
+      const original = fx.passes.antialias
+      const { debug } = engine.renderer
+      const handler = debug.onShaderError
+      original.render = () => debug.onShaderError()
+      fx.primeEffects()
+      const fallback = fx.passes.antialias
+      fx.setQuality('low')
+      requireState(fallback !== original && fx.passes.antialias === fallback && debug.onShaderError === handler,
+        'SMAA shader rejection must select the fallback in both profiles and restore the error handler')
     } finally {
       engine.dispose()
       host.remove()
       delete performance.now
       window.requestAnimationFrame = nextFrame
+    }
+
+    // A busy browser may never be idle. Change profiles mid-link and
+    // resolve each promise separately so a premature draw is observable.
+    const { deferAmbientOcclusion } = await import('/src/core/warmup.ts')
+    const idle = window.requestIdleCallback
+    try {
+      let schedule
+      window.requestIdleCallback = (run, options) => { schedule = { run, timeout: options?.timeout } }
+      const quality = { tier: 0 }
+      const links = []
+      const effects = {
+        passes: { ao: { enabled: false } },
+        linkEffects() {
+          requireState(this.passes.ao.enabled, 'AO absent from the link request')
+          const link = Promise.withResolvers()
+          links.push(link)
+          return link.promise
+        },
+      }
+      let renders = 0
+      deferAmbientOcclusion({ requestRender() { renders++ } }, effects, quality)
+      requireState(schedule.timeout > 0 && schedule.timeout <= 1000, 'AO can wait indefinitely for idle')
+      schedule.run()
+      requireState(!effects.passes.ao.enabled, 'high AO enabled before linking')
+      effects.passes.ao = { enabled: false }
+      quality.tier = 1
+      links[0].resolve()
+      await null
+      requireState(links.length === 2 && !effects.passes.ao.enabled && renders === 0, 'low AO used high programs')
+      links[1].resolve()
+      await null
+      requireState(effects.passes.ao.enabled && renders === 1, 'linked AO never displayed')
+    } finally {
+      window.requestIdleCallback = idle
+    }
+
+    // Exercise the unlocked controller with the actual intervals of a 60 Hz
+    // presentation cap. A genuine slowdown must still cause a transition.
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, value: false })
+    try {
+      for (const hz of [75, 80, 85, 90]) {
+        let present
+        const quality = createAdaptiveQuality({
+          setAdaptivePixelRatioCap() {}, onResize() {}, onPresented(fn) { present = fn },
+        }, { setQuality() {}, passes: { ao: {} } })
+        let now = 0
+        for (let frame = 1; frame <= 300; frame++) {
+          now = Math.ceil(frame * hz / 60) * 1000 / hz
+          present(now)
+        }
+        requireState(quality.tier === 0, `quality fell with the cap on a ${hz} Hz display`)
+        for (let frame = 0; frame < 180; frame++) present(now += frame % 2 ? 35 : 16)
+        requireState(quality.tier > 0, 'no response to sustained slow frames')
+      }
+    } finally {
+      delete navigator.webdriver
     }
 
     // A resolution reduction must use the original effective ratio, including

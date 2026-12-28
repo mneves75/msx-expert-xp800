@@ -222,7 +222,7 @@ async function grainMap(anisotropy: number): Promise<THREE.DataTexture> {
         (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1))
       const nx = -dx * relief
       const ny = -dy * relief
-      const inv = 1 / Math.hypot(nx, ny, 1)
+      const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1)
       const i = (y * GRAIN_SIZE + x) * 4
       grain[i] = Math.round((nx * inv * 0.5 + 0.5) * 255)
       grain[i + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255)

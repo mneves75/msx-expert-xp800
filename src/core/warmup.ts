@@ -1,6 +1,7 @@
 import { Texture, type Object3D, type WebGLRenderer } from 'three'
 import { breathe } from './cooperative'
 import type { Engine } from './Engine'
+import type { AdaptiveQualityHandle } from './AdaptiveQuality'
 import type { PostFX } from './PostFX'
 import { readPrograms } from './programs'
 
@@ -9,6 +10,24 @@ const POLL_MS = 4
 const DRIVER_WAIT_MS = 20_000
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Coarse pointers see the scene while the active profile's AO programs link. */
+export function deferAmbientOcclusion(engine: Engine, postFX: PostFX, quality: AdaptiveQualityHandle): void {
+  const enable = async (): Promise<void> => {
+    if (quality.tier >= 2) return
+    const { ao } = postFX.passes
+    ao.enabled = true
+    const linked = postFX.linkEffects()
+    ao.enabled = false
+    await linked
+    // The quality controller can replace the profile while the driver is busy.
+    if (postFX.passes.ao !== ao) return enable()
+    ao.enabled = quality.tier < 2
+    engine.requestRender(2)
+  }
+  if ('requestIdleCallback' in window) window.requestIdleCallback(() => void enable(), { timeout: 1000 })
+  else setTimeout(() => void enable(), 250)
+}
 
 /** Deliberately hidden meshes, such as picking proxies, stay out. */
 function visibleMeshes(root: Object3D): Object3D[] {

@@ -20,8 +20,8 @@ export function yieldToMain(): Promise<void> {
 let sliceStart = 0
 
 /**
- * Cede o main thread se a fatia atual já gastou o orçamento. Todo trabalho pesado de CPU chama
- * isto a cada lote, e nenhuma tarefa do boot dura o bastante para contar como "long task".
+ * Cede a thread principal entre lotes quando a fatia já gastou seu orçamento.
+ * Uma operação indivisível, como o envio de uma textura, ainda pode ultrapassá-lo.
  */
 export async function breathe(): Promise<void> {
   if (performance.now() - sliceStart < SLICE_BUDGET_MS) return

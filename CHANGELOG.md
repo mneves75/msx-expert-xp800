@@ -6,6 +6,17 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+### Added
+
+- Show the powered-off replica while the 3D scene loads. Visitors can select **Ligar o Expert ao iniciar** to start BASIC as soon as the first live frame appears.
+- Check the load event and the first painted replica on both desktop and phone layouts in CI. Keep reporting WebGL readiness separately.
+- Exercise late cartridge reads, keyboard focus and modifiers, emulator gestures, adaptive quality, graphics recovery, contact shadows and retained texture memory in offline checks.
+
+### Changed
+
+- Prime the complete scene in one pass on software renderers to avoid a separate driver wait per model. Hardware still primes each module as it becomes available.
+- Reuse horizontal noise samples across scanlines and fill the procedural grids directly. The desk, cartridge paper and plastic surfaces keep their original texture bytes.
+
 ## [0.8.4] — 2026-12-27
 
 ### Fixed

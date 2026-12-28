@@ -1,5 +1,83 @@
 # Startup, transfer and frame pacing
 
+## Opening view
+
+The HTML contains a native power checkbox and one responsive image. The browser
+selects a 47,862-byte landscape view or a 44,676-byte portrait view. Both come
+from the same powered-off scene as the first frame. To refresh them, run
+`node tools/capture-opening.mjs` against a local production preview and rebuild.
+Check both transitions at the normal drawing-buffer resolution.
+
+The offline interface job discovers the built HTML entries and adds a missing
+path to exercise the SPA fallback. At 1440 × 900 and 390 × 844, two new browser
+contexts per URL must each load the document and paint the replica in under
+1,000 ms. Element Timing must report the image in the requested orientation
+covering at least half the viewport. A status message, a successful HTTP
+response or an image URL that returns HTML cannot satisfy this check.
+
+Local production preview, Chrome 159 on Apple M5 Pro, Metal, DPR 1, 2026-12-28.
+Values are median / p95 milliseconds with a cold HTTP cache. The 3D column
+waits for `__msxReady` and a healthy renderer. The baseline used a text-only veil.
+
+| Build and viewport | Shaders | Runs | Load | Replica paint | Interactive 3D |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.8.4, 1440 × 900 | warm | 5 | 117 / 141 | — | 2,671 / 2,750 |
+| Local candidate, 1440 × 900 | warm | 5 | 98 / 119 | 72 / 156 | 2,365 / 2,395 |
+| 0.8.4, 1440 × 900 | cold | 3 | 137 / 154 | — | 5,383 / 5,435 |
+| Local candidate, 1440 × 900 | cold | 3 | 106 / 173 | 68 / 152 | 5,328 / 5,435 |
+| Local candidate, 390 × 844 | warm | 3 | 109 / 206 | 76 / 192 | 2,269 / 2,367 |
+
+For both desktop builds, run `node tools/bench-load.mjs --paths / --runs 5`
+against a local preview. Use `--runs 3 --cold-shaders` for the second series.
+Both discard one warm-up. The 390 × 844 series used `--check-page --runs 3
+--width 390 --height 844` before the final CSS alignment adjustment and includes
+the first navigation. Host load varied between batches (42–63 for the baseline,
+287–340 for the final desktop build on 18 logical CPUs). The observed difference
+in scene readiness has no isolated cause. The cold p95 was essentially unchanged.
+
+First-party transfer including requests rose from 214,952 to 264,237 bytes on
+desktop in this run, before the software-only change below. The full distribution
+including both images and the lazy emulator chunk totals 325,412 bytes when
+compressed file by file with gzip.
+On the final CSS, eight fresh navigations in the installed Chrome across both
+widths and paths took at most 262 ms to load and 500 ms to paint the image.
+The final interface run in bundled Chromium measured at most 125 ms and
+116 ms, respectively, across the same eight navigations.
+The one-second result covers this local page. Full 3D, remote connections,
+physical phones and first-time driver compilation remain separate questions.
+
+In a separate same-browser trial, eight alternating pairs ran the old and new
+procedural code. Median generation times fell from 53 to 30.5 ms for the desk,
+65.5 to 44.5 ms for two sets of cartridge maps and 410 to 341.5 ms for the
+plastic maps. All nine output buffers matched byte for byte by SHA-256. The
+horizontal interpolation cache keeps double precision until the Float32 write.
+These stage measurements cannot be added to predict what a visitor saves.
+
+Five paired captures at 1280 × 720, DPR 1, power off, kept the same camera
+and renderer settings. Mean absolute RGB differences were 0.30–0.41 on a scale
+of 255 across `hero`, `front`, `raking`, `cartridge` and `keyboard`. The pictures
+include time-dependent grain. They differ at individual pixels, so the exact
+buffer comparison above applies only to the generated maps. In the separate
+`back-flat` view, the reflection below the sockets remains dimmer than in
+the rear photograph. The comparison does not resolve that calibration gap.
+
+### Software renderer
+
+An instrumented startup on the same Mac with bundled Chromium and SwiftShader
+at 1600 × 900 reached the end of module construction in 32.7 s. It took 145.4 s
+to signal readiness, beyond the two-minute test deadline. Five successive waits
+for the graphics driver each used their 20 s allowance. Priming all meshes
+together brought the number of fences from eight to two, including effects.
+The same diagnostic reached readiness in 68.5 s with that change. Both runs
+used the normal software profile, enabled shadows and the same startup buffer.
+
+This is one diagnostic pair under contention. The numbers describe startup on
+this host, not frame cost or a portable speedup. Hardware still prepares programs
+while the next module builds. I36 checks that boot neither misses a required
+program nor links an unused one. I41 also reads the frame after restoring
+the camera and normal materials. This verifies a nonempty result and lets
+the driver finish the wireframe and X-ray draws before the phone resize.
+
 ## Depth maps while BASIC runs
 
 The phosphor, screen light, bloom, bokeh colours and grain keep updating. With the

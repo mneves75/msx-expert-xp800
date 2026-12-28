@@ -53,9 +53,16 @@ interface Field {
 
 export const makeField = (w: number, h = w): Field => ({ w, h, data: new Float32Array(w * h) })
 
+/** Fill in seed order without the per-element mapper calls of TypedArray.from. */
+export function randomGrid(side: number, rng: () => number): Float32Array {
+  const grid = new Float32Array(side * side)
+  for (let i = 0; i < grid.length; i++) grid[i] = rng()
+  return grid
+}
+
 /** Ruído de valor tileável, somado ao campo com amplitude `amp`. */
 export async function addValueNoise({ w, h, data }: Field, freq: number, amp: number, rng: () => number): Promise<void> {
-  const lattice = Float32Array.from({ length: freq * freq }, rng)
+  const lattice = randomGrid(freq, rng)
   const column = new Uint32Array(w)
   const weight = new Float64Array(w)
   for (let x = 0; x < w; x++) {
@@ -63,22 +70,32 @@ export async function addValueNoise({ w, h, data }: Field, freq: number, amp: nu
     column[x] = Math.floor(fx)
     weight[x] = smooth01(fx - column[x]!)
   }
-  await eachRow(h, (y) => {
-    const fy = (y / h) * freq
-    const y0 = Math.floor(fy)
-    const ty = smooth01(fy - y0)
-    const lat0 = y0 * freq
-    const lat1 = ((y0 + 1) % freq) * freq
-    const row = y * w
+  // Adjacent scanlines share the same two interpolated grid rows. Keep them
+  // in double precision until the final write to the field.
+  const top = new Float64Array(w)
+  const bottom = new Float64Array(w)
+  let previous = -1
+  const interpolate = (out: Float64Array, offset: number): void => {
     for (let x = 0; x < w; x++) {
       const x0 = column[x]!
       const x1 = x0 + 1 === freq ? 0 : x0 + 1
-      const tx = weight[x]!
-      const a = lattice[lat0 + x0]!
-      const c = lattice[lat1 + x0]!
-      const top = a + (lattice[lat0 + x1]! - a) * tx
-      const bottom = c + (lattice[lat1 + x1]! - c) * tx
-      data[row + x]! += (top + (bottom - top) * ty) * amp
+      const a = lattice[offset + x0]!
+      out[x] = a + (lattice[offset + x1]! - a) * weight[x]!
+    }
+  }
+  await eachRow(h, (y) => {
+    const fy = (y / h) * freq
+    const y0 = Math.floor(fy)
+    if (previous !== y0) {
+      interpolate(top, y0 * freq)
+      interpolate(bottom, ((y0 + 1) % freq) * freq)
+      previous = y0
+    }
+    const ty = smooth01(fy - y0)
+    const row = y * w
+    for (let x = 0; x < w; x++) {
+      const a = top[x]!
+      data[row + x]! += (a + (bottom[x]! - a) * ty) * amp
     }
   })
 }

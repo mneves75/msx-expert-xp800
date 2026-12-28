@@ -60,6 +60,14 @@ collectErrors(page)
 let blockedCdn = 0
 if (OFFLINE) await page.route(WEBMSX_URL, (route) => { blockedCdn += 1; return route.abort('failed') })
 console.log(`Mode: ${OFFLINE ? 'offline — CDN blocked; fallback required' : 'online — real CDN promotion required'}`)
+// I36 measures the powered-off boot. The machine job also exercises the
+// opt-in path, which loads two CRT programs after the first frame.
+const startPowered = group === 'machine'
+if (startPowered) await page.addInitScript(() => {
+  // Click while the document is ready, before a driver stall can span
+  // the remaining lifetime of this control on a software renderer.
+  document.addEventListener('DOMContentLoaded', () => document.querySelector('#start-powered').click(), { once: true })
+})
 await page.goto(targetUrl(), { waitUntil: 'domcontentloaded' })
 await page.waitForFunction(() => window.__msxReady === true, null, { timeout: READY_TIMEOUT })
 const opening = await page.evaluate(() => window.__msx.engine.camera.position.toArray())
@@ -118,6 +126,13 @@ const check = (id, name, pass, detail = '') => {
   R.push({ id, pass })
   console.log(`${pass ? '✓' : '✗'} ${id} ${name}${detail ? ` — ${detail}` : ''}`)
 }
+
+const boot = await page.evaluate(() => {
+  const veil = document.getElementById('boot')
+  return { power: window.__msx.interactions.getState().power.on, gone: !veil || (veil.hidden && veil.inert) }
+})
+check('I42', 'o primeiro quadro respeita a escolha de ligar durante a montagem',
+  boot.power === startPowered && boot.gone, JSON.stringify(boot))
 
 if (group !== 'machine') {
   // A program that boot links but no frame draws makes the first visit wait for nothing: linking
@@ -196,16 +211,48 @@ if (group !== 'machine') {
     frame()
     cameraRig.resetPose(true)
     const camera = frame()
+    // Complete the queued wireframe, X-ray and camera draws before resizing
+    // the canvas. A draw count alone can pass with an empty final frame.
+    const restored = pixels().some((value, i) => i % 4 !== 3 && value > 0)
     engine.requestRender(2)
-    return { pending, settled, fresh, cached, identical, instance, vertices, hidden, visible, wire, xray, camera,
+    return { pending, settled, fresh, cached, identical, restored, instance, vertices, hidden, visible, wire, xray, camera,
       saved: postFX.passes.depthOfField ? 8 : 4 }
   })
   check('I40', 'o reflexo alcança a última pose antes do repouso', depth.pending && depth.settled, JSON.stringify(depth))
   check('I41', 'mapas de profundidade preservam os pixels e acompanham câmera e instâncias',
-    depth.identical && depth.fresh - depth.cached === depth.saved &&
+    depth.identical && depth.restored && depth.fresh - depth.cached === depth.saved &&
     [depth.instance, depth.vertices, depth.hidden, depth.visible, depth.wire, depth.xray, depth.camera]
       .every((n) => n === depth.fresh),
     JSON.stringify(depth))
+
+  // Sample the actual ink in panel coordinates. Text rasterization varies
+  // across platforms, but no lettering should reach the strip below it.
+  const print = await page.evaluate(() => {
+    const mesh = name => window.__msx.scene.getObjectByName('decal-' + name)
+    const back = mesh('back-panel').material.map.image
+    const mm = back.width / 394
+    const ink = y => back.getContext('2d').getImageData(29.5 * mm, y * mm, 1, 1).data[3]
+    const fascia = mesh('fascia')
+    const strip = mesh('power-strip')
+    const canvas = fascia.material.map.image
+    const top = panel => panel.position.y + panel.geometry.parameters.height / 2
+    const limit = (top(fascia) - top(strip)) / fascia.geometry.parameters.height * canvas.height
+    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+    let end = data.length - 1
+    while (end > 0 && data[end] < 64) end -= 4
+    return { above: ink(56.4), below: ink(69.6), lastRow: Math.floor(end / (4 * canvas.width)), limit }
+  })
+  check('I48', 'anel do volume aberto embaixo e marca acima da faixa POWER',
+    print.above > print.below + 100 && print.lastRow > 0 && print.lastRow < print.limit, JSON.stringify(print))
+
+  const lighting = await page.evaluate(() => {
+    const { scene, engine } = window.__msx
+    const key = scene.getObjectByName('key')
+    return [engine.renderer.toneMappingExposure, ...key.position.toArray(), key.width, key.height,
+      key.intensity, scene.getObjectByName('key-shadow').intensity]
+  })
+  check('I49', 'preserva a exposição e a iluminação calibradas na seção 6 da especificação',
+    lighting.join() === [0.72, -0.15, 0.4, 0.55, 0.8, 0.4, 5, 1].join(), JSON.stringify(lighting))
 }
 
 if (group !== 'interface') {
@@ -641,7 +688,11 @@ const liveContexts = await page.evaluate(() => ({
 check('I32', 'só o contexto WebGL2 da cena continua vivo após o boot', liveContexts.live === 1, JSON.stringify(liveContexts))
 await page.setViewportSize({ width: 390, height: 844 })
 await page.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'closed', null, { timeout: ANIMATION_TIMEOUT })
-await page.click('.hud__sheet-toggle')
+const shielded = await page.locator('.hud__sheet-toggle').evaluate(button => {
+  button.click()
+  return document.elementFromPoint(innerWidth / 2, 150)?.matches('.hud__sheet-backdrop')
+})
+check('I11g', 'o primeiro toque fora do painel já encontra o fundo', shielded)
 await page.waitForFunction(() => {
   const panel = document.querySelector('.hud__console')
   if (!(panel instanceof HTMLElement)) return false
@@ -658,6 +709,8 @@ const mobileSheet = await page.evaluate(() => {
   const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
   return {
     scrollTop: panel.scrollTop,
+    scrollable: getComputedStyle(panel).pointerEvents === 'auto' && getComputedStyle(panel).overflowY === 'auto',
+    fileTypes: panel.querySelector('input[type=file]').accept.split(','),
     closeVisible: rect.bottom > 0 && rect.top < innerHeight,
     closeTargetable: hit === close || close.contains(hit),
   }
@@ -665,11 +718,13 @@ const mobileSheet = await page.evaluate(() => {
 check(
   'I11a',
   'fechar permanece visível após rolar o painel mobile',
-  mobileSheet?.scrollTop > 0 &&
+  mobileSheet?.scrollTop > 0 && mobileSheet.scrollable &&
     mobileSheet.closeVisible === true &&
     mobileSheet.closeTargetable === true,
   JSON.stringify(mobileSheet),
 )
+check('I43', 'o seletor aceita uma ROM sem tipo conhecido pelo sistema',
+  mobileSheet.fileTypes.includes('application/octet-stream'))
 await page.mouse.click(195, 150)
 const backdropResult = await page.evaluate(() => ({
   sheet: document.querySelector('.hud')?.getAttribute('data-sheet'),
@@ -755,6 +810,7 @@ const closedSheetNote = await page.evaluate(async () => {
   const overlapsToggle = box !== undefined && box.left < toggle.right && box.right > toggle.left &&
     box.top < toggle.bottom && box.bottom > toggle.top
   return {
+    top: box?.top,
     announcer: sr === null ? 'ausente' : blockedBy(sr),
     announced: sr?.textContent.startsWith(text) ?? false,
     visible: visible !== undefined,
@@ -771,16 +827,17 @@ const longNote = await page.evaluate(async () => {
   }
   const toast = document.querySelector('.hud__toast')
   const box = toast.getBoundingClientRect()
-  return { overflowX: toast.scrollWidth - toast.clientWidth, right: Math.round(box.right), width: innerWidth }
+  return { top: box.top, overflowX: toast.scrollWidth - toast.clientWidth, right: Math.round(box.right), width: innerWidth }
 })
 check('I26b', 'aviso longo sem espaços quebra dentro do toast',
-  longNote.overflowX <= 1 && longNote.right <= longNote.width, JSON.stringify(longNote))
+  longNote.overflowX <= 1 && longNote.right <= longNote.width && longNote.top === closedSheetNote.top, JSON.stringify(longNote))
 // Teclado físico no mobile: Alt+P abre a folha; Esc fecha e devolve o teclado ao MSX
 // (não ao botão "Painel", onde o Espaço seguinte reabriria a folha).
 await page.evaluate(() => { document.activeElement?.blur?.(); window.__msx.interactions.setPower(true) })
 await page.waitForFunction(() => window.__msx.interactions.getState().emulator !== null, null, { timeout: ANIMATION_TIMEOUT })
 await page.keyboard.press('Alt+KeyP')
 await page.waitForFunction(() => document.querySelector('.hud')?.getAttribute('data-sheet') === 'open', null, { timeout: ANIMATION_TIMEOUT })
+await page.keyboard.press('Alt+KeyP')
 await page.keyboard.press('Escape')
 const mobileTyping = await observeTyping(['Space'], () => page.keyboard.press('Space', { delay: 120 }))
 const mobileShortcutExit = await page.evaluate(() => ({
@@ -795,6 +852,43 @@ check('I26', 'folha fechada mostra e anuncia avisos sem cobrir o botão',
   closedSheetNote.announcer === null && closedSheetNote.announced && closedSheetNote.visible &&
     closedSheetNote.inViewport && !closedSheetNote.overlapsToggle,
   JSON.stringify(closedSheetNote))
+await page.emulateMedia({ reducedMotion: 'reduce' })
+await page.setViewportSize({ width: 844, height: 390 })
+const emulation = await page.context().newCDPSession(page)
+await emulation.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 40, right: 40, bottom: 24 } })
+const compact = await page.evaluate(async () => {
+  const box = selector => document.querySelector(selector).getBoundingClientRect()
+  const toggle = document.querySelector('.hud__sheet-toggle')
+  const before = toggle.getBoundingClientRect()
+  window.__msx.interactions.setPower(false)
+  await window.__test.nextFrame()
+  const after = toggle.getBoundingClientRect()
+  toggle.click()
+  const panel = document.querySelector('.hud__console')
+  const style = getComputedStyle(panel)
+  const bounds = panel.getBoundingClientRect()
+  const powerY = box('.hud__btn--primary').top
+  window.__msx.interactions.rejectLocalRom('unreadable')
+  await window.__test.nextFrame()
+  const result = {
+    stable: before.x === after.x && before.width === after.width && powerY === box('.hud__btn--primary').top,
+    centered: bounds.width > 0 && bounds.width < innerWidth && Math.abs(bounds.left + bounds.right - innerWidth) < 1,
+    reduced: panel.getAnimations().length === 0,
+    safe: parseFloat(style.paddingLeft) >= 40 && parseFloat(style.paddingRight) >= 40 &&
+      parseFloat(style.paddingBottom) >= 24 && bounds.height <= innerHeight * 0.74 + 1,
+    text: getComputedStyle(document.documentElement).webkitTextSizeAdjust,
+    cartridgeGap: box('.hud__stack + .hud__btn').top - box('.hud__slot:last-child').bottom,
+    viewGap: box('.hud__legend + .hud__stack').top - box('.hud__legend').bottom,
+  }
+  document.querySelector('.hud__sheet-close').click()
+  return result
+})
+await emulation.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+await emulation.detach()
+check('I46', 'o painel horizontal mantém foco visual, tipografia e espaços entre os controles',
+  compact.stable && compact.centered && compact.reduced && compact.safe && compact.text === '100%' &&
+  compact.cartridgeGap > 0 && compact.viewGap > 0, JSON.stringify(compact))
+await page.emulateMedia({ reducedMotion: 'no-preference' })
 await page.evaluate(() => window.__msx.interactions.setPower(false))
 await page.setViewportSize({ width: 1600, height: 900 })
 await page.waitForFunction(() => !document.querySelector('.hud')?.hasAttribute('data-sheet'), null, { timeout: ANIMATION_TIMEOUT })
@@ -864,6 +958,34 @@ const panelShortcutListed = await page.evaluate(() => ({
 check('I34', 'Alt+P leva o teclado ao painel e Esc devolve ao MSX',
   panelEntry && tabMoved && escaped && afterEscape && panelShortcutListed.listed && panelShortcutListed.aria,
   JSON.stringify({ panelEntry, tabMoved, escaped, afterEscape, ...panelShortcutListed }))
+
+// macOS omits keyup for keys held when Command goes down.
+const modifiers = await page.evaluate(async () => {
+  const { listen, until } = window.__test
+  const capture = listen()
+  const delivered = []
+  const record = e => delivered.push(e.code)
+  document.addEventListener('keydown', record)
+  const press = (code, options = {}) => document.body.dispatchEvent(
+    new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...options }))
+  try {
+    press('KeyF')
+    await until(() => capture.keys.some(([key, down]) => key === 'KeyF' && down), 'F down')
+    press('KeyF', { repeat: true })
+    press('MetaLeft', { key: 'Meta', metaKey: true })
+    press('KeyS', { metaKey: true })
+    press('KeyC', { ctrlKey: true })
+    await until(() => capture.keys.some(([key, down]) => key === 'KeyF' && !down), 'F released on Command')
+    return { delivered, keys: capture.keys }
+  } finally {
+    document.body.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyF', bubbles: true }))
+    document.removeEventListener('keydown', record)
+    capture.stop()
+  }
+})
+check('I44', 'Cmd solta a tecla, repetições ficam no MSX e atalhos do navegador passam',
+  modifiers.delivered.join() === 'MetaLeft,KeyS,KeyC' &&
+  JSON.stringify(modifiers.keys) === '[["KeyF",true],["KeyF",false]]', JSON.stringify(modifiers))
 
 // Alt+H esconde o console (inert); o resumo para leitor de tela não pode ir junto.
 const hiddenChromeAnnouncer = await page.evaluate(() => {
@@ -976,8 +1098,11 @@ const lifecycle = await page.evaluate(async () => {
   await until(() => S().emulator === 'procedural', 'BASIC running')
 
   // Um segundo insert enquanto o cartucho sai não pode trocar a referência do slot.
+  const selector = document.querySelector('.hud__slot select')
+  selector.focus()
   itx.insertCartridge('A')
   await until(() => itx.slots.get('A').phase === 'inserido', 'cartridge seated for leave race')
+  o.ejectFocus = document.activeElement?.getAttribute('aria-label')
   itx.ejectCartridge('A')
   const leaving = itx.slots.get('A').cartridge
   itx.insertCartridge('A')
@@ -1003,6 +1128,7 @@ check('I16', 'inserir durante a saída é recusado e o cartucho volta à mesa',
   lifecycle.leaveRace.phase === 'saindo' && lifecycle.leaveRace.sameShell && lifecycle.leaveRace.slotA === null,
   JSON.stringify(lifecycle.leaveRace))
 check('I17', 'soltar um Shift mantém o outro pressionado', lifecycle.aliasHeld === true)
+check('I45', 'o seletor desativado entrega o foco a Ejetar', /Ejetar.*slot A/.test(lifecycle.ejectFocus))
 
 const chooseRom = (name, buffer) => page.setInputFiles('.hud input[type="file"]', {
   name, mimeType: 'application/octet-stream', buffer,
@@ -1014,15 +1140,31 @@ const rom = (marker) => {
   bytes[0x20] = marker
   return bytes
 }
+// Complete an older selection last. Its bytes must never replace the new one.
+await page.evaluate(() => {
+  const read = File.prototype.arrayBuffer
+  File.prototype.arrayBuffer = function () {
+    File.prototype.arrayBuffer = read
+    const gate = Promise.withResolvers()
+    const delayed = read.call(this).then(async bytes => { await gate.promise; return bytes })
+    window.__finishRead = async () => { gate.resolve(); await delayed }
+    return delayed
+  }
+})
+await chooseRom('lenta.rom', rom(0))
 await chooseRom('primeira.rom', rom(1))
 await page.waitForFunction(() => [...window.__msx.interactions.slots.values()]
   .some(({ phase }) => phase === 'inserido'), null, { timeout: ANIMATION_TIMEOUT })
+await page.evaluate(() => window.__finishRead())
+await page.evaluate(() => window.__test.nextFrame())
 const chosen = await page.evaluate(() => {
   const { slotA, slotB, note } = window.__msx.interactions.getState()
-  return { cartridge: (slotA ?? slotB)?.id, note }
+  const marker = window.__msx.interactions.screen.roms.get('preto-generico')[0x20]
+  return { cartridge: (slotA ?? slotB)?.id, note, marker }
 })
 check('I19', 'arquivo escolhido no HUD entra no cartucho preto',
-  chosen.cartridge === 'preto-generico' && chosen.note?.includes('primeira.rom'), JSON.stringify(chosen))
+  chosen.cartridge === 'preto-generico' && chosen.marker === 1 && chosen.note?.includes('primeira.rom') &&
+  (!OFFLINE || /Recarregue a página/.test(chosen.note)), JSON.stringify(chosen))
 if (!OFFLINE) {
   const webMsxIs = (emulator) => page.waitForFunction((emulator) =>
     window.__msx.interactions.getState().emulator === emulator, emulator, { timeout: ANIMATION_TIMEOUT })
@@ -1088,7 +1230,7 @@ await noWebGl.waitForFunction(() => document.querySelector('#boot p')?.getAttrib
   { timeout: ANIMATION_TIMEOUT }).catch(() => {})
 const bootMessage = await noWebGl.evaluate(() => {
   const paragraph = document.querySelector('#boot p')
-  const veil = document.getElementById('boot')
+  const veil = paragraph.parentElement
   const rgb = (value) => value.match(/[\d.]+/g).slice(0, 3).map(Number)
   const luminance = ([r, g, b]) => {
     const channel = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
@@ -1102,10 +1244,11 @@ const bootMessage = await noWebGl.evaluate(() => {
     contrast: Number(((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)).toFixed(2)),
   }
 })
-await noWebGl.close()
 check('I31', 'falta de WebGL2 aparece com contraste AA e é anunciada',
-  /WebGL2/.test(bootMessage.text) && bootMessage.role === 'alert' && bootMessage.contrast >= 4.5,
+  /WebGL2/.test(bootMessage.text) && bootMessage.role === 'alert' && bootMessage.contrast >= 4.5 &&
+  !await noWebGl.getByRole('checkbox').count(),
   JSON.stringify(bootMessage))
+await noWebGl.close()
 
 // Contexto WebGL restaurado recria alvos vazios; o IBL precisa ser regenerado. Com a
 // intensidade calibrada (0,11) a perda é sutil, então a sonda amplia o IBL; o controle
@@ -1128,17 +1271,27 @@ const sceneLuma = async () => {
   }, png.toString('base64'))
 }
 const cycleContext = (withListener) => page.evaluate(async (keep) => {
-  const { engine } = window.__msx
+  const app = window.__msx
+  const { engine, interactions } = app
   const lighting = engine.modules.find((module) => module.name === 'lighting')
   const canvas = engine.renderer.domElement
   if (!keep) canvas.removeEventListener('webglcontextrestored', lighting.captureEnvironment)
   const lose = engine.renderer.getContext().getExtension('WEBGL_lose_context')
   const restored = new Promise((resolve) => canvas.addEventListener('webglcontextrestored', resolve, { once: true }))
+  // During startup the keyboard listener exists before the debug handle does.
+  if (keep) delete window.__msx
+  const lost = new Promise(resolve => canvas.addEventListener('webglcontextlost', resolve, { once: true }))
   lose.loseContext()
+  await lost
+  interactions.pressKey('KeyZ')
+  const suspended = window.__msxReady === false && !interactions.keyRigs.has('KeyZ')
+  interactions.releaseKey('KeyZ', '3d', true)
+  window.__msx = app
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   lose.restoreContext()
   await restored
   if (!keep) canvas.addEventListener('webglcontextrestored', lighting.captureEnvironment)
+  return suspended
 }, withListener)
 await page.evaluate(() => {
   window.__msx.hud.setChromeVisible(false)
@@ -1147,8 +1300,10 @@ await page.evaluate(() => {
 })
 await page.waitForFunction(() => window.__msx.interactions.getState().power.warmth === 0, null, { timeout: ANIMATION_TIMEOUT })
 const lumaBefore = await sceneLuma()
-await cycleContext(true)
+const suspended = await cycleContext(true)
 const lumaRestored = await sceneLuma()
+check('I47', 'perda do contexto suspende as teclas mesmo antes da publicação da cena',
+  suspended && await page.evaluate(() => window.__msxReady && !window.__msx.interactions.inputSuspended))
 await cycleContext(false)
 const lumaWithoutIbl = await sceneLuma()
 await page.evaluate(() => window.__msx.hud.setChromeVisible(true))

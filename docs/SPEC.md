@@ -153,8 +153,9 @@ slanted logotype on orange-red, rgb(108,38,22), beside a dark strip of the same 
 
 ## 4. Materials — PBR targets
 
-Materials use real PBR with independent roughness, normal, and AO maps; albedo contains
-no baked lighting.
+The plastic materials use a normal map and a shared map whose red channel carries
+ambient occlusion and green carries roughness. The desk packs its roughness into
+the alpha channel of its normal map. The albedo contains no baked lighting.
 
 - **Case plastic (graphite/silver)** — ABS with a fine *pebble/orange-peel* grain.
   Roughness 0.55–0.72, varying with a noise map. Clearcoat 0. Slight edge wear on
@@ -298,17 +299,18 @@ compiled during boot: the scene reveals without AO, its programs link in the bac
 from the first idle moment, and the pass joins the chain once they are ready, unless the
 adaptive ladder has already reached its AO-off tier (the ladder stays authoritative and
 monotone-down). Automation (`navigator.webdriver`) and fine-pointer devices keep AO from
-the first frame so captures stay deterministic. Provenance: `enableAO` in
-`main.ts`; shader compilation was 73–85% of the cold boot on the iOS 27 simulator on
+the first frame so captures stay deterministic. See `deferAmbientOcclusion` in
+`src/core/warmup.ts`. Shader compilation was 73–85% of the cold boot on the iOS 27 simulator on
 2026-08-10.
 
 Boot prepares every other program behind the veil (`src/core/warmup.ts`). Three links a
 different program for each set of lights, material features and kind of render target. So
-the lights come first (studio rig, then the monitor with its LED), each later module's
-programs are requested as soon as it is built, and always for the HDR target that frames
-draw into. One draw per module then makes the driver generate the machine code. For the
-same reason metals carry an ambient-occlusion map at intensity 0 and the keyboard's LED
-lens is a physical material: they share the plastics' programs, and no pixel changes.
+the lights come first (studio rig, then the monitor with its LED). On hardware the
+renderer requests programs as each module finishes building and primes each group
+separately. Software renderers prime the whole scene in one draw to avoid a driver wait
+per model. Both paths use the HDR target of the real frame and include meshes outside
+the opening view. Metals carry an ambient-occlusion map at intensity 0 and the keyboard
+LED lens uses a physical material so they share the plastics' programs.
 
 Restraint is the rule: if a viewer can *name* the effect, it is turned up too high.
 
@@ -322,6 +324,9 @@ before changing materials.*
 - Orbit / pan / zoom, damped, with sensible limits (never below the desk plane).
 - Auto-rotate idle mode, disengages on user input. It starts disabled for coarse pointers
   and `prefers-reduced-motion: reduce`, and remains manually toggleable.
+- Before the first frame, the native **Ligar o Expert ao iniciar** checkbox selects
+  whether to switch on when the scene is ready. It starts unchecked. A startup failure
+  removes it and announces the error.
 - **Power switch** — real toggle, boots the emulator, screen warms up (CRT warm-up is a
   visible ramp, not an instant on).
 - **Cartridge insert/eject** on both slots A and B, with physical slide animation and the
@@ -374,12 +379,16 @@ flap swing with gravity, cable catenary sag on the keyboard cable and AC cord.
 - Texture memory < 256 MB. Procedural/canvas-generated maps preferred over downloads.
 - Lazy-load the app's emulator chunk on first power-on; fetch WebMSX only when a
   cartridge is inserted (§9).
-- Full asset budget < 3 MB gzipped, excluding the hotlinked emulator.
+- Full asset budget < 3 MB gzipped, excluding the hotlinked emulator. The build includes
+  two opening views captured from the local scene. The browser loads one per orientation.
+- On a local production preview, both document load and painting the opening view must
+  take less than one second with an empty HTTP cache. Time the first interactive
+  WebGL frame separately, including shader work. See [measurements](performance.md#opening-view).
 
 Presentation is capped at approximately **60 Hz**, independent of 120/144 Hz display
-refresh. The drawing buffer is capped at **2560×1440 physical pixels**. The CRT processor
-runs at approximately **60 Hz** on a dirty scheduler and follows the active drawing-buffer
-width while retaining at least **2×** source resolution, up to **1536×1152**.
+refresh. The drawing buffer is capped by area at **2560 × 1440 physical pixels**.
+The CRT processor follows the drawing-buffer width, clamped to **544–1536** pixels,
+with a 4:3 target. It runs at up to **60 Hz** while powered or fading, and on resize.
 
 Measured 2026-08-07: at 1920×1080 DPR 1, scene draw calls fell from **258 to 137** and
 triangles from **677,173 to 507,817**; at 390×844 DPR 1, scene calls fell from **129 to

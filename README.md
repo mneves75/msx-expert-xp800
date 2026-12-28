@@ -4,8 +4,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 An interactive Three.js reconstruction of the **Gradiente Expert XP-800**, the Brazilian
-MSX home computer released in December 1985. The scene combines a procedural,
-product-photography-grade replica with a working MSX emulator on a period CRT.
+MSX home computer released in December 1985. The procedural replica pairs a working
+MSX emulator with a period CRT. Product photography is the visual target.
 
 ![Gradiente Expert XP-800 on a dark desk: console, keyboard, joystick and cartridges, with MSX BASIC on the monitor](docs/hero.jpg)
 
@@ -33,9 +33,14 @@ Inspired by [ps1-pi.vercel.app](https://ps1-pi.vercel.app/); built from scratch.
 - **Measured interaction and rendering:** press individual 3D keys, use the physical
   keyboard, steer with the joystick, insert cartridges, and inspect wireframe or X-ray
   views. The settled scene renders on demand, active presentation is capped near 60 Hz,
-  and the physical drawing buffer never exceeds 2560×1440 pixels.
+  and the drawing buffer uses at most 3,686,400 pixels across both dimensions.
 
 ## Controls
+
+The opening image shows the powered-off replica while WebGL prepares the scene.
+Check **Ligar o Expert ao iniciar** to start BASIC when the first 3D frame appears.
+Uncheck it before then to cancel. The default is off. The live scene supports the
+controls below.
 
 On a phone, tap **Jogar Super Cósmico** with both slots empty. This inserts the
 original game in slot A, powers on the Expert and frames the CRT. Once the title
@@ -67,7 +72,8 @@ The product UI is intentionally Brazilian Portuguese.
 
 ## Development
 
-Requirements: Node 22.19 or newer and pnpm 12.30.1. Run Wrangler under Node, never Bun.
+Use Node 22.19 or newer and pnpm 12.30.1. Install [Everystate](https://github.com/mattzcarey/everystate)
+on your PATH for local `pnpm verify:all` and `pnpm verify:formal`. Run Wrangler under Node.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -92,16 +98,23 @@ pnpm deploy       # manual build + production Worker: no gates, no live proof, n
 rendering stalls and CI. Use the production preview for size and visual checks
 because the build packs lighting tables and generates antialiasing tables procedurally.
 The [layout audit](docs/layout-audit.md) includes movements after input.
-The [regression inventory](docs/properties.md) lists generated checks and their limits.
+The [regression inventory](docs/regressions.md) connects past fixes to checks and gaps.
+The [generated checks](docs/properties.md) list input domains and limits.
 The [state map](docs/state-machines.md) describes all six `everystate` TLA+ models
 (`pnpm verify:formal`) and how to run Everystate or TLC.
 
-The managed verification commands start and stop their own server. For focused checks,
-start `pnpm dev`, then choose the tool that answers the question being tested:
+The managed verification commands start and stop their own server. The offline interface
+job requires both the load event and the painted replica in under one second on loopback.
+The [startup measurements](docs/performance.md#opening-view) distinguish those events from
+the first interactive WebGL frame. To measure all three, run `pnpm build`, start
+`pnpm preview`, then run `node tools/bench-load.mjs --check-page --runs 5` against port 4173.
+For the focused development checks below, start `pnpm dev`.
 
-`MSX_SOFTWARE_RENDERER=1 pnpm verify:all` reproduces CI's SwiftShader functional checks
-at reduced drawing-buffer resolution. Visual captures and profiles retain their own
-explicit resolution settings.
+`MSX_SOFTWARE_RENDERER=1 pnpm verify:all` runs combined SwiftShader checks at reduced
+drawing-buffer resolution. To match the two CI jobs, run it once with
+`--ci-group=machine` (also selects power during startup) and once with
+`--ci-group=interface` (includes opening timings and graphics recovery).
+Visual captures and profiles retain their own explicit resolution settings.
 
 ```bash
 node tools/shoot.mjs --dpr 2           # 15 poses, p99 light gate, and DPR/buffer proof
@@ -180,18 +193,18 @@ settled, `Engine` skips presentation until an interaction or explicit `requestRe
 invalidates the frame.
 
 Scene modules, interaction, HUD, and post-processing are all required. If one fails, the
-page says so, gives the GPU memory back and never publishes the ready flag. Only the
-emulator is optional: it loads at the first power-on, and BASIC stays if WebMSX does not
-arrive.
+page says so, gives the GPU memory back and never publishes the ready flag. The
+local screen module loads at first power-on. The optional WebMSX download starts
+when a powered machine has a cartridge. The internal screen also works offline.
 
 Active frames are presented at no more than about 60 Hz. Resolution is capped by physical
 pixel count rather than CSS size alone, and the CRT processor follows the active drawing
-buffer up to 1536×1152 while retaining at least 2× source resolution. Profiling disables
+buffer width from 544 to 1536 pixels at 4:3. Profiling disables
 the presentation cap explicitly so its timings measure raw cost rather than cadence.
 
 Cloudflare Workers serves `dist/` as static assets with no Worker script. Security and
 cache headers live in `public/_headers`, to which the build adds one cache rule for each
-file it emitted; its jsDelivr allowance exists only for the
+  hashed asset it emitted. Its jsDelivr allowance exists only for the
 commit-pinned WebMSX hotlink and must stay aligned with that URL and SRI value.
 
 ## Documentation

@@ -22,7 +22,7 @@
 # Not applicable here:
 #   5 recovery point  there is no database, so there is no data to export or restore.
 #   secrets           the Worker reads none, so there is nothing to compare on the target.
-#   schedules         wrangler.jsonc declares no triggers, so there is no cron list to compare.
+#   schedules         production declares no triggers and staging has an empty cron list.
 # A rollback reverts the assets of the Worker; nothing else is deployed with them.
 #
 # Differences from the reference script, all forced by this being a static page:

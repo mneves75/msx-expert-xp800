@@ -10,6 +10,9 @@ For the live version, read the page's `application-version` and `app-commit` met
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
 See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
 formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.8.4** reuses depth maps during stationary CRT updates and finishes the
+last reflection before settling. See [the paired measurements](docs/performance.md#depth-maps-while-basic-runs).
+
 Version **0.8.3** ties desk blur to the closest support. See the
 [texture and reflection measurements](docs/performance.md#desk-reflections-in-083).
 Version **0.8.2** gives a pinch to the camera wherever its fingers land. Three stays at 0.187: the
@@ -53,7 +56,7 @@ all ten public files match the final build byte for byte. Release evidence is in
   runs a user-selected ROM of at most 2 MB; bytes remain in browser memory.
 - Narrow (≤ 56rem) or short (≤ 42rem) viewports use a modal bottom sheet, at most 40rem
   wide, with a sticky close control, backdrop-tap, and downward-grip-swipe dismissal.
-  Closing restores focus to its launcher, and `verify-interactions2.mjs` owns the
+  Closing restores focus to the launcher or the previous Alt+P focus. `verify-interactions2.mjs` owns the
   visibility and hit-target regression checks.
 - Modules return `false` from `update()` when settled; render-coupled work belongs in
   `beforeRender()`. External mutations call `engine.requestRender(2)`, and moved or hidden
@@ -115,7 +118,7 @@ all ten public files match the final build byte for byte. Release evidence is in
   **328/234 to 270/176**, and triangles from **584,617 to 445,825**.
 - A requested mobile DPR 3 resolves to renderer DPR 2 and a 780×1688 drawing buffer. The
   artifact records viewport, effective DPR, drawing buffer, CPU count, and load average.
-- With full projected-screen framing, current scene-only counts are **112** / **467,609**
+- With full projected-screen framing, the scene-only counts then were **112** / **467,609**
   triangles at 1920×1080 DPR 1 and **110** / **477,637** at 390×844 requested DPR 3;
   both remain under the <150 budget. The counts are frustum-dependent, so compare
   performance only at an identical pose.

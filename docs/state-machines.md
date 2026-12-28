@@ -1,7 +1,7 @@
 # State transitions and verification scope
 
 Six TLA+ models in [`formal/`](../formal) describe the states that several events can change
-at once. [Everystate](https://github.com/mattzcarey/everystate) 0.4.13 visits every state each
+at once. [Everystate](https://github.com/mattzcarey/everystate) 0.4.14 visits every state each
 one can reach. Models describe a design. The [checks of the code](#what-ties-the-models-to-the-code)
 say how closely the code follows it.
 
@@ -18,7 +18,7 @@ The internal screen has the prompt, and stands in while WebMSX loads or after it
 | `loading` | `failed` | The download fails. BASIC was already running and goes on undisturbed |
 | `live` | `asleep` | The power goes off or the last cartridge comes out |
 | `asleep` | `live` | There is work again |
-| `live` | `failed` | WebMSX throws at any moment. BASIC starts |
+| `live` | `failed` | A WebMSX operation throws. If powered, the internal screen takes over or keeps its existing program |
 
 WebMSX makes one machine a page, so nothing leaves `failed` and there is no second download.
 A sleeping machine keeps its cartridges.
@@ -83,7 +83,7 @@ These have no model. The last column says what must hold.
 
 | Owner | States | Rule |
 | --- | --- | --- |
-| Boot (`main.ts`) | building → linking shaders → first frame → ready | A module that fails to build stops the boot. The page never counts a partial scene as ready |
+| Boot (`main.ts`) | opening view → building and linking → first frame → ready | A module that fails to build stops the boot. Only a presented frame commits the visitor's power choice |
 | Frame loop | wanted → presented → settled | A settled scene presents nothing. Render-coupled work runs only with a frame |
 | `CameraRig` and `Picker` | hover → press → orbit, pan, pinch or a part's own drag → release or cancel | A part that is dragged does not also orbit. A second finger lets go of the part and gives both to the camera. A cancelled press is not a click |
 | Slot cover | free, driven or blocked | A seated cartridge holds it open. The reset fires at the bottom of a push |

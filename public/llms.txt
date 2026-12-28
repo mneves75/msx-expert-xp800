@@ -1,18 +1,20 @@
 # Gradiente Expert XP-800 — Réplica 3D Interativa
 
-> Réplica 3D fotorrealista e interativa do Gradiente Expert XP-800, o computador MSX
+> Réplica 3D interativa do Gradiente Expert XP-800, o computador MSX
 > brasileiro de 1985, rodando no navegador em Three.js. Ligue a máquina, digite num
 > prompt MSX BASIC funcional e insira cartuchos — inserir um cartucho promove a tela
 > para um emulador MSX real (WebMSX + C-BIOS), exibido num monitor CRT simulado com
 > fósforo, scanlines e aquecimento de tubo.
 
 Página única, sem backend e sem coleta de dados. Todo o conteúdo 3D (malhas e
-texturas) é gerado proceduralmente em código — nenhum asset é baixado. O emulador
+texturas) é gerado proceduralmente em código. A imagem de abertura vem de uma
+captura dessa mesma cena, em formato vertical ou horizontal. O emulador
 WebMSX é carregado em runtime de CDN (jsDelivr), fixado por commit e verificado por
 SRI, apenas quando há cartucho para rodar.
 
 ## Interações
 
+- Durante a montagem da cena, marque Ligar o Expert ao iniciar para abrir o BASIC.
 - No celular, com os dois compartimentos vazios, toque em Jogar Super Cósmico.
   Quando o título aparecer, use Espaço para começar ou recomeçar e as setas para virar.
 - Toque no vidro do monitor para enquadrar o jogo. Redefinir vista volta à mesa.

@@ -2,7 +2,7 @@
 /**
  * Page-load benchmark — repeatable, cold-cache, tiered.
  *
- * "How fast does the page load" is three different questions, and answering them with
+ * "How fast does the page load" is four different questions, and answering them with
  * one number is how a project convinces itself it is fast. This tool separates them:
  *
  *  1. **shell**   — TTFB and `responseEnd` of the HTML document. Read this as a
@@ -17,15 +17,15 @@
  *  2. **document** — DOMContentLoaded and the `load` event: the shell plus every
  *                   render-blocking resource. DOMContentLoaded also waits for deferred
  *                   module evaluation; neither event proves the asynchronous 3D boot.
- *  3. **scene**   — first paint, and `window.__msxReady`: the 3D scene actually built and
+ *  3. **replica** — when Chromium paints the opening view, measured by Element Timing.
+ *  4. **scene**   — `window.__msxReady`: the 3D scene actually built and
  *                   presented. This one is bounded by GPU work and cannot be compared to
  *                   an HTML page's load time.
  *
  * Conditions are held fixed across runs so two labels are comparable: same viewport, same
  * Chromium flags, a fresh incognito-equivalent context per iteration (cold HTTP cache and
- * cold module cache), sequential runs, and a discarded warm-up run per target that pays
- * for OS-level DNS and this process's own lazy init. The warm-up does not carry a
- * connection into the measured runs — see the shell tier above.
+ * cold module cache), sequential runs. The default benchmark discards a warm-up per
+ * target for DNS and lazy initialization. --check-page includes the first run.
  *
  * A fresh context does not empty the shader cache: Chrome and the operating system keep
  * compiled shaders, so by default the scene tier is a **repeat visit**. `--cold-shaders`
@@ -37,6 +37,7 @@
  *   node tools/bench-load.mjs --runs 15 --label after-split
  *   node tools/bench-load.mjs --paths /,/nao-existe             # SPA fallback too
  *   node tools/bench-load.mjs --paths / --runs 5 --cold-shaders # first visit
+ *   node tools/bench-load.mjs --check-page --no-scene --runs 2  # CI, every sample < 1 s
  *
  * Output: a table on stdout and `.scratch/bench/<label>.json` for A/B against a later run.
  */
@@ -75,6 +76,7 @@ const OUT_DIR = resolve(flag('out', '.scratch/bench'))
 const WIDTH = positiveInteger('width', '1440')
 const HEIGHT = positiveInteger('height', '900')
 const SCENE = !has('no-scene')
+const CHECK_PAGE = has('check-page')
 const GAME = has('game')
 if (GAME && (!SCENE || WIDTH > 600)) throw new Error('--game needs the mobile HUD and a scene')
 const SCENE_TIMEOUT = positiveInteger('scene-timeout', '30000')
@@ -140,6 +142,20 @@ async function measure(url) {
     bypassCSP: false,
   })
   const page = await context.newPage()
+  await page.addInitScript(() => {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.identifier !== 'replica' || !entry.renderTime || !(entry.element instanceof HTMLImageElement)) continue
+        if (entry.naturalWidth < innerWidth / 2 || entry.naturalHeight < innerHeight / 2) continue
+        if ((entry.naturalHeight > entry.naturalWidth) !== (innerHeight > innerWidth)) continue
+        const { width, height } = entry.intersectionRect
+        if (width * height < innerWidth * innerHeight / 2) continue
+        window.__replicaPaint = entry.renderTime
+        observer.disconnect()
+      }
+    })
+    observer.observe({ type: 'element', buffered: true })
+  })
   if (COLD_SHADERS) await page.addInitScript(makeShadersNew, Math.random() * 8)
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))
@@ -160,6 +176,11 @@ async function measure(url) {
     const response = await page.goto(url, { waitUntil: 'load', timeout: 60000 })
     const status = response?.status() ?? 0
     if (status < 200 || status >= 300) throw new Error(`HTTP ${status}`)
+    if (CHECK_PAGE) {
+      await page.waitForFunction(() => window.__replicaPaint > 0, null, { timeout: 2000 })
+        .catch(() => { throw new Error('opening view did not paint') })
+      if (errors.length) throw new Error(`page errors: ${errors.join(' | ')}`)
+    }
 
     if (SCENE) {
       sceneReadyMs = await page
@@ -194,11 +215,15 @@ async function measure(url) {
         load: entry.loadEventEnd - entry.startTime,
         firstPaint: fp ? fp.startTime : null,
         firstContentfulPaint: fcp ? fcp.startTime : null,
+        replicaPaint: window.__replicaPaint ?? null,
         transferSizeDocument: entry.transferSize,
         encodedDocument: entry.encodedBodySize,
       }
     })
     if (nav === null) throw new Error('navigation timing is unavailable')
+    if (CHECK_PAGE && ![nav.load, nav.replicaPaint].every(ms => ms > 0 && ms < 1000)) {
+      throw new Error(`expected < 1000 ms, load ${nav.load}, replica ${nav.replicaPaint}`)
+    }
 
     let gameReady = null
     if (GAME) {
@@ -236,7 +261,7 @@ let failedTargets = 0
 for (const path of PATHS) {
   const url = `${BASE}${path}`
   // Warm-up: pays OS-level DNS and this process's lazy init, then is discarded.
-  await measure(url)
+  if (!CHECK_PAGE) await measure(url)
 
   const samples = []
   const rejected = []
@@ -277,6 +302,7 @@ for (const path of PATHS) {
     scene: {
       firstPaint: stats(samples.map((s) => s.firstPaint)),
       firstContentfulPaint: stats(samples.map((s) => s.firstContentfulPaint)),
+      replicaPaint: stats(samples.map((s) => s.replicaPaint)),
       msxReady: stats(samples.map((s) => s.sceneReady)),
     },
     gamePromotion: stats(samples.map(s => s.gameReady)),
@@ -320,6 +346,7 @@ for (const [path, r] of Object.entries(results)) {
   console.log(`  ${row('load event', r.document.load)}`)
   console.log(`  ${row('first paint', r.scene.firstPaint)}`)
   console.log(`  ${row('first contentful', r.scene.firstContentfulPaint)}`)
+  console.log(`  ${row('replica paint', r.scene.replicaPaint)}`)
   console.log(`  ${row('__msxReady (scene)', r.scene.msxReady)}`)
   console.log(
     `  bytes  doc ${r.bytes.document}  js ${r.bytes.script}  css ${r.bytes.stylesheet}  other ${r.bytes.other}  received ${r.bytes.total} sent ${r.bytes.sent} combined ${r.bytes.combined} firstParty ${r.bytes.firstParty} external ${r.bytes.external} over ${r.bytes.requests} requests`

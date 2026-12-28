@@ -21,6 +21,9 @@ constraints.
 
 ## Workflow
 
+Use Node 22.19 or later, the pnpm version in `package.json` and
+[Everystate](https://github.com/mattzcarey/everystate) on your PATH for the formal checks.
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm setup:hooks
@@ -36,6 +39,9 @@ node tools/shoot.mjs --pose hero      # inspect the result before submitting
 
 Run the checks whose trigger matches your change; the complete table is in `AGENTS.md`.
 Visual changes must include reviewed before/after captures from `tools/shoot.mjs`.
+If the initial view changes, run `pnpm build` and `pnpm preview`. From a second
+terminal run `node tools/capture-opening.mjs` against that local preview, rebuild
+and compare the two generated views with the first live frame.
 For a version bump, refresh [the verification ledger](tests.json) from the run logs
 and date any historical comparisons. Check that its version matches the package with
 `node -e "require('node:assert/strict').equal(require('./tests.json').version, require('./package.json').version)"`.

@@ -25,12 +25,15 @@ Engine
 └── textures: deterministic procedural generators
 ```
 
-The CRT consumes the `ScreenSource` interface, so it does not care whether WebMSX or the
-procedural renderer is driving the pixels.
+`ScreenPipeline` feeds a `ScreenSource` to `CrtProcessor`. The monitor keeps the same
+output texture as the input switches between BASIC and WebMSX.
 
 The complete scene, interaction layer, HUD, and post-processing chain are required. A
 failure in any of them aborts bootstrap, keeps `window.__msxReady` false, and disposes the
-partial application. Only the emulator is optional: BASIC stays when WebMSX does not arrive.
+partial application. The screen code loads on first power-on and can retry on a later
+power cycle. When only the external WebMSX download fails, BASIC remains available.
+Before the first frame, the page displays a local capture of the procedural scene.
+The power checkbox takes effect once, when the renderer reports readiness.
 
 ## Decisions that protect the project
 
@@ -41,7 +44,7 @@ partial application. Only the emulator is optional: BASIC stays when WebMSX does
 - The real XP-800 has no reset key. Pushing either cartridge cover performs soft reset.
 - On phones the HUD is a modal bottom sheet: its close control stays visible while the
   contents scroll, and tapping the backdrop or pulling the grip down also dismisses it.
-  Closing returns focus to the launcher.
+  Closing returns focus to the launcher or the element active before Alt+P.
 - Photographs outrank the written spec, but every photograph-driven correction must also
   update `docs/SPEC.md` with the measurement and source.
 

@@ -10,7 +10,7 @@ fall short of that evidence. The app adds no tracking or ads.
 | --- | --- | --- |
 | At 320 px with doubled root type the cartridge section overflowed by 44 px. | The actual panel width determines when fields stack. | Open both slots, tab to the last control and return. Reject horizontal scrolling, overlap or a trapped close button. |
 | Warm-up moved the panel trigger 56 px. A read error moved power 35 px. | The trigger has a fixed status column. Percentage detail stays in the panel. Notices sit outside its flow. | At 390 px the trigger remained at x=238 and power at y=556 during the corresponding replay. Desktop power remained at y=517. |
-| Steering depended on hardware or a drag over a small 3D object. | A direct play action uses the existing red cartridge. Touch arrows and Space feed the key bridge. | A turned ship changes row counts while column counts stay constant. A horizontal run alone cannot satisfy that check. |
+| Steering depended on hardware or a drag over a small 3D object. | A direct play action uses the existing red cartridge. Touch arrows and Space feed the key bridge. | After a downward turn the probe must find the ship below row 12. A horizontal run alone cannot satisfy that check. |
 | Rotating with the panel open kept the landscape close-up. | The camera owns the selected framing until the user moves it. | Open play at 844×390, open the panel, rotate to 390×844. Camera distance changed from 0.826 m to 2.044 m. Reset and rotate again. The camera must stay at the desk. |
 | Two quick presses of the same cap could merge or arrive out of order. | A queue preserves stroke order. A held key stays down until its last owner releases it. | Cancel a Space touch and tap A, A, Enter between frames. The replay delivered just A, A, Enter. |
 | A renderer exception left a ready but frozen scene. | Readiness drops immediately. A manual reload warns of memory loss. | Brief loss restored silently. A five-second interruption offered reload. A restored frame dismissed it. A forced rendering error offered reload immediately. |
@@ -71,9 +71,10 @@ a cartridge from the Files app with its sound, and leaving Safari and returning.
 That found four faults Chrome's touch emulation hides. The panel did not scroll,
 because iOS scrolls only a box that takes touches itself. The file picker greyed
 out every cartridge. In landscape, iOS enlarged part of the panel's text, and the
-strip it reserves at the bottom pushed the panel button against the red key. A
-drag or pinch that starts on the glass belongs to the glass, on every device, and
-does not move the camera.
+strip it reserves at the bottom pushed the panel button against the red key.
+Since 0.8.2 a second finger gives the gesture to the camera, including over the
+glass or a key. The first finger may already have typed a key. The second must
+never type one.
 
 A simulator cannot settle thumb comfort, speed or sustained thermal performance.
 Check a small phone and a tablet with

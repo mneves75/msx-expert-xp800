@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { experimental_readRawConfig } from 'wrangler'
 import { parseAst } from 'vite'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
@@ -201,4 +203,52 @@ test('only files the build emitted are cached for a year', () => {
   const cached = [...headerText.matchAll(/^(\/\S*)\n {2}Cache-Control: .*immutable$/gm)].map(([, path]) => path)
   const emitted = readdirSync(new URL('../dist/assets/', import.meta.url)).map((name) => `/assets/${name}`)
   assert.deepEqual(cached.sort(), emitted.sort())
+})
+
+test('production owns the custom domain and staging stays closed outside a release', () => {
+  const { rawConfig: production } = experimental_readRawConfig({ config: 'wrangler.jsonc' })
+  const stage = production.env.staging
+  const { name, homepage } = JSON.parse(readFileSync('package.json'))
+  assert.equal(production.name, name)
+  assert.deepEqual(production.routes, [{ pattern: new URL(homepage).hostname, custom_domain: true }])
+  assert.equal(production.workers_dev, true)
+  assert.equal(production.preview_urls, false)
+  assert.equal(production.assets.not_found_handling, 'single-page-application')
+  assert.equal(stage.name, `${name}-staging`)
+  assert.deepEqual(stage.routes, [])
+  assert.equal(stage.workers_dev, false)
+  assert.equal(stage.preview_urls, false)
+  assert.deepEqual(stage.triggers.crons, [])
+})
+
+test('the entire distribution fits the compressed budget', () => {
+  const files = readdirSync('dist', { recursive: true, withFileTypes: true }).filter(file => file.isFile())
+  const bytes = files.reduce((sum, file) => sum + gzipSync(readFileSync(`${file.parentPath}/${file.name}`)).length, 0)
+  assert.ok(bytes > 0 && bytes < 3_000_000, `${bytes} gzip bytes`)
+})
+
+test('the verification ledger and current instructions follow the package and tools', () => {
+  const pkg = JSON.parse(readFileSync('package.json'))
+  assert.equal(JSON.parse(readFileSync('tests.json')).version, pkg.version)
+  const root = new URL('../', import.meta.url)
+  for (const file of globSync(['*.md', 'docs/*.md', 'reference/raw/*.md', '.github/**/*.md'])) {
+    const doc = readFileSync(file, 'utf8')
+    const url = new URL(file, root)
+    for (const [, path] of doc.matchAll(/\]\(([^)\s#]+)(?:#[^)]+)?\)/g)) {
+      const link = new URL(path, url)
+      if (link.protocol === 'file:') assert.ok(existsSync(link), `${file} links to missing ${path}`)
+    }
+    if (['CHANGELOG.md', 'progress.md', 'docs/PERF-SPEC.md', 'docs/performance.md'].includes(file)) continue
+    for (const [, command] of doc.matchAll(/(?:^`?|`)pnpm ([\w:-]+)/gm)) {
+      if (['add', 'install', 'audit', 'exec', '--filter'].includes(command)) continue
+      assert.ok(Object.hasOwn(pkg.scripts, command), `${file}: unknown pnpm command ${command}`)
+    }
+    for (const [, path] of doc.matchAll(/\bnode ((?:tools|scripts)\/[\w-]+\.mjs)\b/g)) {
+      assert.ok(existsSync(path), `${file}: missing ${path}`)
+    }
+  }
+  for (const file of ['AGENTS.md', 'docs/SPEC.md']) {
+    const doc = readFileSync(file, 'utf8')
+    assert.ok(doc.includes(WEBMSX_URL) && doc.includes(WEBMSX_INTEGRITY), `${file}: obsolete WebMSX pin`)
+  }
 })

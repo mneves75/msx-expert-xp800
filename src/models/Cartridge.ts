@@ -28,7 +28,7 @@ import { clamp, smooth01 } from '../core/util'
 import { eachRow, yieldToMain } from '../core/cooperative'
 import { derive, type MaterialLibrary } from '../core/Materials'
 import type { InteractiveUserData, SceneModule } from '../core/types'
-import { createRng, hashString } from '../textures/procedural'
+import { createRng, hashString, randomGrid } from '../textures/procedural'
 import { fitFont, makeCanvas, msxBadge, roundRectPath, texFromCanvas } from './geom'
 
 // ---------------------------------------------------------------------------
@@ -433,7 +433,7 @@ async function fbm(
   let total = 0
   for (let octave = 0; octave < octaves; octave++) {
     const n = cells << octave
-    const lattice = Float32Array.from({ length: n * n }, rng)
+    const lattice = randomGrid(n, rng)
     const sx = n / w
     const sy = n / h
     await eachRow(h, (y) => {
@@ -506,7 +506,7 @@ async function paperMaps(
     for (let x = 0; x < w; x++) {
       const nx = -(height[row + ((x + 1) % w)]! - height[row + ((x - 1 + w) % w)]!) * strength
       const ny = (height[below + x]! - height[above + x]!) * strength
-      const inv = 1 / Math.hypot(nx, ny, 1)
+      const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1)
       const o = (row + x) * 4
       normalImage.data[o] = Math.round((nx * inv * 0.5 + 0.5) * 255)
       normalImage.data[o + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255)

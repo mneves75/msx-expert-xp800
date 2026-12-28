@@ -7,7 +7,7 @@ import { Engine } from './core/Engine'
 import { lightingModule } from './core/Lighting'
 import { createMaterialLibrary } from './core/Materials'
 import { PostFX } from './core/PostFX'
-import { Warmup } from './core/warmup'
+import { deferAmbientOcclusion, Warmup } from './core/warmup'
 import { createInteractions, type Interactions } from './interaction/Interactions'
 import { CartridgeModule } from './models/Cartridge'
 import { crtMonitorModule } from './models/CrtMonitor'
@@ -51,14 +51,17 @@ declare global {
   }
 }
 
-function hideBootVeil(): void {
+function hideBootVeil(interactions: Interactions): void {
   const veil = document.getElementById('boot')!
+  if (veil.querySelector<HTMLInputElement>('#start-powered')!.checked) interactions.setPower(true)
+  veil.inert = true
   veil.hidden = true
   window.setTimeout(() => veil.remove(), 1200)
 }
 
 function showBootFailure(message: string): void {
   const paragraph = document.querySelector('#boot p')!
+  document.querySelector('#boot label')?.remove()
   // O papel muda antes do texto para o leitor de tela anunciar já.
   paragraph.setAttribute('role', 'alert')
   paragraph.textContent = message
@@ -179,8 +182,11 @@ async function assemble(engine: Engine): Promise<void> {
     const group = await engine.register(module)
     if (module === lightingModule) continue
     if (module === crtMonitorModule) warmup.add(effectsLinked, () => postFX.primeEffects())
-    warmup.addScene(module === crtMonitorModule ? engine.scene : group)
+    if (!software) warmup.addScene(module === crtMonitorModule ? engine.scene : group)
   }
+  // On a software renderer, waiting for each separate draw can spend the
+  // driver timeout once per model. Prime all meshes and their shadows together.
+  if (software) warmup.addScene(engine.scene)
   performance.mark('msx:modules-done')
   await warmup.done
   performance.mark('msx:warm-done')
@@ -202,28 +208,11 @@ async function assemble(engine: Engine): Promise<void> {
     three: { Vector3, Matrix4 },
   }
 
-  /** Nenhum quadro espera pela compilação do AO. */
-  const enableAO = async (): Promise<void> => {
-    if (adaptiveQuality.tier >= 2) return
-    const { ao } = postFX.passes
-    ao.enabled = true
-    const linked = postFX.linkEffects()
-    ao.enabled = false
-    await linked
-    // A qualidade pode ter mudado durante a espera, e cada perfil tem os seus shaders.
-    if (postFX.passes.ao !== ao) return enableAO()
-    ao.enabled = adaptiveQuality.tier < 2
-    engine.requestRender(2)
-  }
-
   engine.onReady(() => {
     window.__msxReady = true
     delete hud.element.dataset['boot']
-    hideBootVeil()
-    if (!deferAO) return
-    // Sem timeout um thread ocupado adia o ócio indefinidamente. O Safari não tem a função.
-    if ('requestIdleCallback' in window) window.requestIdleCallback(() => void enableAO(), { timeout: 1000 })
-    else setTimeout(() => void enableAO(), 250)
+    hideBootVeil(interactions)
+    if (deferAO) deferAmbientOcclusion(engine, postFX, adaptiveQuality)
   })
   engine.start()
 }
