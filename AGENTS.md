@@ -57,12 +57,13 @@ Each boundary protects a deliberate decision; violating one is not cleanup.
 
 ## Stack and conventions
 
-Stack: `three@0.187.0`, direct Three.js WebGL2 post-processing passes
-(`src/core/PostFX.ts`, no `postprocessing` package), Vite 8 (rolldown; the build drops
-unused Three modules, class members nothing calls and shader branches no material turns
-on, and packs lighting tables; `emulator` stays lazy), and strict TypeScript with
-`noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. No `any`; use `unknown` plus
-guards. Use pnpm only. Run Wrangler under Node, never Bun, which hangs after its first
+[package.json](package.json) pins Three.js, its type definitions and Vite. The renderer
+uses Three.js WebGL2 passes in `src/core/PostFX.ts` without importing `postprocessing`.
+Vite uses Rolldown to drop unused
+Three modules, uncalled class members and shader branches no material turns on.
+The build packs lighting tables and loads `emulator` lazily. Strict TypeScript enables
+`noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. Use `unknown` with guards
+instead of `any`. Use pnpm only. Run Wrangler under Node, never Bun, which hangs after its first
 Cloudflare API call.
 
 `Engine` composes `SceneModule`s from `src/core/types.ts`. Physical models share contracts

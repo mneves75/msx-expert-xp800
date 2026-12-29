@@ -6,6 +6,10 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+### Changed
+
+- Update Three.js and its type definitions to 0.188.0 and Vite to 8.4.6.
+
 ## [0.9.0] — 2026-12-28
 
 ### Added
