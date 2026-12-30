@@ -6,6 +6,10 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+### Added
+
+- Add first-party cookieless Dataflare analytics (`msx-expert-xp800`) gated strictly to `https://msx.mvneves.dev` with no cookies, no `localStorage`, query/hash stripping, origin-only external referrers, and `no-referrer` transport guards.
+
 ### Changed
 
 - Update Three.js and its type definitions to 0.188.0 and Vite to 8.4.6.

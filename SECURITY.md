@@ -58,6 +58,11 @@ the release checkout and retain both files unchanged with the release evidence.
 - `public/_headers` limits scripts to `'self'` and the exact pinned WebMSX URL, and sets CSP,
   HSTS, `nosniff`, and frame-denial headers. Practical bypass reports are welcome.
 - User-selected ROM bytes stay in browser memory and are never persisted or uploaded.
+- First-party cookieless analytics (`/glass-boot.js` and `/_glass/*`) runs only on
+  `https://msx.mvneves.dev` with `persistence: "cookieless"`, replay and flags disabled,
+  zero cookies or `localStorage` keys, query/hash stripping, cross-origin referrer
+  origin-only collapsing, and `no-referrer` transport guards. Local and staging builds
+  make no `/_glass/*` requests.
 - WebMSX URL-parameter configuration is disabled, so page query strings cannot replace
   the application's fixed emulator configuration. ROM files are limited to 2 MB before
   their contents are read, and archives are refused.
