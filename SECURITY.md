@@ -59,10 +59,17 @@ the release checkout and retain both files unchanged with the release evidence.
   HSTS, `nosniff`, and frame-denial headers. Practical bypass reports are welcome.
 - User-selected ROM bytes stay in browser memory and are never persisted or uploaded.
 - First-party cookieless analytics (`/glass-boot.js` and `/_glass/*`) runs only on
-  `https://msx.mvneves.dev` with `persistence: "cookieless"`, replay and flags disabled,
-  zero cookies or `localStorage` keys, query/hash stripping, cross-origin referrer
-  origin-only collapsing, and `no-referrer` transport guards. Local and staging builds
-  make no `/_glass/*` requests.
+  `https://msx.mvneves.dev` with `persistence: "cookieless"`, `replay: false`,
+  `flags: false`, and `autocapture: { pageviews: true, clicks: false, errors: false, webVitals: true }`
+  (error autocapture is disabled so local ROM filenames and stack traces are never
+  reported). Routes `msx.mvneves.dev/_glass/{s.js,e,f}` live on the maintainer's
+  Cloudflare zone (`mvneves.dev`) and point to the maintainer's own first-party
+  Dataflare Worker (`dataflare`, D1-backed, cookieless mode). `glass-boot.js` strips
+  queries and hashes, collapses cross-origin referrers to origin only, nulls event
+  identifiers, enforces zero cookies or `localStorage`/`sessionStorage` keys, and
+  guards `fetch` and `sendBeacon` (the only transports used by `/_glass/s.js`) with
+  `referrerPolicy: "no-referrer"`. Local, `workers.dev`, and staging builds make no
+  `/_glass/*` requests and leave `window.fetch` unpatched.
 - WebMSX URL-parameter configuration is disabled, so page query strings cannot replace
   the application's fixed emulator configuration. ROM files are limited to 2 MB before
   their contents are read, and archives are refused.
@@ -81,7 +88,7 @@ the release checkout and retain both files unchanged with the release evidence.
   sources and unsafe inline/eval grants. Positive and negative controls test the guards.
 - An override pins a transitive package only while an advisory needs it. The previous five
   were removed on 2026-12-24 after their consumers moved past the patched versions. On
-  2027-01-01, `pnpm-workspace.yaml` added `ws: '>=8.23.4'` for the four high DoS advisories
+  2027-01-01, `pnpm-workspace.yaml` added `ws: '^8.23.4'` for the four high DoS advisories
   in `wrangler > miniflare > ws` (`GHSA-rx28-c24h-x234`, `GHSA-w7p6-25gg-jppr`,
   `GHSA-8862-65x6-997w`, `GHSA-25qv-j4h4-x525`); remove it once `miniflare` depends on
   `ws >=8.23.4`.

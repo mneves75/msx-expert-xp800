@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs'
+import vm from 'node:vm'
 import { gzipSync } from 'node:zlib'
 import { experimental_readRawConfig } from 'wrangler'
 import { parseAst } from 'vite'
@@ -251,4 +252,98 @@ test('the verification ledger and current instructions follow the package and to
     const doc = readFileSync(file, 'utf8')
     assert.ok(doc.includes(WEBMSX_URL) && doc.includes(WEBMSX_INTEGRITY), `${file}: obsolete WebMSX pin`)
   }
+})
+
+test('cookieless analytics stays inert off production and sanitizes events on production', async () => {
+  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8')
+  assert.match(html, /<script defer src="\/glass-boot\.js"[^>]*data-project="msx-expert-xp800"[^>]*data-persistence="cookieless"[^>]*data-host="\/_glass"[^>]*referrerpolicy="no-referrer"/)
+  assert.ok(!html.includes('src="/_glass/s.js"'))
+
+  const source = readFileSync(new URL('../public/glass-boot.js', import.meta.url), 'utf8')
+  const runBoot = (href) => {
+    const location = new URL(href)
+    const appended = []
+    const fetchCalls = []
+    const beaconCalls = []
+    const origFetch = async (input, init) => { fetchCalls.push([input, init]); return { status: 204 } }
+    const origBeacon = (url, data) => { beaconCalls.push([url, data]); return true }
+    const attrs = { 'data-project': 'msx-expert-xp800', 'data-host': '/_glass', 'data-persistence': 'cookieless' }
+    const windowObj = { fetch: origFetch }
+    const navigatorObj = { sendBeacon: origBeacon }
+    const documentObj = {
+      currentScript: { getAttribute: (name) => attrs[name] ?? null },
+      createElement: () => {
+        let onLoad = null
+        return {
+          src: '', defer: false, referrerPolicy: '', fetchPriority: '',
+          addEventListener(event, fn) { if (event === 'load') onLoad = fn },
+          triggerLoad() { onLoad?.() },
+        }
+      },
+      head: { appendChild(el) { appended.push(el); return el } },
+      documentElement: { appendChild(el) { appended.push(el); return el } },
+    }
+    vm.runInNewContext(source, { URL, location, window: windowObj, navigator: navigatorObj, document: documentObj })
+    return { appended, fetchCalls, beaconCalls, origFetch, origBeacon, windowObj, navigatorObj }
+  }
+
+  for (const url of [
+    'https://msx-expert-xp800-staging.mvneves.workers.dev/',
+    'https://msx-expert-xp800.mvneves.workers.dev/',
+    'http://127.0.0.1:4173/',
+    'https://msx.mvneves.dev.evil.example/',
+  ]) {
+    const env = runBoot(url)
+    assert.equal(env.appended.length, 0, url)
+    assert.equal(env.windowObj.fetch, env.origFetch, url)
+    assert.equal(env.navigatorObj.sendBeacon, env.origBeacon, url)
+  }
+
+  const prod = runBoot('https://msx.mvneves.dev/?MACHINE=MSX2P#frag')
+  assert.equal(prod.appended.length, 1)
+  const loader = prod.appended[0]
+  assert.equal(loader.src, '/_glass/s.js')
+  assert.equal(loader.defer, true)
+  assert.equal(loader.referrerPolicy, 'no-referrer')
+  assert.equal(loader.fetchPriority, 'low')
+
+  let config = null
+  prod.windowObj.glass = { init: (cfg) => { config = cfg } }
+  loader.triggerLoad()
+  assert.equal(config.host, '/_glass')
+  assert.equal(config.project, 'msx-expert-xp800')
+  assert.equal(config.persistence, 'cookieless')
+  assert.equal(config.replay, false)
+  assert.equal(config.flags, false)
+  assert.deepEqual({ ...config.autocapture }, { pageviews: true, clicks: false, errors: false, webVitals: true })
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(config.beforeSend({
+      distinct_id: 'd1', user_id: 'u1', session_id: 's1',
+      url: 'https://msx.mvneves.dev/?MACHINE=MSX2P#frag',
+      referrer: 'https://example.org/path?secret=1#hash',
+      props: { source: 'https://msx.mvneves.dev/?q=1#top' },
+    }))),
+    {
+      distinct_id: null, user_id: null, session_id: null,
+      url: 'https://msx.mvneves.dev/',
+      referrer: 'https://example.org',
+      props: { source: 'https://msx.mvneves.dev/' },
+    },
+  )
+  assert.equal(
+    config.beforeSend({ url: 'https://msx.mvneves.dev/', referrer: 'https://msx.mvneves.dev/page?x=1#y' }).referrer,
+    'https://msx.mvneves.dev/page',
+  )
+
+  const plainCall = (call) => [call[0], { ...call[1] }]
+  await prod.windowObj.fetch('/_glass/e', { method: 'POST', body: '{}' })
+  assert.deepEqual(plainCall(prod.fetchCalls.at(-1)), ['/_glass/e', { method: 'POST', body: '{}', referrerPolicy: 'no-referrer' }])
+  await prod.windowObj.fetch('/favicon.svg', { method: 'GET' })
+  assert.deepEqual(plainCall(prod.fetchCalls.at(-1)), ['/favicon.svg', { method: 'GET' }])
+
+  assert.equal(prod.navigatorObj.sendBeacon('/_glass/e', '{}'), true)
+  assert.deepEqual(plainCall(prod.fetchCalls.at(-1)), ['/_glass/e', { method: 'POST', body: '{}', keepalive: true, referrerPolicy: 'no-referrer' }])
+  assert.equal(prod.navigatorObj.sendBeacon('/other', 'x'), true)
+  assert.deepEqual(prod.beaconCalls.at(-1), ['/other', 'x'])
 })

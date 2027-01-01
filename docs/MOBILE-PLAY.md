@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-19 against `8b0a918`. The target is a first successful turn with
 the game's CRT visible. Visits, downloads, a lit monitor and a title screen all
-fall short of that evidence. The app adds no tracking or ads.
+fall short of that evidence. The app has no ads, no third-party trackers, and no cookies or local storage (production records cookieless first-party pageviews and Web Vitals on /_glass; see [SECURITY.md](../SECURITY.md)).
 
 ## What changed and how to challenge it
 

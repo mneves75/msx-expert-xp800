@@ -140,7 +140,7 @@
       persistence: "cookieless",
       replay: false,
       flags: false,
-      autocapture: { pageviews: true, clicks: false, errors: true, webVitals: true },
+      autocapture: { pageviews: true, clicks: false, errors: false, webVitals: true },
       beforeSend: beforeSend,
     });
   }

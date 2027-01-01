@@ -6,7 +6,7 @@
 > para um emulador MSX real (WebMSX + C-BIOS), exibido num monitor CRT simulado com
 > fósforo, scanlines e aquecimento de tubo.
 
-Página única, sem backend e sem coleta de dados. Todo o conteúdo 3D (malhas e
+Página única, sem backend, sem contas e sem cookies ou armazenamento local; em msx.mvneves.dev registra apenas contagens próprias sem cookies (/_glass) de visualizações de página e métricas Web Vitals, sem armazenar ROMs nem parâmetros de URL. Todo o conteúdo 3D (malhas e
 texturas) é gerado proceduralmente em código. A imagem de abertura vem de uma
 captura dessa mesma cena, em formato vertical ou horizontal. O emulador
 WebMSX é carregado em runtime de CDN (jsDelivr), fixado por commit e verificado por
