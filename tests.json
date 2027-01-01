@@ -1,6 +1,6 @@
 {
-  "version": "0.9.0",
-  "date": "2026-12-28",
+  "version": "0.9.1",
+  "date": "2027-01-01",
   "measured": "First visit, size, live and quick taps compare 0.6.0 with 0.7.0. Desk measurements are of 0.8.3. Depth maps and the power-off captures are from 0.8.4. Opening view and interaction checks cover the 0.9.0 code.",
   "openingView": {
     "unit": "Local Chrome on 5b6cf2b, desktop and phone layouts, home and SPA fallback. See docs/performance.md for separate WebGL timings.",
