@@ -6,7 +6,7 @@
 > para um emulador MSX real (WebMSX + C-BIOS), exibido num monitor CRT simulado com
 > fósforo, scanlines e aquecimento de tubo.
 
-Página única, sem backend, sem contas e sem cookies ou armazenamento local; em msx.mvneves.dev registra apenas contagens próprias sem cookies (/_glass) de visualizações de página e métricas Web Vitals, sem armazenar ROMs nem parâmetros de URL. Todo o conteúdo 3D (malhas e
+Página única, sem backend, sem contas e sem cookies ou armazenamento local; em msx.mvneves.dev usa medição própria sem cookies (/_glass) para visualizações de página e métricas Web Vitals — o servidor deriva um identificador pseudônimo diário a partir de IP e User-Agent (sem gravar o IP bruto) e um agrupamento de sessão de 30 minutos, registra localização aproximada (país, região, cidade) e classe de dispositivo/navegador sem prazo automático de expiração configurado atualmente, e nunca recebe ROMs nem parâmetros de URL. Todo o conteúdo 3D (malhas e
 texturas) é gerado proceduralmente em código. A imagem de abertura vem de uma
 captura dessa mesma cena, em formato vertical ou horizontal. O emulador
 WebMSX é carregado em runtime de CDN (jsDelivr), fixado por commit e verificado por
