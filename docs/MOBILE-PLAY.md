@@ -2,7 +2,7 @@
 
 Reviewed 2026-12-19 against `8b0a918`. The target is a first successful turn with
 the game's CRT visible. Visits, downloads, a lit monitor and a title screen all
-fall short of that evidence. The app has no ads, no third-party trackers, and no cookies or local storage (production records cookieless first-party pageviews and Web Vitals on /_glass; see [SECURITY.md](../SECURITY.md)).
+fall short of that evidence. The app has no ads, no third-party trackers, and no cookies or local storage (production uses first-party cookieless analytics on /_glass for pageviews and Web Vitals: the server derives a daily-rotating visitor hash and 30-minute session bucket from IP and User-Agent without storing raw IPs, logs coarse country/region/city and device/browser/OS metadata, and currently has no automatic retention cutoff configured; see [SECURITY.md](../SECURITY.md)).
 
 ## What changed and how to challenge it
 

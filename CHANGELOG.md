@@ -16,7 +16,7 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 ### Changed
 
 - Update Three.js and its type definitions to 0.188.0 and Vite to 8.4.6.
-- Align `public/llms.txt`, `docs/MOBILE-PLAY.md`, and `SECURITY.md` with production cookieless analytics scope and zone route ownership.
+- Align `public/llms.txt`, `docs/MOBILE-PLAY.md`, and `SECURITY.md` with both client behavior and server-side Dataflare daily visitor hashing, 30-minute session buckets, coarse geo/device metadata, and current retention status (`GLASS_RETENTION_DAYS` unset).
 
 ### Security
 

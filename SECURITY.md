@@ -59,17 +59,26 @@ the release checkout and retain both files unchanged with the release evidence.
   HSTS, `nosniff`, and frame-denial headers. Practical bypass reports are welcome.
 - User-selected ROM bytes stay in browser memory and are never persisted or uploaded.
 - First-party cookieless analytics (`/glass-boot.js` and `/_glass/*`) runs only on
-  `https://msx.mvneves.dev` with `persistence: "cookieless"`, `replay: false`,
-  `flags: false`, and `autocapture: { pageviews: true, clicks: false, errors: false, webVitals: true }`
-  (error autocapture is disabled so local ROM filenames and stack traces are never
-  reported). Routes `msx.mvneves.dev/_glass/{s.js,e,f}` live on the maintainer's
-  Cloudflare zone (`mvneves.dev`) and point to the maintainer's own first-party
-  Dataflare Worker (`dataflare`, D1-backed, cookieless mode). `glass-boot.js` strips
-  queries and hashes, collapses cross-origin referrers to origin only, nulls event
-  identifiers, enforces zero cookies or `localStorage`/`sessionStorage` keys, and
-  guards `fetch` and `sendBeacon` (the only transports used by `/_glass/s.js`) with
-  `referrerPolicy: "no-referrer"`. Local, `workers.dev`, and staging builds make no
-  `/_glass/*` requests and leave `window.fetch` unpatched.
+  `https://msx.mvneves.dev`.
+  - Browser: `public/glass-boot.js` initializes `persistence: "cookieless"`,
+    `replay: false`, `flags: false`, and
+    `autocapture: { pageviews: true, clicks: false, errors: false, webVitals: true }`
+    (clicks and error autocapture are disabled so local ROM filenames and stack traces
+    are never sent), strips queries and hashes, collapses cross-origin referrers to
+    origin only, nulls client event identifiers, writes zero cookies or
+    `localStorage`/`sessionStorage` keys, and guards `fetch` and `sendBeacon` (the only
+    transports used by `/_glass/s.js`) with `referrerPolicy: "no-referrer"`. Local,
+    `workers.dev`, and staging builds make no `/_glass/*` requests and leave
+    `window.fetch` unpatched.
+  - Server: routes `msx.mvneves.dev/_glass/{s.js,e,f}` live on the maintainer's
+    Cloudflare zone (`mvneves.dev`) and point to the maintainer's own first-party
+    Dataflare Worker (`dataflare`, D1-backed, cookieless mode). On ingestion, the
+    Worker derives a daily-rotating pseudonymous visitor hash (`SHA-256` over server
+    secret, UTC day, project, IP, and User-Agent — raw IPs are not stored) and a
+    30-minute session bucket, records coarse Cloudflare edge location (country, region,
+    city) and device/browser/OS class per event, and currently retains event rows in D1
+    with no automatic expiry configured (`GLASS_RETENTION_DAYS` unset; deletion requests
+    or retention inquiries use the maintainer security contact above).
 - WebMSX URL-parameter configuration is disabled, so page query strings cannot replace
   the application's fixed emulator configuration. ROM files are limited to 2 MB before
   their contents are read, and archives are refused.
