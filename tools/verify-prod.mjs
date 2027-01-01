@@ -28,6 +28,16 @@ const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
 
 const errs = []
 const cspViolations = []
+const glassRequests = []
+const glassByRequest = new WeakMap()
+const isGlassPath = (rawUrl) => {
+  try {
+    const pathname = new URL(rawUrl).pathname
+    return pathname === '/_glass' || pathname.startsWith('/_glass/')
+  } catch {
+    return false
+  }
+}
 const classify = (text) => {
   if (/Content Security Policy|Refused to/i.test(text)) {
     cspViolations.push(text)
@@ -37,6 +47,25 @@ const classify = (text) => {
 }
 page.on('pageerror', (e) => classify(String(e)))
 page.on('console', (m) => { if (m.type() === 'error') classify(m.text()) })
+page.on('request', (req) => {
+  if (!isGlassPath(req.url())) return
+  const entry = {
+    url: req.url(),
+    method: req.method(),
+    referer: req.headers().referer ?? null,
+    postData: req.postData() ?? null,
+    status: null,
+    contentType: null,
+  }
+  glassRequests.push(entry)
+  glassByRequest.set(req, entry)
+})
+page.on('response', (res) => {
+  const entry = glassByRequest.get(res.request())
+  if (!entry) return
+  entry.status = res.status()
+  entry.contentType = res.headers()['content-type'] ?? null
+})
 
 const scenario = new URL(TARGET)
 scenario.searchParams.set('MACHINE', 'MSX2P')
@@ -139,6 +168,74 @@ expect(
   'pipeline de renderização íntegro',
   await page.evaluate(() => window.__msx?.engine?.isHealthy === true),
 )
+
+const storage = await page.evaluate(() => ({
+  cookie: document.cookie,
+  localLength: localStorage.length,
+  sessionLength: sessionStorage.length,
+  glassPatched: window.fetch?.__msxGlass === true,
+}))
+expect(
+  'sem cookies nem armazenamento local ou de sessão',
+  storage.cookie === '' && storage.localLength === 0 && storage.sessionLength === 0,
+  JSON.stringify(storage),
+)
+
+if (scenario.origin === 'https://msx.mvneves.dev') {
+  const deadline = Date.now() + 6_000
+  let flushed = false
+  while (Date.now() < deadline) {
+    const hasScript = glassRequests.some((r) => new URL(r.url).pathname === '/_glass/s.js' && r.status !== null)
+    const hasEvent = glassRequests.some((r) => new URL(r.url).pathname === '/_glass/e' && r.status !== null)
+    if (hasScript && hasEvent) break
+    if (!flushed && Date.now() > deadline - 4_000) {
+      flushed = true
+      await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  const sdk = glassRequests.find((r) => new URL(r.url).pathname === '/_glass/s.js')
+  const events = glassRequests.filter((r) => new URL(r.url).pathname === '/_glass/e')
+  expect(
+    'SDK Dataflare servido como JavaScript em produção',
+    sdk?.status === 200 && /javascript/i.test(sdk?.contentType ?? ''),
+    JSON.stringify({ status: sdk?.status, contentType: sdk?.contentType }),
+  )
+  expect(
+    'nenhuma requisição /_glass/* envia Referer',
+    glassRequests.length > 0 && glassRequests.every((r) => r.referer === null),
+    JSON.stringify(glassRequests.map((r) => ({ url: r.url, referer: r.referer }))),
+  )
+  const payloadIssue = events.map((ev) => {
+    if (!ev.status || ev.status < 200 || ev.status >= 300) return `status=${ev.status}`
+    const raw = ev.postData ?? ''
+    if (raw.includes('MACHINE') || raw.includes('SCREEN_ELEMENT_ID')) return 'query-param-leaked'
+    try {
+      const parsed = JSON.parse(raw)
+      const list = Array.isArray(parsed) ? parsed : (parsed.events ?? parsed.batch ?? [parsed])
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue
+        for (const key of ['distinct_id', 'user_id', 'session_id']) {
+          if (item[key] !== undefined && item[key] !== null) return `${key}-present`
+        }
+      }
+    } catch {
+      return 'non-json-payload'
+    }
+    return null
+  }).filter(Boolean)
+  expect(
+    'eventos /_glass/e aceitos sem query nem identificadores',
+    events.length > 0 && payloadIssue.length === 0,
+    JSON.stringify({ count: events.length, payloadIssue }),
+  )
+} else {
+  expect(
+    'analytics inerte fora da origem de produção',
+    glassRequests.length === 0 && storage.glassPatched === false,
+    JSON.stringify({ requests: glassRequests.length, glassPatched: storage.glassPatched }),
+  )
+}
 
 await page.evaluate(() => window.__msx.cameraRig.resetPose(true))
 await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
