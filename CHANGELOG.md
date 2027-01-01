@@ -16,7 +16,7 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 ### Changed
 
 - Update Three.js and its type definitions to 0.188.0 and Vite to 8.4.6.
-- Align `public/llms.txt`, `docs/MOBILE-PLAY.md`, and `SECURITY.md` with both client behavior and server-side Dataflare daily visitor hashing, 30-minute session buckets, coarse geo/device metadata, and current retention status (`GLASS_RETENTION_DAYS` unset).
+- Align `public/llms.txt`, `docs/MOBILE-PLAY.md`, and `SECURITY.md` with both client behavior and server-side Dataflare daily visitor hashing (`GLASS_SALT_SECRET`), 30-minute session buckets, URL/path/title/referrer and coarse geo/device/browser/OS metadata, 90-day automatic event retention (`GLASS_RETENTION_DAYS=90`), early erasure procedure (`deletePerson`), and D1 Time Travel restore handling.
 
 ### Security
 

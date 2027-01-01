@@ -73,12 +73,20 @@ the release checkout and retain both files unchanged with the release evidence.
   - Server: routes `msx.mvneves.dev/_glass/{s.js,e,f}` live on the maintainer's
     Cloudflare zone (`mvneves.dev`) and point to the maintainer's own first-party
     Dataflare Worker (`dataflare`, D1-backed, cookieless mode). On ingestion, the
-    Worker derives a daily-rotating pseudonymous visitor hash (`SHA-256` over server
-    secret, UTC day, project, IP, and User-Agent — raw IPs are not stored) and a
-    30-minute session bucket, records coarse Cloudflare edge location (country, region,
-    city) and device/browser/OS class per event, and currently retains event rows in D1
-    with no automatic expiry configured (`GLASS_RETENTION_DAYS` unset; deletion requests
-    or retention inquiries use the maintainer security contact above).
+    Worker derives a daily-rotating pseudonymous visitor hash (`SHA-256` over the
+    dedicated `GLASS_SALT_SECRET`, UTC day, project, IP, and User-Agent — raw IPs are
+    not stored) and a 30-minute session bucket, stores the page URL without query,
+    path, page title, origin-only referrer, coarse Cloudflare edge location (country,
+    region, city), and device/browser/OS class per event.
+  - Retention & erasure: `GLASS_RETENTION_DAYS` is set to `90` on `dataflare`, so the
+    hourly cron (`17 * * * *`) automatically deletes event rows older than 90 days.
+    For an earlier erasure request, contact the maintainer through the security channel
+    above (supplying the UTC date(s), IP address, and User-Agent enables recomputing
+    the daily `c_<hash>` with the server secret and running Dataflare's `deletePerson`
+    API to remove matching rows and links; without those details, date-scoped cleanup
+    may be used). Cloudflare D1 Time Travel point-in-time copies expire automatically
+    on Cloudflare's schedule, and any restore from Time Travel must re-apply logged
+    erasures (and re-run retention pruning) before serving traffic.
 - WebMSX URL-parameter configuration is disabled, so page query strings cannot replace
   the application's fixed emulator configuration. ROM files are limited to 2 MB before
   their contents are read, and archives are refused.
