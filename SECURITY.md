@@ -79,6 +79,9 @@ the release checkout and retain both files unchanged with the release evidence.
 - Staging uses a separate Worker name, so validation cannot overwrite production.
 - Header checks parse each required directive and reject broadened script/connect
   sources and unsafe inline/eval grants. Positive and negative controls test the guards.
-- An override pins a transitive package only while an advisory needs it. The last five were
-  removed on 2026-12-24: their consumers had moved past the patched versions, and the pins
-  held two of them below the versions their consumers ask for.
+- An override pins a transitive package only while an advisory needs it. The previous five
+  were removed on 2026-12-24 after their consumers moved past the patched versions. On
+  2027-01-01, `pnpm-workspace.yaml` added `ws: '>=8.23.4'` for the four high DoS advisories
+  in `wrangler > miniflare > ws` (`GHSA-rx28-c24h-x234`, `GHSA-w7p6-25gg-jppr`,
+  `GHSA-8862-65x6-997w`, `GHSA-25qv-j4h4-x525`); remove it once `miniflare` depends on
+  `ws >=8.23.4`.
