@@ -79,7 +79,8 @@ try {
   console.log(`Owned verification server: ${url} (${online ? 'CDN required' : 'CDN blocked'})`)
   if (!online && group !== 'machine') {
     const pages = readdirSync('dist', { recursive: true })
-      .filter(path => path.endsWith('.html'))
+      // Standalone static privacy notice has no 3D replica opening image; guarded by guards.test.mjs and verify-prod.mjs.
+      .filter(path => path.endsWith('.html') && path !== 'privacidade.html')
       .map(path => '/' + path.replaceAll('\\', '/').replace(/(^|\/)index\.html$/, '$1'))
     if (!pages.includes('/')) throw new Error('Missing built home page')
     pages.push('/nao-existe-spa-fallback')

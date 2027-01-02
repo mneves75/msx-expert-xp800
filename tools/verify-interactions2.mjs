@@ -774,8 +774,7 @@ await page.click('.hud__sheet-toggle')
 await page.keyboard.press('Shift+Tab')
 const reverseFocus = await page.evaluate(() => ({
   inside: document.querySelector('.hud__console').contains(document.activeElement),
-  last: document.activeElement?.getAttribute('aria-pressed') !== null &&
-    document.activeElement?.textContent.includes('Rotação automática'),
+  last: document.activeElement?.matches('a[href="/privacidade.html"]') === true,
 }))
 await page.keyboard.press('Tab')
 const forwardFocus = await page.evaluate(() => document.activeElement?.matches('.hud__sheet-close'))

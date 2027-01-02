@@ -3,6 +3,7 @@
 //
 // Point it at your deploy with the first argument or MSX_PROD_URL:
 //   node tools/verify-prod.mjs https://my-deploy.example.workers.dev/
+import { createHash } from 'node:crypto'
 import { launchBrowser, WEBMSX_URL, WEBMSX_INTEGRITY } from './browser.mjs'
 import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { mkdir } from 'node:fs/promises'
@@ -30,6 +31,7 @@ const errs = []
 const cspViolations = []
 const glassRequests = []
 const glassByRequest = new WeakMap()
+let faviconAllHeadersPromise = null
 const isGlassPath = (rawUrl) => {
   try {
     const pathname = new URL(rawUrl).pathname
@@ -38,6 +40,8 @@ const isGlassPath = (rawUrl) => {
     return false
   }
 }
+const hasNonEmptyReferer = (headers) =>
+  Object.entries(headers).some(([key, value]) => key.toLowerCase() === 'referer' && Boolean(value))
 const classify = (text) => {
   if (/Content Security Policy|Refused to/i.test(text)) {
     cspViolations.push(text)
@@ -48,14 +52,22 @@ const classify = (text) => {
 page.on('pageerror', (e) => classify(String(e)))
 page.on('console', (m) => { if (m.type() === 'error') classify(m.text()) })
 page.on('request', (req) => {
+  const pathname = (() => {
+    try { return new URL(req.url()).pathname } catch { return '' }
+  })()
+  if (pathname === '/favicon.svg' && faviconAllHeadersPromise === null) {
+    faviconAllHeadersPromise = req.allHeaders().catch(() => ({}))
+  }
   if (!isGlassPath(req.url())) return
   const entry = {
     url: req.url(),
     method: req.method(),
-    referer: req.headers().referer ?? null,
+    allHeadersPromise: req.allHeaders().catch(() => ({})),
     postData: req.postData() ?? null,
     status: null,
     contentType: null,
+    xContentTypeOptions: null,
+    sha256Promise: null,
   }
   glassRequests.push(entry)
   glassByRequest.set(req, entry)
@@ -65,6 +77,10 @@ page.on('response', (res) => {
   if (!entry) return
   entry.status = res.status()
   entry.contentType = res.headers()['content-type'] ?? null
+  entry.xContentTypeOptions = res.headers()['x-content-type-options'] ?? null
+  if (new URL(entry.url).pathname === '/_glass/s.js' && res.status() === 200) {
+    entry.sha256Promise = res.body().then((buf) => createHash('sha256').update(buf).digest('hex')).catch(() => null)
+  }
 })
 
 const scenario = new URL(TARGET)
@@ -181,6 +197,21 @@ expect(
   JSON.stringify(storage),
 )
 
+const privacyRes = await fetch(`${scenario.origin}/privacidade.html`, { cache: 'no-store' })
+const privacyText = await privacyRes.text()
+const privacyHeaders = Object.fromEntries([...privacyRes.headers.entries()].map(([k, v]) => [k.toLowerCase(), v]))
+expect(
+  'página /privacidade.html publicada com política e contato sem GitHub',
+  privacyRes.status === 200 &&
+    /^text\/html\b/i.test(privacyHeaders['content-type'] ?? '') &&
+    Boolean(privacyHeaders['content-security-policy']) &&
+    Boolean(privacyHeaders['strict-transport-security']) &&
+    privacyHeaders['x-content-type-options'] === 'nosniff' &&
+    privacyText.includes('contato@mvneves.dev') &&
+    privacyText.includes('90 dias'),
+  JSON.stringify({ status: privacyRes.status, type: privacyHeaders['content-type'] }),
+)
+
 if (scenario.origin === 'https://msx.mvneves.dev') {
   const deadline = Date.now() + 6_000
   let flushed = false
@@ -195,16 +226,31 @@ if (scenario.origin === 'https://msx.mvneves.dev') {
     await new Promise((r) => setTimeout(r, 200))
   }
   const sdk = glassRequests.find((r) => new URL(r.url).pathname === '/_glass/s.js')
+  const sdkSha256 = sdk?.sha256Promise ? await sdk.sha256Promise : null
   const events = glassRequests.filter((r) => new URL(r.url).pathname === '/_glass/e')
   expect(
     'SDK Dataflare servido como JavaScript em produção',
-    sdk?.status === 200 && /javascript/i.test(sdk?.contentType ?? ''),
-    JSON.stringify({ status: sdk?.status, contentType: sdk?.contentType }),
+    sdk?.status === 200 && /javascript/i.test(sdk?.contentType ?? '') && /^[0-9a-f]{64}$/.test(sdkSha256 ?? ''),
+    JSON.stringify({
+      status: sdk?.status,
+      contentType: sdk?.contentType,
+      sha256: sdkSha256,
+      xContentTypeOptions: sdk?.xContentTypeOptions,
+    }),
+  )
+  const faviconHeaders = faviconAllHeadersPromise ? await faviconAllHeadersPromise : {}
+  expect(
+    'controle positivo: /favicon.svg envia Referer no wire',
+    hasNonEmptyReferer(faviconHeaders),
+    JSON.stringify({ hasReferer: hasNonEmptyReferer(faviconHeaders) }),
+  )
+  const glassHeaders = await Promise.all(
+    glassRequests.map(async (r) => ({ url: r.url, headers: await r.allHeadersPromise })),
   )
   expect(
     'nenhuma requisição /_glass/* envia Referer',
-    glassRequests.length > 0 && glassRequests.every((r) => r.referer === null),
-    JSON.stringify(glassRequests.map((r) => ({ url: r.url, referer: r.referer }))),
+    glassHeaders.length > 0 && glassHeaders.every((r) => !hasNonEmptyReferer(r.headers)),
+    JSON.stringify(glassHeaders.map((r) => ({ url: r.url, hasReferer: hasNonEmptyReferer(r.headers) }))),
   )
   const payloadIssue = events.map((ev) => {
     if (!ev.status || ev.status < 200 || ev.status >= 300) return `status=${ev.status}`

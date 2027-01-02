@@ -7,11 +7,13 @@ backend, authentication, or server-side user-data storage.
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately through
+Report vulnerabilities privately by email at
+[`contato@mvneves.dev`](mailto:contato@mvneves.dev) (no GitHub account required) or
+through
 [GitHub Security Advisories](https://github.com/mneves75/msx-expert-xp800/security/advisories/new).
 Do not open a public issue. Expect an initial response within seven days.
-The [security contact](public/.well-known/security.txt) points to the same private
-channel. Renew its expiry before the date it lists.
+The [security contact](public/.well-known/security.txt) lists the same private
+channels. Renew its expiry before the date it lists.
 
 ## If a maintainer device or credential is compromised
 
@@ -80,13 +82,16 @@ the release checkout and retain both files unchanged with the release evidence.
     region, city), and device/browser/OS class per event.
   - Retention & erasure: `GLASS_RETENTION_DAYS` is set to `90` on `dataflare`, so the
     hourly cron (`17 * * * *`) automatically deletes event rows older than 90 days.
-    For an earlier erasure request, contact the maintainer through the security channel
-    above (supplying the UTC date(s), IP address, and User-Agent enables recomputing
-    the daily `c_<hash>` with the server secret and running Dataflare's `deletePerson`
-    API to remove matching rows and links; without those details, date-scoped cleanup
-    may be used). Cloudflare D1 Time Travel point-in-time copies expire automatically
-    on Cloudflare's schedule, and any restore from Time Travel must re-apply logged
-    erasures (and re-run retention pruning) before serving traffic.
+    Visitors can read the in-page privacy notice at `/privacidade.html` (linked from the
+    HUD Créditos section). For an earlier erasure request, email
+    `contato@mvneves.dev` (no GitHub account required) or use the GitHub Security
+    Advisories channel above (supplying the UTC date(s), IP address, and User-Agent
+    enables recomputing the daily `c_<hash>` with the server secret and running
+    Dataflare's `deletePerson` API to remove matching rows and links; without those
+    details, date-scoped cleanup may be used). Cloudflare D1 Time Travel point-in-time
+    copies expire automatically on Cloudflare's schedule, and any restore from Time
+    Travel must re-apply logged erasures (and re-run retention pruning) before serving
+    traffic.
 - WebMSX URL-parameter configuration is disabled, so page query strings cannot replace
   the application's fixed emulator configuration. ROM files are limited to 2 MB before
   their contents are read, and archives are refused.

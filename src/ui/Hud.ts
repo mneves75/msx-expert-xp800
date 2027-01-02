@@ -378,7 +378,12 @@ class Hud {
         'redistribuído aqui. Homenagem sem vínculo oficial: MSX, Gradiente e Expert são ' +
         'marcas de seus respectivos titulares.',
     )
-    return group('Créditos', 'creditos', credit)
+    const privacy = el(
+      'p',
+      { class: 'hud__credit' },
+      el('a', { href: '/privacidade.html', target: '_blank', rel: 'noopener' }, 'Privacidade e medição'),
+    )
+    return group('Créditos', 'creditos', credit, privacy)
   }
 
   /** O arquivo nunca sai do navegador: a interação recebe os bytes e os põe no cartucho preto. */
@@ -490,7 +495,7 @@ class Hud {
     const focused = document.activeElement
 
     if (event.key === 'Tab' && this.modal) {
-      const stops = [...this.console.querySelectorAll<HTMLElement>('button:enabled, select:enabled')]
+      const stops = [...this.console.querySelectorAll<HTMLElement>('button:enabled, select:enabled, a[href]')]
       if (event.shiftKey) stops.reverse()
       // Da última parada, ou de fora da folha, o foco volta à primeira.
       if (focused === stops.at(-1) || !this.console.contains(focused)) {

@@ -647,11 +647,23 @@
   color: var(--hud-ink-dim);
 }
 
+.hud__credit + .hud__credit {
+  margin-top: 0.3rem;
+}
+
 .hud__credit a {
   color: var(--hud-ink-dim);
   text-decoration: underline;
   text-decoration-color: var(--hud-line-strong);
   text-underline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .hud__credit a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
