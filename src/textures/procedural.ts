@@ -146,23 +146,79 @@ async function worleyField(size: number, cells: number, rng: () => number): Prom
 
   const f = makeField(size)
   const norm = cells / 1.15 // aproxima a distância máxima esperada
+  const cellOfX = new Uint32Array(size)
+  for (let x = 0; x < size; x++) cellOfX[x] = Math.floor(((x + 0.5) / size) * cells)
+  const dy2_0 = new Float64Array(stride)
+  const dy2_1 = new Float64Array(stride)
+  const dy2_2 = new Float64Array(stride)
+  const out = f.data
   await eachRow(size, (y) => {
     const v = (y + 0.5) / size
     const cy = Math.floor(v * cells)
-    for (let x = 0; x < size; x++) {
-      const u = (x + 0.5) / size
-      const cx = Math.floor(u * cells)
-      let best = Infinity
-      for (let row = cy; row <= cy + 2; row++) {
-        const start = row * stride + cx
-        for (let i = start; i < start + 3; i++) {
-          const dx = px[i]! - u
-          const dy = py[i]! - v
-          const d2 = dx * dx + dy * dy
-          if (d2 < best) best = d2
-        }
+    const r0 = cy * stride
+    const r1 = r0 + stride
+    const r2 = r1 + stride
+    for (let k = 0; k < stride; k++) {
+      const d0 = py[r0 + k]! - v
+      const d1 = py[r1 + k]! - v
+      const d2 = py[r2 + k]! - v
+      dy2_0[k] = d0 * d0
+      dy2_1[k] = d1 * d1
+      dy2_2[k] = d2 * d2
+    }
+    const rowOff = y * size
+    let x = 0
+    while (x < size) {
+      const cx = cellOfX[x]!
+      const p00 = px[r0 + cx]!
+      const p01 = px[r0 + cx + 1]!
+      const p02 = px[r0 + cx + 2]!
+      const p10 = px[r1 + cx]!
+      const p11 = px[r1 + cx + 1]!
+      const p12 = px[r1 + cx + 2]!
+      const p20 = px[r2 + cx]!
+      const p21 = px[r2 + cx + 1]!
+      const p22 = px[r2 + cx + 2]!
+      const q00 = dy2_0[cx]!
+      const q01 = dy2_0[cx + 1]!
+      const q02 = dy2_0[cx + 2]!
+      const q10 = dy2_1[cx]!
+      const q11 = dy2_1[cx + 1]!
+      const q12 = dy2_1[cx + 2]!
+      const q20 = dy2_2[cx]!
+      const q21 = dy2_2[cx + 1]!
+      const q22 = dy2_2[cx + 2]!
+      while (x < size && cellOfX[x] === cx) {
+        const u = (x + 0.5) / size
+        let dx = p00 - u
+        let best = dx * dx + q00
+        dx = p01 - u
+        let d2 = dx * dx + q01
+        if (d2 < best) best = d2
+        dx = p02 - u
+        d2 = dx * dx + q02
+        if (d2 < best) best = d2
+        dx = p10 - u
+        d2 = dx * dx + q10
+        if (d2 < best) best = d2
+        dx = p11 - u
+        d2 = dx * dx + q11
+        if (d2 < best) best = d2
+        dx = p12 - u
+        d2 = dx * dx + q12
+        if (d2 < best) best = d2
+        dx = p20 - u
+        d2 = dx * dx + q20
+        if (d2 < best) best = d2
+        dx = p21 - u
+        d2 = dx * dx + q21
+        if (d2 < best) best = d2
+        dx = p22 - u
+        d2 = dx * dx + q22
+        if (d2 < best) best = d2
+        out[rowOff + x] = clamp01(Math.sqrt(best) * norm)
+        x++
       }
-      f.data[y * size + x] = clamp01(Math.sqrt(best) * norm)
     }
   })
   return f
@@ -181,19 +237,24 @@ function normalize01({ data }: Field): void {
 }
 
 /** Desfoque box separável com wrap — suaviza o campo antes do Sobel. */
-async function blurField({ w, h, data }: Field): Promise<void> {
+async function blurField({ w, h, data }: Field, activeRow?: Uint8Array): Promise<void> {
   const tmp = new Float32Array(data.length)
+  const lastX = w - 1
   await eachRow(h, (y) => {
+    if (activeRow !== undefined && activeRow[y] === 0) return
     const row = y * w
-    for (let x = 0; x < w; x++) {
-      const left = x === 0 ? w - 1 : x - 1
-      const right = x + 1 === w ? 0 : x + 1
-      tmp[row + x] = (data[row + left]! + data[row + x]! + data[row + right]!) / 3
+    tmp[row] = (data[row + lastX]! + data[row]! + data[row + 1]!) / 3
+    for (let x = 1; x < lastX; x++) {
+      tmp[row + x] = (data[row + x - 1]! + data[row + x]! + data[row + x + 1]!) / 3
     }
+    tmp[row + lastX] = (data[row + lastX - 1]! + data[row + lastX]! + data[row]!) / 3
   })
   await eachRow(h, (y) => {
-    const above = ((y + h - 1) % h) * w
-    const below = ((y + 1) % h) * w
+    const yUp = (y + h - 1) % h
+    const yDown = (y + 1) % h
+    if (activeRow !== undefined && activeRow[yUp] === 0 && activeRow[y] === 0 && activeRow[yDown] === 0) return
+    const above = yUp * w
+    const below = yDown * w
     const row = y * w
     for (let x = 0; x < w; x++) {
       data[row + x] = (tmp[above + x]! + tmp[row + x]! + tmp[below + x]!) / 3
@@ -237,22 +298,45 @@ export function dataTexture(rgba: Uint8Array, { w, h }: Field, decal = false): T
 }
 
 /** Height field → normal map tangente (convenção OpenGL, +Y para cima). */
-async function normalTexture(f: Field, strength: number, decal = false): Promise<THREE.DataTexture> {
+async function normalTexture(f: Field, strength: number, decal = false, activeRow?: Uint8Array): Promise<THREE.DataTexture> {
   const { w, h, data } = f
   const rgba = new Uint8Array(w * h * 4)
+  if (activeRow !== undefined) {
+    // Pre-fill flat tangent normal (128, 128, 255, 255) endian-safely so empty decal rows skip Sobel.
+    rgba[0] = 128
+    rgba[1] = 128
+    rgba[2] = 255
+    rgba[3] = 255
+    const view = new Uint32Array(rgba.buffer)
+    view.fill(view[0]!)
+  }
+  const halfStrength = 0.5 * strength
+  const lastX = w - 1
   await eachRow(h, (y) => {
-    const up = ((y - 1 + h) % h) * w
-    const down = ((y + 1) % h) * w
+    const yUp = (y - 1 + h) % h
+    const yDown = (y + 1) % h
+    if (activeRow !== undefined && activeRow[yUp] === 0 && activeRow[y] === 0 && activeRow[yDown] === 0) return
+    const up = yUp * w
+    const down = yDown * w
     const row = y * w
     const outRow = (decal ? h - 1 - y : y) * w
     for (let x = 0; x < w; x++) {
-      const left = x === 0 ? w - 1 : x - 1
-      const right = x + 1 === w ? 0 : x + 1
-      const dx = (data[row + right]! - data[row + left]!) * 0.5 * strength
-      const dy = (data[down + x]! - data[up + x]!) * 0.5 * strength
+      const left = x === 0 ? lastX : x - 1
+      const right = x === lastX ? 0 : x + 1
+      const dxRaw = data[row + right]! - data[row + left]!
+      const dyRaw = data[down + x]! - data[up + x]!
+      const o = (outRow + x) * 4
+      if (dxRaw === 0 && dyRaw === 0) {
+        rgba[o] = 128
+        rgba[o + 1] = 128
+        rgba[o + 2] = 255
+        rgba[o + 3] = 255
+        continue
+      }
+      const dx = dxRaw * halfStrength
+      const dy = dyRaw * halfStrength
       // N = normalize(-dh/du, -dh/dv, 1); v cresce para cima, linha cresce para baixo.
       const inv = 1 / Math.sqrt(dx * dx + dy * dy + 1)
-      const o = (outRow + x) * 4
       rgba[o] = Math.round((-dx * inv * 0.5 + 0.5) * 255)
       rgba[o + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255)
       rgba[o + 2] = Math.round((inv * 0.5 + 0.5) * 255)
@@ -495,13 +579,12 @@ export async function dustMap({ coverage, clean, seed }: DustOptions): Promise<T
 
 /**
  * Conjunto de mapas de um decalque. A arte fica em `map` (com alfa), e a tinta
- * é levemente *saliente* (`normalMap`) e um pouco mais brilhante que o
- * substrato (`roughnessMap`), como serigrafia real sobre ABS.
+ * é levemente *saliente* (`normalMap`). A redução de rugosidade da tinta entra
+ * como escalar no material do decalque (onde `map.a == 0` a malha já é transparente).
  */
 export interface DecalMaps {
   readonly map: THREE.CanvasTexture
   readonly normalMap: THREE.DataTexture
-  readonly roughnessMap: THREE.DataTexture
 }
 
 /** Coordenadas em px do canvas, origem no canto superior esquerdo. */
@@ -516,15 +599,13 @@ export interface DecalOptions {
   readonly relief: number
   /** 0 = impressão perfeita, 1 = muito gasta/falhada. */
   readonly wear: number
-  /** Quanto a tinta reduz a rugosidade do substrato (0..1). */
-  readonly gloss: number
   readonly seed?: number
 }
 
 /** Renderiza a arte de serigrafia. `draw` recebe um contexto já com a cor da tinta. */
 export async function silkscreenDecal(
   draw: DecalDraw,
-  { width: w, height: h, ink, relief, wear, gloss, seed = 0x1e9d44 }: DecalOptions,
+  { width: w, height: h, ink, relief, wear, seed = 0x1e9d44 }: DecalOptions,
 ): Promise<DecalMaps> {
   const { canvas, ctx } = createCanvas(w, h)
   ctx.fillStyle = ctx.strokeStyle = ink
@@ -534,26 +615,57 @@ export async function silkscreenDecal(
   await breathe()
 
   const image = ctx.getImageData(0, 0, w, h)
-  const grain = await fbmField(w, h, Math.max(8, Math.round(w / 12)), 3, 0.55, createRng(seed))
+  // Tileable 256×256 wear grain preserves the exact ~12/6/3 px pinhole wavelengths
+  // without allocating multi-million-element lattices for pixels whose alpha is 0.
+  const tileSide = 256
+  const grain = await fbmField(tileSide, tileSide, Math.max(8, Math.round(tileSide / 12)), 3, 0.55, createRng(seed))
   normalize01(grain)
+  const grainData = grain.data
+
   const height = makeField(w, h)
-  const rough = makeField(w, h)
-  for (let i = 0; i < w * h; i++) {
-    // Falhas do tampo de impressão: bordas comem primeiro, com micro-furos.
-    const n = 1 - grain.data[i]!
-    const alpha = Math.round(image.data[i * 4 + 3]! * clamp01(1 - wear * n * n * 1.6))
-    image.data[i * 4 + 3] = alpha
-    height.data[i] = alpha / 255
-    rough.data[i] = 1 - (alpha / 255) * gloss
+  const hData = height.data
+  const activeRow = new Uint8Array(h)
+  const imgData = image.data
+  const wearScale = wear * 1.6
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w
+    const gy = (y & 255) << 8
+    let rowHasInk = 0
+    for (let x = 0; x < w; x++) {
+      const i = row + x
+      const rawAlpha = imgData[i * 4 + 3]!
+      if (rawAlpha === 0) continue
+      // Falhas do tampo de impressão: bordas comem primeiro, com micro-furos.
+      const n = 1 - grainData[gy | (x & 255)]!
+      const alpha = Math.round(rawAlpha * clamp01(1 - wearScale * n * n))
+      imgData[i * 4 + 3] = alpha
+      if (alpha === 0) continue
+      rowHasInk = 1
+      hData[i] = alpha / 255
+    }
+    activeRow[y] = rowHasInk
   }
   ctx.putImageData(image, 0, 0)
-  if (Math.min(w, h) >= 512) await blurField(height)
+
+  let normalActive = activeRow
+  if (Math.min(w, h) >= 512) {
+    await blurField(height, activeRow)
+    // Vertical blur expands active rows by ±1.
+    const expanded = new Uint8Array(h)
+    for (let y = 0; y < h; y++) {
+      if (activeRow[y] === 0) continue
+      expanded[(y + h - 1) % h] = 1
+      expanded[y] = 1
+      expanded[(y + 1) % h] = 1
+    }
+    normalActive = expanded
+  }
 
   const map = finish(new THREE.CanvasTexture(canvas), THREE.ClampToEdgeWrapping)
   map.colorSpace = THREE.SRGBColorSpace
   return {
     map,
-    normalMap: await normalTexture(height, relief, true),
-    roughnessMap: await grayTexture(rough, true),
+    normalMap: await normalTexture(height, relief, true, normalActive),
   }
 }

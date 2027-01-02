@@ -1,10 +1,10 @@
-import { CanvasTexture, LinearFilter, SRGBColorSpace, type Color } from 'three'
+import { CanvasTexture, LinearFilter, SRGBColorSpace, type Color, type Texture } from 'three'
 
 export type Slot = 'A' | 'B'
 
 /** What the tube can show: the internal screen or WebMSX. */
 export interface ScreenSource {
-  readonly texture: CanvasTexture
+  readonly texture: Texture
   /** Columns and lines of the video signal. The canvas behind the texture may have more pixels. */
   readonly width: number
   readonly height: number

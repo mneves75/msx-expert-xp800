@@ -47,8 +47,6 @@ const MIRROR_STRENGTH = 0.28
 const MIRROR_PERIOD = 2 / 60
 /** Quantas pegadas o shader considera. */
 const CONTACT_MAX = 8
-/** Quadros entre releituras das pegadas dos objetos. */
-const CONTACT_REFRESH = 240
 /** Lado do mapa de grão, em texels. Potência de dois: as coordenadas dão a volta por máscara. */
 const GRAIN_SIZE = 1024
 
@@ -263,6 +261,13 @@ class StudioDesk implements SceneModule {
   /** Quadros apresentados. */
   private frame = 0
   private sinceMirror = 0
+  private mirrorDirty = true
+  private mirrorW = 0
+  private mirrorH = 0
+  private screenMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null
+  private lookProbe: THREE.Mesh | null = null
+  private lastScreenKey = ''
+  private lastLookKey = ''
   private readonly mirrorView = new THREE.Matrix4()
   private readonly mirrorProjection = new THREE.Matrix4()
 
@@ -401,40 +406,88 @@ class StudioDesk implements SceneModule {
     })
   }
 
+  /** Snapshot of CRT image/controls and global display mode so the mirror only re-renders on change. */
+  private reflectedStateChanged(): boolean {
+    if (this.screenMesh === null) {
+      const found = this.ctx.scene.getObjectByName('crt-screen')
+      if (found instanceof THREE.Mesh) this.screenMesh = found as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+    }
+    if (this.lookProbe === null) {
+      const found = this.ctx.scene.getObjectByName('unidade-graphite')
+      if (found instanceof THREE.Mesh) this.lookProbe = found
+    }
+    let changed = false
+    const screen = this.screenMesh
+    if (screen !== null) {
+      const map = screen.material.map
+      const ver = (map?.userData as { crtContentVersion?: number } | undefined)?.crtContentVersion ?? 0
+      const u = (screen.material.userData as { crtUniforms?: Record<string, THREE.IUniform> }).crtUniforms
+      const w = typeof u?.['uWarmth']?.value === 'number' ? Math.round((u['uWarmth'].value as number) * 1000) : 0
+      const b = typeof u?.['uBrightness']?.value === 'number' ? Math.round((u['uBrightness'].value as number) * 1000) : 0
+      const c = typeof u?.['uContrast']?.value === 'number' ? Math.round((u['uContrast'].value as number) * 1000) : 0
+      const key = `${map?.uuid ?? ''}|${ver}|${w}|${b}|${c}`
+      if (key !== this.lastScreenKey) {
+        this.lastScreenKey = key
+        changed = true
+      }
+    }
+    const probe = this.lookProbe
+    if (probe !== null) {
+      const mat = probe.material as THREE.MeshPhysicalMaterial
+      const lookKey = `${mat.wireframe ? 1 : 0}${mat.transparent ? 1 : 0}`
+      if (lookKey !== this.lastLookKey) {
+        this.lastLookKey = lookKey
+        changed = true
+      }
+    }
+    return changed
+  }
+
   /** A câmera pode parar entre dois reflexos. Não dormir com a pose anterior na mesa. */
   update(): boolean {
     const { camera } = this.ctx
     return this.uniforms.uDeskReflectStrength.value !== 0 &&
-      (!this.mirrorView.equals(camera.matrixWorld) || !this.mirrorProjection.equals(camera.projectionMatrix))
+      (this.mirrorDirty ||
+        !this.mirrorView.equals(camera.matrixWorld) ||
+        !this.mirrorProjection.equals(camera.projectionMatrix))
   }
 
   beforeRender(dt: number): void {
-    const { renderer } = this.ctx
+    const { renderer, camera } = this.ctx
     // As pegadas só mudam quando alguém insere um cartucho ou move o joystick — mas o
     // módulo da mesa constrói antes de todos os outros, então a primeira leitura tem
     // de esperar a cena existir (o Engine garante WARM_FRAMES > 8). Quem move geometria
-    // projetora levanta o flag de sombra neste mesmo quadro (contrato de types.ts): com a
-    // máquina desligada a cena dorme ao fim da animação e a cadência de 240 quadros deixava
-    // a pegada velha na mesa. A releitura custa ~0,06 ms.
+    // projetora levanta o flag de sombra neste mesmo quadro (contrato de types.ts).
     const { frame } = this
-    if (renderer.shadowMap.needsUpdate || frame === 8 || (frame > 8 && frame % CONTACT_REFRESH === 0)) {
+    if (renderer.shadowMap.needsUpdate || frame === 8) {
       this.refreshContacts()
+      this.mirrorDirty = true
     }
+    if (this.reflectedStateChanged()) this.mirrorDirty = true
 
     this.frame += 1
     if (frame >= 2) this.sinceMirror += dt
     if (frame >= 2 && this.sinceMirror < MIRROR_PERIOD) return
     this.sinceMirror %= MIRROR_PERIOD
     if (this.uniforms.uDeskReflectStrength.value === 0) return
-    // Meia resolução escadeava visivelmente sob o painel traseiro (degraus horizontais de
-    // uns 4 px). A 0.7 / 1600 px o passo some sem custar um render inteiro.
+
     const canvas = renderer.domElement
     const width = Math.round(Math.min(1600, Math.max(256, canvas.width * 0.7)))
     const height = Math.max(128, Math.round(width * (canvas.height / canvas.width)))
-    this.mirror.getRenderTarget().setSize(width, height)
+    const cameraMoved =
+      !this.mirrorView.equals(camera.matrixWorld) || !this.mirrorProjection.equals(camera.projectionMatrix)
+    const sizeChanged = width !== this.mirrorW || height !== this.mirrorH
+    if (frame >= 2 && !this.mirrorDirty && !cameraMoved && !sizeChanged) return
+
+    if (sizeChanged) {
+      this.mirror.getRenderTarget().setSize(width, height)
+      this.mirrorW = width
+      this.mirrorH = height
+    }
     this.renderMirror()
-    this.mirrorView.copy(this.ctx.camera.matrixWorld)
-    this.mirrorProjection.copy(this.ctx.camera.projectionMatrix)
+    this.mirrorDirty = false
+    this.mirrorView.copy(camera.matrixWorld)
+    this.mirrorProjection.copy(camera.projectionMatrix)
   }
 }
 

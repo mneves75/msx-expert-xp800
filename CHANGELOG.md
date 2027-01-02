@@ -6,6 +6,24 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.9.2] — 2027-01-02
+
+### Changed
+
+- Accelerate 3D hover picking with a watertight flat-array AABB Triangle BVH (`src/interaction/raycastBvh.ts`), front-to-back object pruning, spatial-median Quickselect fallback on skewed partitions, and `InstancedMesh` aggregate bounds, cutting hover picking over the CRT screen from 4.489 ms to 0.020 ms mean while preserving Three.js raycast equivalence (layers, drawRange, multi-material groups, equidistant ordering, oblique `far` precision, and dynamic geometry updates).
+- Fuse per-frame depth-of-field into a single premultiplied 3×3 sub-texel pass over `RG8` CoC targets, removing six per-frame passes and two full-resolution `RGBA16F` render targets (`-51.4 MB` VRAM at 1080p) while preserving stationary depth caching (`I41`).
+- Downsize SMAA intermediate targets to `RG8` edges (`2 B/px`) and `RGBA8` weights (`4 B/px`), and optimize procedural `smaaTables.ts` generation with exact closed-form diagonal/ortho integration (`162.1 ms` → `1.69 ms` in Node, byte-identical SHA-256).
+- Move the 32-tap CRT halation and 10-tap composite chroma/dot-crawl filters into a 272×240 MRT prepass (`count: 2`), reducing per-pixel texture fetches at 1536×1152 from 47 to 3 with exact normalized Gaussian chroma weights.
+- Replace the procedural BASIC 2D `<canvas>` + `putImageData` upload with a direct `DataTexture` upload (`SRGBColorSpace`, `flipY = true`, no mipmaps) and eliminate per-frame JS allocations in `CrtShader`, `Interactions`, `PostFX`, and `WebMsxBridge`.
+- Replace periodic `frame % 240` desk mirror polling with event-driven invalidation keyed on camera pose, viewport size, CRT content/warmth/controls, and display mode, preserving `I40`.
+- Optimize procedural boot textures (`worleyField` cell-column unrolling, branchless interior blur/normal fast paths, tileable 256×256 silkscreen wear grain with sparse row skipping, and scalar decal roughness) and align `Materials.ts` anisotropy with `MainUnit.ts`/`Desk.ts` to eliminate duplicate 1024×1024 GPU textures (`-10.7 MB` VRAM) and cut cold 3D boot (`__msxReady`) from `1,580 ms` to `754 ms` median while keeping all 8 tracked texture hashes bit-exact.
+- Merge static same-material, same-shadow-flag sub-meshes across `Cartridge`, `CrtMonitor`, `Joystick`, `Keyboard`, and `MainUnit` (preserving exact `docs/SPEC.md` finishes, shadow flags, and `joystick-bola` origin), cutting total GPU VRAM at 1080p from `564.58 MB` to `438.32 MB` (`-126.26 MB`).
+
+### Fixed
+
+- Disconnect `RaycastPicker`'s `ResizeObserver`, clear tooltip timers/DOM, and dispose its internal box geometry/material when `signal` aborts.
+- Release strong mesh references from `raycastBvh.ts`'s scratch candidate pool on every `pickNearest` return so disposed scenes can be garbage-collected.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

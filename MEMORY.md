@@ -10,6 +10,13 @@ For the live version, read the page's `application-version` and `app-commit` met
 The [mobile play audit](docs/MOBILE-PLAY.md) records the 0.3.0 design and replay steps.
 See [memory/2026-12-19.md](memory/2026-12-19.md) for the `v0.5.0` wire/startup hillclimb,
 formal `everystate` models, `dist/` shader smoke gate, and expanded layout audit.
+Version **0.9.2** eliminates hot-path bottlenecks across raycasting, DoF, CRT filtering,
+procedural boot textures, SMAA LUT generation, and VRAM duplication: cold boot drops from
+1,580 ms to 754 ms median, hover picking from 4.489 ms to 0.020 ms via a flat-array
+Triangle BVH, powered-on 1080p frame time from 8.51 ms to 5.10 ms, and GPU VRAM from
+564.58 MB to 438.32 MB (`-126.26 MB`) with all 8 tracked texture hashes and SMAA digests
+unchanged. See [the 0.9.2 audit](docs/performance.md#hot-path-and-hardware-limit-audit-in-092)
+and [memory/2027-01-02.md](memory/2027-01-02.md).
 Version **0.8.4** reuses depth maps during stationary CRT updates and finishes the
 last reflection before settling. See [the paired measurements](docs/performance.md#depth-maps-while-basic-runs).
 

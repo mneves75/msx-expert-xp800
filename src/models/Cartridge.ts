@@ -24,6 +24,7 @@
  */
 
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clamp, smooth01 } from '../core/util'
 import { eachRow, yieldToMain } from '../core/cooperative'
 import { derive, type MaterialLibrary } from '../core/Materials'
@@ -429,6 +430,11 @@ async function fbm(
   rng: () => number,
 ): Promise<Float32Array> {
   const out = new Float32Array(w * h)
+  const col = new Uint32Array(w)
+  const colNext = new Uint32Array(w)
+  const weightX = new Float64Array(w)
+  const top = new Float64Array(w)
+  const bottom = new Float64Array(w)
   let amp = 1
   let total = 0
   for (let octave = 0; octave < octaves; octave++) {
@@ -436,25 +442,42 @@ async function fbm(
     const lattice = randomGrid(n, rng)
     const sx = n / w
     const sy = n / h
-    await eachRow(h, (y) => {
-      const y0 = Math.floor(y * sy)
-      const ty = smooth01(y * sy - y0)
-      const row0 = y0 * n
-      const row1 = ((y0 + 1) % n) * n
+    for (let x = 0; x < w; x++) {
+      const fx = x * sx
+      const x0 = Math.floor(fx)
+      col[x] = x0
+      colNext[x] = x0 + 1 === n ? 0 : x0 + 1
+      weightX[x] = smooth01(fx - x0)
+    }
+    let previous = -1
+    const interpolate = (dst: Float64Array, rowOffset: number): void => {
       for (let x = 0; x < w; x++) {
-        const x0 = Math.floor(x * sx)
-        const x1 = (x0 + 1) % n
-        const tx = smooth01(x * sx - x0)
-        const near = lattice[row0 + x0]! * (1 - tx) + lattice[row0 + x1]! * tx
-        const far = lattice[row1 + x0]! * (1 - tx) + lattice[row1 + x1]! * tx
+        const tx = weightX[x]!
+        dst[x] = lattice[rowOffset + col[x]!]! * (1 - tx) + lattice[rowOffset + colNext[x]!]! * tx
+      }
+    }
+    await eachRow(h, (y) => {
+      const fy = y * sy
+      const y0 = Math.floor(fy)
+      if (previous !== y0) {
+        interpolate(top, y0 * n)
+        interpolate(bottom, ((y0 + 1) % n) * n)
+        previous = y0
+      }
+      const ty = smooth01(fy - y0)
+      const oneMinusTy = 1 - ty
+      const row = y * w
+      for (let x = 0; x < w; x++) {
         // Cada oitava entra em float32; em precisão dupla alguns texels mudam.
-        out[y * w + x]! += Math.fround(near * (1 - ty) + far * ty) * amp
+        out[row + x]! += Math.fround(top[x]! * oneMinusTy + bottom[x]! * ty) * amp
       }
     })
     total += amp
     amp *= gain
   }
-  return out.map((v) => v / total)
+  const invTotal = 1 / total
+  for (let i = 0; i < out.length; i++) out[i]! *= invTotal
+  return out
 }
 
 /**
@@ -579,18 +602,21 @@ const RIB_Z0 = 0.0115
  *  nervura (que atravessa toda a espessura) escaparia da silhueta. */
 const RIB_PITCH = 0.0026
 
-function buildRibs(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geometry, material, RIB_COUNT * 2)
-  mesh.name = 'cartucho-nervuras'
-  mesh.castShadow = true
-  mesh.receiveShadow = true
-  const matrix = new THREE.Matrix4()
-  for (let i = 0; i < mesh.count; i++) {
+/** Combina a tampa com as 14 nervuras laterais (mesmo material e sombras) numa única chamada. */
+function topShellWithRibsGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [halfShellGeometry(1)]
+  const baseRib = new THREE.CylinderGeometry(RIB_RADIUS, RIB_RADIUS, T - 0.0004, 10).toNonIndexed()
+  for (let i = 0; i < RIB_COUNT * 2; i++) {
     const side = i < RIB_COUNT ? -1 : 1
     const z = RIB_Z0 + (i % RIB_COUNT) * RIB_PITCH
-    mesh.setMatrixAt(i, matrix.makeTranslation(side * (W / 2 - RIB_RADIUS + RIB_PROUD), 0, z))
+    parts.push(baseRib.clone().translate(side * (W / 2 - RIB_RADIUS + RIB_PROUD), 0, z))
   }
-  return mesh
+  baseRib.dispose()
+  const merged = mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  merged.computeBoundingBox()
+  merged.computeBoundingSphere()
+  return merged
 }
 
 const PCB_WIDTH = 0.066
@@ -683,15 +709,19 @@ function labelGeometry(spec: LabelSpec, seed: number): THREE.BufferGeometry {
   geometry.computeBoundingSphere()
 
   // A BoxGeometry vem com 6 grupos (+X, −X, +Y, −Y, +Z, −Z) e o three emite uma
-  // chamada de desenho por grupo. Só a face +Y leva a arte (material 1); as outras
-  // cinco são o mesmo corte de papel (material 0), e como o buffer é contíguo dá
-  // para fundi-las em dois grupos — 3 chamadas em vez de 6.
+  // chamada de desenho por grupo. Reordenar os índices põe a face +Y (material 1)
+  // primeiro e junta as outras cinco (material 0) num único grupo — 2 chamadas.
   const face = geometry.groups[2]!
-  const rest = face.start + face.count
+  const index = geometry.index!
+  const src = index.array
+  const reordered = new (src.constructor as Uint16ArrayConstructor | Uint32ArrayConstructor)(src.length)
+  reordered.set(src.subarray(face.start, face.start + face.count), 0)
+  reordered.set(src.subarray(0, face.start), face.count)
+  reordered.set(src.subarray(face.start + face.count), face.count + face.start)
+  geometry.setIndex(new THREE.BufferAttribute(reordered, 1))
   geometry.clearGroups()
-  geometry.addGroup(0, face.start, 0)
-  geometry.addGroup(face.start, face.count, 1)
-  geometry.addGroup(rest, geometry.index!.count - rest, 0)
+  geometry.addGroup(0, face.count, 1)
+  geometry.addGroup(face.count, src.length - face.count, 0)
   return geometry
 }
 
@@ -770,12 +800,11 @@ async function buildMaterials(info: CartridgeInfo, lib: MaterialLibrary): Promis
 // ---------------------------------------------------------------------------
 
 /** Geometrias iguais nos dois cartuchos. */
-type SharedGeometry = Record<'top' | 'bottom' | 'rib' | 'pcb' | 'contact', THREE.BufferGeometry>
+type SharedGeometry = Record<'top' | 'bottom' | 'pcb' | 'contact', THREE.BufferGeometry>
 
 const buildSharedGeometry = (): SharedGeometry => ({
-  top: halfShellGeometry(1),
+  top: topShellWithRibsGeometry(),
   bottom: halfShellGeometry(-1),
-  rib: new THREE.CylinderGeometry(RIB_RADIUS, RIB_RADIUS, T - 0.0004, 10),
   pcb: pcbGeometry(),
   contact: contactGeometry(),
 })
@@ -807,7 +836,6 @@ async function buildCartridge(
   }
   add('cartucho-casca-superior', shared.top, shellTop)
   add('cartucho-casca-inferior', shared.bottom, shellBottom)
-  group.add(buildRibs(shared.rib, shellTop))
   add('cartucho-placa', shared.pcb, pcb)
   group.add(buildContacts(shared.contact, contacts, info.desgasteContatos))
   const label = add('cartucho-etiqueta', labelGeometry(etiqueta, hashString(`label:${id}`)), [labelEdge, labelFace])

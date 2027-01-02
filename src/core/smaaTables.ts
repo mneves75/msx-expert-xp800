@@ -123,13 +123,45 @@ function diagPixelCoverage(
   const ym = (p1y + p2y) * 0.5
   const a = p2y - p1y
   const b = p1x - p2x
+
+  // Linear half-plane over [px, px+1] × [py, py+1]: check the two extremal corners first.
+  const fMin = a * (px + (a < 0 ? 1 : 0) - xm) + b * (py + (b < 0 ? 1 : 0) - ym)
+  if (fMin > 0) return 1
+  const fMax = a * (px + (a > 0 ? 1 : 0) - xm) + b * (py + (b > 0 ? 1 : 0) - ym)
+  if (fMax <= 0) return 0
+
   const inv = 1 / (DIAG_SAMPLES - 1)
+  const last = DIAG_SAMPLES - 1
+  const invB = b === 0 ? 0 : -1 / (b * inv)
   let hits = 0
   for (let x = 0; x < DIAG_SAMPLES; x++) {
-    const sx = px + x * inv - xm
-    const ax = a * sx
-    for (let y = 0; y < DIAG_SAMPLES; y++) {
-      if (ax + b * (py + y * inv - ym) > 0) hits++
+    const ax = a * (px + x * inv - xm)
+    if (b === 0) {
+      if (ax > 0) hits += DIAG_SAMPLES
+      continue
+    }
+    const v0 = ax + b * (py - ym)
+    const v1 = ax + b * (py + last * inv - ym)
+    if (b < 0) {
+      if (v0 <= 0) continue
+      if (v1 > 0) {
+        hits += DIAG_SAMPLES
+        continue
+      }
+      let k = Math.min(last, Math.max(0, Math.floor(v0 * invB)))
+      while (k >= 0 && !(ax + b * (py + k * inv - ym) > 0)) k--
+      while (k < last && ax + b * (py + (k + 1) * inv - ym) > 0) k++
+      hits += k + 1
+    } else {
+      if (v1 <= 0) continue
+      if (v0 > 0) {
+        hits += DIAG_SAMPLES
+        continue
+      }
+      let k = Math.min(last, Math.max(0, Math.ceil(v0 * invB)))
+      while (k > 0 && ax + b * (py + (k - 1) * inv - ym) > 0) k--
+      while (k <= last && !(ax + b * (py + k * inv - ym) > 0)) k++
+      hits += DIAG_SAMPLES - k
     }
   }
   return hits / (DIAG_SAMPLES * DIAG_SAMPLES)
@@ -222,15 +254,39 @@ export function buildSmaaAreaData(): Uint8Array {
     const ox = sub === 0 ? 0 : 0.25
     const oy = sub === 0 ? 0 : -0.25
     const diagBaseY = sub * 4 * DIAG_SIZE
-    for (let pattern = 0; pattern < 16; pattern++) {
-      const slot = EDGES_DIAG[pattern]!
-      const sx = 80 + slot[0] * DIAG_SIZE
-      const sy = diagBaseY + slot[1] * DIAG_SIZE
-      if (sy >= 96) continue
+    if (sub === 0) {
+      // With zero subsample offset every pattern indexes the same 8 diagonal basis cases.
+      const caseR = new Float64Array(8)
+      const caseG = new Float64Array(8)
       for (let right = 0; right < DIAG_SIZE; right++) {
         for (let left = 0; left < DIAG_SIZE; left++) {
-          const [r, g] = areaDiag(pattern, left, right, ox, oy)
-          writePixel(sx + left, sy + right, r, g)
+          const d = left + right + 1
+          for (let ci = 0; ci < 8; ci++) {
+            const c = DIAG_CASES[ci]!
+            caseR[ci] = 1 - diagPixelCoverage(c[0], c[1], c[2] + d, c[3] + d, 1 + left, left)
+            caseG[ci] = diagPixelCoverage(c[0], c[1], c[2] + d, c[3] + d, 1 + left, 1 + left)
+          }
+          for (let pattern = 0; pattern < 16; pattern++) {
+            const slot = EDGES_DIAG[pattern]!
+            const [i1, i2] = DIAG_PATTERNS[pattern]!
+            const r = i1 === i2 ? caseR[i1]! : (caseR[i1]! + caseR[i2]!) * 0.5
+            const g = i1 === i2 ? caseG[i1]! : (caseG[i1]! + caseG[i2]!) * 0.5
+            writePixel(80 + slot[0] * DIAG_SIZE + left, diagBaseY + slot[1] * DIAG_SIZE + right, r, g)
+          }
+        }
+      }
+    } else {
+      for (let pattern = 0; pattern < 16; pattern++) {
+        const slot = EDGES_DIAG[pattern]!
+        const sx = 80 + slot[0] * DIAG_SIZE
+        const sy = diagBaseY + slot[1] * DIAG_SIZE
+        if (sy >= 96) continue
+        const maxRight = Math.min(DIAG_SIZE, 96 - sy)
+        for (let right = 0; right < maxRight; right++) {
+          for (let left = 0; left < DIAG_SIZE; left++) {
+            const [r, g] = areaDiag(pattern, left, right, ox, oy)
+            writePixel(sx + left, sy + right, r, g)
+          }
         }
       }
     }

@@ -10,6 +10,8 @@ import { checkDeploymentHeaders } from './deployment-headers.mjs'
 import { assertScreenEvidence, CaptureAbort } from './capture-guard.mjs'
 import { targetUrl, WEBMSX_INTEGRITY, WEBMSX_URL } from './browser.mjs'
 import { buildSmaaAreaData, buildSmaaSearchData } from '../src/core/smaaTables.ts'
+import { pickNearest } from '../src/interaction/raycastBvh.ts'
+import * as THREE from 'three'
 import { packLights } from './pack-lights.mjs'
 import { dropUnusedBranches, findUnusedMembers, UNUSED_SHADER_FEATURES } from './shrink.mjs'
 
@@ -346,4 +348,211 @@ test('cookieless analytics stays inert off production and sanitizes events on pr
   assert.deepEqual(plainCall(prod.fetchCalls.at(-1)), ['/_glass/e', { method: 'POST', body: '{}', keepalive: true, referrerPolicy: 'no-referrer' }])
   assert.equal(prod.navigatorObj.sendBeacon('/other', 'x'), true)
   assert.deepEqual(prod.beaconCalls.at(-1), ['/other', 'x'])
+})
+
+test('BVH raycast matches Three Raycaster across sides, instances, flat planes, and dynamic updates', () => {
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.45, 32, 24), new THREE.MeshBasicMaterial({ side: THREE.FrontSide }))
+  sphere.position.set(0.1, 0.2, -0.3)
+  sphere.scale.set(1.4, 0.7, 1.1)
+  sphere.rotation.set(0.3, 0.7, -0.2)
+
+  const torus = new THREE.Mesh(new THREE.TorusKnotGeometry(0.28, 0.07, 64, 16), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  torus.position.set(-0.2, 0.1, 0.2)
+
+  const backBox = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshBasicMaterial({ side: THREE.BackSide }))
+  backBox.position.set(0.4, -0.1, 0.3)
+
+  const nonIdx = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.6, 32).toNonIndexed(), new THREE.MeshBasicMaterial({ side: THREE.FrontSide }))
+  nonIdx.position.set(-0.35, -0.2, -0.1)
+
+  const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), new THREE.MeshBasicMaterial(), 40)
+  const mat = new THREE.Matrix4()
+  for (let i = 0; i < 40; i++) {
+    mat.makeTranslation(((i % 8) - 3.5) * 0.11, -0.35, (Math.floor(i / 8) - 2) * 0.11)
+    inst.setMatrixAt(i, mat)
+  }
+  inst.position.set(0, 0.05, 0.2)
+  inst.rotation.x = 0.05
+
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ side: THREE.FrontSide }))
+  plane.position.set(0, 0, 0.45)
+
+  const objects = [sphere, torus, backBox, nonIdx, inst, plane]
+  for (const o of objects) o.updateMatrixWorld(true)
+
+  let seed = 1337
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) | 0
+    return ((seed >>> 8) & 0xffffff) / 0x1000000
+  }
+  const raycaster = new THREE.Raycaster()
+  let hits = 0
+  for (let i = 0; i < 600; i++) {
+    const origin = new THREE.Vector3((rand() - 0.5) * 3, (rand() - 0.5) * 3, (rand() - 0.5) * 3)
+    const target = new THREE.Vector3((rand() - 0.5) * 1.2, (rand() - 0.5) * 1.2, (rand() - 0.5) * 1.2)
+    raycaster.set(origin, target.sub(origin).normalize())
+    const [ref] = raycaster.intersectObjects(objects, false)
+    const got = pickNearest(raycaster, objects)
+    if (ref) hits++
+    assert.equal(got?.object ?? null, ref?.object ?? null)
+    assert.equal(got?.instanceId, ref?.instanceId)
+    if (ref && got) assert.ok(Math.abs(ref.distance - got.distance) < 1e-6)
+  }
+  assert.ok(hits > 200)
+
+  // Dynamic vertex update (e.g. joystick gaiter / cables) without manual computeBoundingBox()
+  // must invalidate both cached bounds and the cached BVH.
+  const pos = sphere.geometry.getAttribute('position')
+  for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 2)
+  pos.needsUpdate = true
+  const movedCenter = sphere.localToWorld(new THREE.Vector3(2, 0, 0))
+  raycaster.set(new THREE.Vector3(movedCenter.x, movedCenter.y, movedCenter.z + 2), new THREE.Vector3(0, 0, -1))
+  const movedGot = pickNearest(raycaster, [sphere])
+  sphere.geometry.computeBoundingSphere()
+  const [movedRef] = raycaster.intersectObjects([sphere], false)
+  assert.equal(movedGot?.object, sphere)
+  assert.ok(movedRef && movedGot && Math.abs(movedRef.distance - movedGot.distance) < 1e-6)
+
+  // Dynamic instanceMatrix update, count increase, and shared geometry change must invalidate bounds.
+  inst.count = 40
+  inst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(3, 0, 0))
+  inst.instanceMatrix.needsUpdate = true
+  raycaster.set(new THREE.Vector3(3, 0.05, 2), new THREE.Vector3(0, 0, -1))
+  const instGot = pickNearest(raycaster, [inst])
+  assert.equal(instGot?.object, inst)
+  assert.equal(instGot?.instanceId, 0)
+
+  const growInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshBasicMaterial(), 4)
+  growInst.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 0, 0))
+  growInst.setMatrixAt(1, new THREE.Matrix4().makeTranslation(2, 0, 0))
+  growInst.count = 1
+  growInst.updateMatrixWorld(true)
+  raycaster.set(new THREE.Vector3(2, 0, 2), new THREE.Vector3(0, 0, -1))
+  assert.equal(pickNearest(raycaster, [growInst]), null)
+  growInst.count = 2
+  assert.equal(pickNearest(raycaster, [growInst])?.instanceId, 1)
+
+  // Empty drawRange and drawRange / index swaps must never hang or return stale hits.
+  const emptyPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 6, 6), new THREE.MeshBasicMaterial())
+  emptyPlane.updateMatrixWorld(true)
+  raycaster.set(new THREE.Vector3(0, 0, 2), new THREE.Vector3(0, 0, -1))
+  assert.equal(pickNearest(raycaster, [emptyPlane])?.object, emptyPlane)
+  emptyPlane.geometry.setDrawRange(0, 0)
+  assert.equal(pickNearest(raycaster, [emptyPlane]), null)
+  emptyPlane.geometry.setDrawRange(0, Infinity)
+  assert.equal(pickNearest(raycaster, [emptyPlane])?.object, emptyPlane)
+
+  // Pathological exponentially shrinking overlapping triangles must not overflow stack or hang.
+  const skewedPos = new Float32Array(90 * 9)
+  for (let i = 0; i < 90; i++) {
+    const w = Math.pow(0.5, i)
+    const o = i * 9
+    skewedPos[o] = 0
+    skewedPos[o + 1] = 0
+    skewedPos[o + 2] = -i * 1e-4
+    skewedPos[o + 3] = w
+    skewedPos[o + 4] = 0
+    skewedPos[o + 5] = -i * 1e-4
+    skewedPos[o + 6] = 0
+    skewedPos[o + 7] = w
+    skewedPos[o + 8] = -i * 1e-4
+  }
+  const skewedGeo = new THREE.BufferGeometry()
+  skewedGeo.setAttribute('position', new THREE.BufferAttribute(skewedPos, 3))
+  const skewedMesh = new THREE.Mesh(skewedGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  skewedMesh.updateMatrixWorld(true)
+  raycaster.set(new THREE.Vector3(0.01, 0.01, 1), new THREE.Vector3(0, 0, -1))
+  const [skewRef] = raycaster.intersectObjects([skewedMesh], false)
+  const skewGot = pickNearest(raycaster, [skewedMesh])
+  assert.equal(skewGot?.object, skewRef?.object)
+  assert.ok(skewRef && skewGot && Math.abs(skewRef.distance - skewGot.distance) < 1e-6)
+
+  // Parallel ray on maximum slab boundary, inclusive `far`, and raycaster layers.
+  const edgePlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  edgePlane.updateMatrixWorld(true)
+  raycaster.set(new THREE.Vector3(0.5, 0, 1), new THREE.Vector3(0, 0, -1))
+  raycaster.near = 0
+  raycaster.far = 1
+  const [edgeRef] = raycaster.intersectObjects([edgePlane], false)
+  const edgeGot = pickNearest(raycaster, [edgePlane])
+  assert.equal(edgeGot?.object, edgeRef?.object)
+  edgePlane.layers.set(2)
+  assert.equal(pickNearest(raycaster, [edgePlane]), null)
+
+  // Normalized integer attributes and multi-material meshes (both contiguous uniform-side
+  // groups on the BVH fast path and uncovered/mixed-side groups on the fallback) match Three.
+  const normGeo = new THREE.BufferGeometry()
+  normGeo.setAttribute('position', new THREE.Int16BufferAttribute([0, 0, 0, 32767, 0, 0, 0, 32767, 0], 3, true))
+  const normMesh = new THREE.Mesh(normGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  normMesh.updateMatrixWorld(true)
+  raycaster.far = Infinity
+  raycaster.set(new THREE.Vector3(0.2, 0.2, 1), new THREE.Vector3(0, 0, -1))
+  const [normRef] = raycaster.intersectObjects([normMesh], false)
+  const normGot = pickNearest(raycaster, [normMesh])
+  assert.equal(normGot?.object, normRef?.object)
+
+  const multiGeo = new THREE.PlaneGeometry(1, 1, 6, 6)
+  const idxCount = multiGeo.index.count
+  const halfIdx = Math.floor(idxCount / 6) * 3
+  multiGeo.clearGroups()
+  multiGeo.addGroup(0, halfIdx, 0)
+  multiGeo.addGroup(halfIdx, idxCount - halfIdx, 1)
+  const multiMesh = new THREE.Mesh(multiGeo, [
+    new THREE.MeshBasicMaterial({ side: THREE.FrontSide }),
+    new THREE.MeshBasicMaterial({ side: THREE.FrontSide }),
+  ])
+  multiMesh.updateMatrixWorld(true)
+  raycaster.set(new THREE.Vector3(0.1, 0.1, 2), new THREE.Vector3(0, 0, -1))
+  const [multiRef] = raycaster.intersectObjects([multiMesh], false)
+  const multiGot = pickNearest(raycaster, [multiMesh])
+  assert.equal(multiGot?.object, multiRef?.object)
+  assert.ok(multiRef && multiGot && Math.abs(multiRef.distance - multiGot.distance) < 1e-6)
+
+  // Uncovered group drops hits on the uncovered half just like Three.
+  const gapGeo = new THREE.PlaneGeometry(1, 1, 1, 1)
+  gapGeo.clearGroups()
+  gapGeo.addGroup(0, 3, 0)
+  const gapMesh = new THREE.Mesh(gapGeo, [new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })])
+  gapMesh.updateMatrixWorld(true)
+  raycaster.set(new THREE.Vector3(0.3, -0.3, 2), new THREE.Vector3(0, 0, -1))
+  const [gapRef] = raycaster.intersectObjects([gapMesh], false)
+  const gapGot = pickNearest(raycaster, [gapMesh])
+  assert.equal(gapGot?.object ?? null, gapRef?.object ?? null)
+
+  // Equidistant intersections preserve original object order even when the second mesh has a
+  // closer AABB entry, and oblique hits at exact `far` plus Float64 attributes match Three.
+  const coplanarA = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  const coplanarB = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.2), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  coplanarB.position.set(0, 0, -0.1)
+  coplanarA.updateMatrixWorld(true)
+  coplanarB.updateMatrixWorld(true)
+  raycaster.near = 0
+  raycaster.far = Infinity
+  raycaster.set(new THREE.Vector3(0, 0, 2), new THREE.Vector3(0, 0, -1))
+  const [tieRef] = raycaster.intersectObjects([coplanarA, coplanarB], false)
+  const tieGot = pickNearest(raycaster, [coplanarA, coplanarB])
+  assert.equal(tieGot?.object, tieRef?.object)
+
+  const obliqueDir = new THREE.Vector3(0.13, -0.14, -1).normalize()
+  raycaster.set(new THREE.Vector3(0, 0, 1), obliqueDir)
+  const [oblRef] = raycaster.intersectObjects([coplanarA], false)
+  assert.ok(oblRef)
+  raycaster.far = oblRef.distance
+  const oblGot = pickNearest(raycaster, [coplanarA])
+  assert.equal(oblGot?.object, coplanarA)
+
+  const f64Geo = new THREE.BufferGeometry()
+  f64Geo.setAttribute('position', new THREE.BufferAttribute(new Float64Array([1e7, 0, 0, 1e7 + 1, 0, 0, 1e7, 1, 0]), 3))
+  const f64Mesh = new THREE.Mesh(f64Geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  f64Mesh.updateMatrixWorld(true)
+  raycaster.far = Infinity
+  raycaster.set(new THREE.Vector3(1e7 + 0.2, 0.2, 2), new THREE.Vector3(0, 0, -1))
+  const [f64Ref] = raycaster.intersectObjects([f64Mesh], false)
+  const f64Got = pickNearest(raycaster, [f64Mesh])
+  assert.equal(f64Got?.object, f64Ref?.object)
+
+  // Respects near / far clipping bounds.
+  raycaster.near = 2.5
+  raycaster.far = 3
+  assert.equal(pickNearest(raycaster, [inst]), null)
 })

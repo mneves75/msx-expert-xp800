@@ -1,4 +1,4 @@
-import { RGFormat, Vector3, type IUniform, type PerspectiveCamera, type Texture, type WebGLRenderTarget } from 'three'
+import { RGFormat, UnsignedByteType, Vector3, type PerspectiveCamera, type Texture } from 'three'
 import { FULLSCREEN_VERT, type Compositor, type Pass } from './Compositor'
 
 const COC_FRAG = /* glsl */ `
@@ -59,88 +59,80 @@ void main() {
 }
 `
 
-const MASK_FRAG = /* glsl */ `
-uniform mediump sampler2D inputBuffer;
-uniform mediump sampler2D cocBuffer;
-uniform float scale;
-varying vec2 vUv;
-void main() {
-  float mask = clamp(texture2D(cocBuffer, vUv).g * scale, 0.0, 1.0);
-  gl_FragColor = mask * texture2D(inputBuffer, vUv);
-}
-`
-
-const BOKEH_BASE_FRAG = /* glsl */ `
-uniform mediump sampler2D inputBuffer;
-uniform lowp sampler2D cocBuffer;
-uniform vec4 kernel64[32];
-uniform vec2 texelSize;
-uniform float scale;
-uniform float foreground;
-varying vec2 vUv;
-void main() {
-  vec2 cocNearFar = texture2D(cocBuffer, vUv).rg * scale;
-  float coc = mix(cocNearFar.y, cocNearFar.x, foreground);
-  if (coc == 0.0) {
-    gl_FragColor = texture2D(inputBuffer, vUv);
-  } else {
-    float span = mix(coc, max(cocNearFar.x, cocNearFar.y), foreground);
-    vec2 stepUv = texelSize * span;
-    vec4 acc = vec4(0.0);
-    for (int i = 0; i < 32; ++i) {
-      vec4 k = kernel64[i];
-      acc += texture2D(inputBuffer, stepUv * k.xy + vUv);
-      acc += texture2D(inputBuffer, stepUv * k.zw + vUv);
-    }
-    gl_FragColor = acc / 64.0;
-  }
-}
-`
-
-const BOKEH_FILL_FRAG = /* glsl */ `
-uniform mediump sampler2D inputBuffer;
-uniform lowp sampler2D cocBuffer;
-uniform vec4 kernel16[8];
-uniform vec2 texelSize;
-uniform float scale;
-uniform float foreground;
-varying vec2 vUv;
-void main() {
-  vec2 cocNearFar = texture2D(cocBuffer, vUv).rg * scale;
-  float coc = mix(cocNearFar.y, cocNearFar.x, foreground);
-  if (coc == 0.0) {
-    gl_FragColor = texture2D(inputBuffer, vUv);
-  } else {
-    float span = mix(coc, max(cocNearFar.x, cocNearFar.y), foreground);
-    vec2 stepUv = texelSize * span;
-    vec4 maxValue = texture2D(inputBuffer, vUv);
-    for (int i = 0; i < 8; ++i) {
-      vec4 k = kernel16[i];
-      maxValue = max(texture2D(inputBuffer, stepUv * k.xy + vUv), maxValue);
-      maxValue = max(texture2D(inputBuffer, stepUv * k.zw + vUv), maxValue);
-    }
-    gl_FragColor = maxValue;
-  }
-}
-`
-
+/**
+ * Single-pass sub-texel bokeh and combine. At `scale = 0.3` texels the blur disk
+ * lies strictly within the immediate 3×3 neighborhood (a <= 0.127 texels).
+ *
+ * Far bokeh evaluates exact premultiplied `mask(q) * input(q)` via `texelFetch` on
+ * the 3×3 neighborhood with the analytical quadrant-centroid disk weights so bright
+ * in-focus pixels (`mask == 0`) can never bleed across depth discontinuities.
+ * Near bokeh filters the unmasked foreground with 4 bilinear quadrant-centroid taps.
+ */
 const COMBINE_FRAG = /* glsl */ `
 uniform mediump sampler2D inputBuffer;
-uniform mediump sampler2D nearColorBuffer;
-uniform mediump sampler2D farColorBuffer;
 uniform lowp sampler2D nearCoCBuffer;
 uniform lowp sampler2D farCoCBuffer;
+uniform vec2 texelSize;
+uniform vec2 resolution;
 uniform float scale;
 varying vec2 vUv;
+
+const float QUAD_CENTROID = 0.42441318;
+
+vec4 farPremul(ivec2 coord, ivec2 maxCoord) {
+  ivec2 p = clamp(coord, ivec2(0), maxCoord);
+  float m = min(texelFetch(farCoCBuffer, p, 0).g * scale, 1.0);
+  return m * texelFetch(inputBuffer, p, 0);
+}
+
 void main() {
   vec4 inputColor = texture2D(inputBuffer, vUv);
-  vec4 colorNear = texture2D(nearColorBuffer, vUv);
-  vec4 colorFar = texture2D(farColorBuffer, vUv);
-  float cocNear = min(texture2D(nearCoCBuffer, vUv).r * scale, 1.0);
   float cocFar = min(texture2D(farCoCBuffer, vUv).g * scale, 1.0);
-  colorFar.a *= cocFar;
-  vec4 result = inputColor * (1.0 - cocFar) + colorFar;
-  result = mix(result, colorNear, cocNear);
+  vec2 nearRaw = texture2D(nearCoCBuffer, vUv).rg * scale;
+  float cocNear = min(nearRaw.x, 1.0);
+
+  if (cocFar <= 0.0 && cocNear <= 0.0) {
+    gl_FragColor = inputColor;
+    return;
+  }
+
+  vec4 result = inputColor;
+  if (cocFar > 0.0) {
+    ivec2 maxCoord = ivec2(resolution) - 1;
+    ivec2 center = clamp(ivec2(gl_FragCoord.xy), ivec2(0), maxCoord);
+    float a = cocFar * QUAD_CENTROID;
+    float w0 = (1.0 - a) * (1.0 - a);
+    float w1 = 0.5 * a * (1.0 - a);
+    float w2 = 0.25 * a * a;
+    vec4 colorFar = (cocFar * inputColor) * w0
+      + (
+        farPremul(center + ivec2( 1,  0), maxCoord) +
+        farPremul(center + ivec2(-1,  0), maxCoord) +
+        farPremul(center + ivec2( 0,  1), maxCoord) +
+        farPremul(center + ivec2( 0, -1), maxCoord)
+      ) * w1
+      + (
+        farPremul(center + ivec2( 1,  1), maxCoord) +
+        farPremul(center + ivec2(-1,  1), maxCoord) +
+        farPremul(center + ivec2(-1, -1), maxCoord) +
+        farPremul(center + ivec2( 1, -1), maxCoord)
+      ) * w2;
+    colorFar.a *= cocFar;
+    result = inputColor * (1.0 - cocFar) + colorFar;
+  }
+
+  if (cocNear > 0.0) {
+    float span = max(nearRaw.x, nearRaw.y);
+    vec2 d = texelSize * (span * QUAD_CENTROID);
+    vec4 colorNear = (
+      texture2D(inputBuffer, vUv + vec2( d.x,  d.y)) +
+      texture2D(inputBuffer, vUv + vec2(-d.x,  d.y)) +
+      texture2D(inputBuffer, vUv + vec2(-d.x, -d.y)) +
+      texture2D(inputBuffer, vUv + vec2( d.x, -d.y))
+    ) * 0.25;
+    result = mix(result, colorNear, cocNear);
+  }
+
   gl_FragColor = result;
 }
 `
@@ -148,37 +140,20 @@ void main() {
 /** Centre of the machine, always in focus. */
 const FOCUS = new Vector3(0, 0.05, 0.12)
 
-/** A golden-angle spiral of 80 taps, two per vector. Every fifth goes to the fill pass. */
-function bokehKernels(): { base: number[]; fill: number[] } {
-  const base: number[] = []
-  const fill: number[] = []
-  for (let i = 0; i < 80; i++) {
-    const theta = i * 2.39996323
-    const r = Math.sqrt(i) / Math.sqrt(80)
-    const kernel = i % 5 === 0 ? fill : base
-    kernel.push(r * Math.cos(theta), r * Math.sin(theta))
-  }
-  return { base, fill }
-}
-
 /**
- * Depth of field matching postprocessing's DepthOfFieldEffect: circle of confusion, medium
- * Kawase blur of the foreground's, masked far bokeh, near bokeh, combine.
+ * Depth of field: RG8 circle of confusion + medium Kawase blur of the foreground CoC
+ * (cached while depth is stationary), followed by a single fused sub-texel bokeh/combine pass.
  */
 export function createDepthOfFieldPass(compositor: Compositor, camera: PerspectiveCamera, depth: Texture | null): Pass {
-  // Only the near and far radii survive. blurA also carries full colour during bokeh.
-  const coc = compositor.target(0, { format: RGFormat })
-  const blurA = compositor.target()
-  const blurB = compositor.target(0, { format: RGFormat })
-  const far = compositor.target()
-  const near = compositor.target()
+  // CoC radii live in [0, 1] and are scaled to <= 0.3 texels; RG8 is lossless here and 4× smaller than RGBA16F.
+  const cocOpts = { format: RGFormat, type: UnsignedByteType }
+  const coc = compositor.target(0, cocOpts)
+  const blurA = compositor.target(0, cocOpts)
+  const blurB = compositor.target(0, cocOpts)
 
-  const kernels = bokehKernels()
   const focusDistance = { value: 0 }
   const kernel = { value: 0 }
   const scale = { value: 0.3 }
-  const cocBuffer: IUniform = { value: null }
-  const foreground = { value: 0 }
 
   const circleOfConfusion = compositor.material(FULLSCREEN_VERT, COC_FRAG, {
     depthBuffer: { value: depth },
@@ -190,34 +165,13 @@ export function createDepthOfFieldPass(compositor: Compositor, camera: Perspecti
     focusRange: { value: 0.9 },
   })
   const kawase = compositor.material(KAWASE_VERT, KAWASE_FRAG, { kernel })
-  const mask = compositor.material(FULLSCREEN_VERT, MASK_FRAG, { cocBuffer, scale })
-  const bokehBase = compositor.material(FULLSCREEN_VERT, BOKEH_BASE_FRAG, {
-    cocBuffer,
-    kernel64: { value: kernels.base },
-    scale,
-    foreground,
-  })
-  const bokehFill = compositor.material(FULLSCREEN_VERT, BOKEH_FILL_FRAG, {
-    cocBuffer,
-    kernel16: { value: kernels.fill },
-    scale,
-    foreground,
-  })
   const combine = compositor.material(FULLSCREEN_VERT, COMBINE_FRAG, {
-    nearColorBuffer: { value: near.texture },
-    farColorBuffer: { value: far.texture },
     nearCoCBuffer: { value: blurB.texture },
     farCoCBuffer: { value: coc.texture },
     scale,
   })
 
   const position = new Vector3()
-  const bokeh = (source: WebGLRenderTarget, result: WebGLRenderTarget): void => {
-    // Nothing reads blurA any more.
-    compositor.draw(bokehBase, source, blurA)
-    compositor.draw(bokehFill, blurA, result)
-  }
-
   let cachedDepth: number | undefined
   return {
     enabled: true,
@@ -231,15 +185,6 @@ export function createDepthOfFieldPass(compositor: Compositor, camera: Perspecti
         }
         cachedDepth = depthRevision
       }
-
-      cocBuffer.value = coc.texture
-      foreground.value = 0
-      compositor.draw(mask, input, output)
-      bokeh(output, far)
-
-      cocBuffer.value = blurB.texture
-      foreground.value = 1
-      bokeh(input, near)
 
       compositor.draw(combine, input, output)
     },

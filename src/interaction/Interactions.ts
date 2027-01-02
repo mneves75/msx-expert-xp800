@@ -334,6 +334,7 @@ class Interactions implements SceneModule {
   private readonly scratchAxis = new THREE.Vector3()
   private readonly scratchMouthQuat = new THREE.Quaternion()
   private readonly scratchLocalQuat = new THREE.Quaternion()
+  private readonly scratchInstance = new THREE.Matrix4()
 
   constructor(private readonly ctx: AppContext) {
     this.orbit = ctx.cameraRig ?? null
@@ -426,17 +427,30 @@ class Interactions implements SceneModule {
     // ── Agregado de atividade (render-on-demand) ─────────────────────────────
     // Cada rig já sabe se está em repouso; aqui só se agrega. Molas de geometria
     // projetora em movimento também redesenham o atlas de sombra congelado.
-    const slotsBusy = [...this.slots.values()].some(
-      (rig) =>
-        rig.flap.moving ||
-        rig.insertion.moving ||
-        !rig.approach.isSettled(1e-4) ||
-        rig.phase === 'entrando' ||
-        rig.phase === 'saindo' ||
-        rig.pushing,
-    )
-    const shadowCastersMoving =
-      this.powerSwitch.moving || slotsBusy || cablesAwake || [...this.keyRigs.values()].some((rig) => rig.travel.moving)
+    let shadowCastersMoving = this.powerSwitch.moving || cablesAwake
+    if (!shadowCastersMoving) {
+      for (const rig of this.slots.values()) {
+        if (
+          rig.flap.moving ||
+          rig.insertion.moving ||
+          !rig.approach.isSettled(1e-4) ||
+          rig.phase === 'entrando' ||
+          rig.phase === 'saindo' ||
+          rig.pushing
+        ) {
+          shadowCastersMoving = true
+          break
+        }
+      }
+    }
+    if (!shadowCastersMoving) {
+      for (const rig of this.keyRigs.values()) {
+        if (rig.travel.moving) {
+          shadowCastersMoving = true
+          break
+        }
+      }
+    }
     if (shadowCastersMoving) this.ctx.renderer.shadowMap.needsUpdate = true
 
     const oneShot = this.wakeFrames > 0
@@ -659,9 +673,8 @@ class Interactions implements SceneModule {
     const { object, instanceId } = highlighted
     highlight.matrix.copy(object.matrixWorld)
     if (object instanceof THREE.InstancedMesh && instanceId !== undefined) {
-      const instance = new THREE.Matrix4()
-      object.getMatrixAt(instanceId, instance)
-      highlight.matrix.multiply(instance)
+      object.getMatrixAt(instanceId, this.scratchInstance)
+      highlight.matrix.multiply(this.scratchInstance)
     }
     highlight.matrixWorldNeedsUpdate = true
   }

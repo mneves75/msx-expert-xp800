@@ -101,6 +101,8 @@ interface Chain {
     /** Draws to the canvas. */
     antialias: Pass
   }
+  /** Flat render-order view of `passes`, updated if `antialias` falls back to FXAA. */
+  passList: Pass[]
 }
 
 /**
@@ -151,18 +153,20 @@ export class PostFX {
       vigOffset: { value: 0.195 },
       vigDarkness: { value: 0.271 },
     })
+    const passes: Chain['passes'] = {
+      ao: createAoPass(compositor, camera, depthTexture, profile.ao),
+      bloom: createBloomPass(compositor, profile.bloomLevels),
+      ...(profile.depthOfField && { depthOfField: createDepthOfFieldPass(compositor, camera, depthTexture) }),
+      lensAndTone: {
+        enabled: true,
+        render: (input, output) => compositor.draw(lensAndTone, input, output),
+      },
+      antialias: createSmaaPass(compositor, smaaTables, profile.smaa),
+    }
     return {
       source,
-      passes: {
-        ao: createAoPass(compositor, camera, depthTexture, profile.ao),
-        bloom: createBloomPass(compositor, profile.bloomLevels),
-        ...(profile.depthOfField && { depthOfField: createDepthOfFieldPass(compositor, camera, depthTexture) }),
-        lensAndTone: {
-          enabled: true,
-          render: (input, output) => compositor.draw(lensAndTone, input, output),
-        },
-        antialias: createSmaaPass(compositor, smaaTables, profile.smaa),
-      },
+      passes,
+      passList: Object.values(passes),
     }
   }
 
@@ -201,9 +205,10 @@ export class PostFX {
 
   /** The chain without the scene, so it depends on nothing a module builds. */
   private readonly renderEffects = (depthRevision?: number): void => {
-    const { source, passes } = this.chain
+    const { source, passes, passList } = this.chain
     let input = source
-    for (const pass of Object.values(passes)) {
+    for (let i = 0; i < passList.length; i++) {
+      const pass = passList[i]!
       if (!pass.enabled) continue
       const output = input === this.ping ? this.pong : this.ping
       pass.render(input, output, depthRevision)
@@ -235,7 +240,10 @@ export class PostFX {
     if (!this.smaaWorks()) {
       console.warn('[PostFX] SMAA incompatível com este renderer; usando FXAA.')
       const fxaa = createFxaaPass(this.compositor)
-      for (const { passes } of Object.values(this.chains)) passes.antialias = fxaa
+      for (const chain of Object.values(this.chains)) {
+        chain.passes.antialias = fxaa
+        chain.passList = Object.values(chain.passes)
+      }
       this.compositor.releaseTargets()
     }
     readPrograms(this.renderer)

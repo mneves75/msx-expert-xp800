@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { CameraRig } from '../core/CameraRig'
 import type { InteractiveUserData } from '../core/types'
+import { pickNearest } from './raycastBvh'
 
 /**
  * Picker — raycast hit-testing, hover state, and pointer gestures over the 3D scene.
@@ -109,7 +110,16 @@ export class RaycastPicker {
     signal: AbortSignal,
   ) {
     this.refreshPickSet()
-    new ResizeObserver(this.markRectDirty).observe(domElement)
+    const resizeObserver = new ResizeObserver(this.markRectDirty)
+    resizeObserver.observe(domElement)
+    signal.addEventListener('abort', () => {
+      resizeObserver.disconnect()
+      window.clearTimeout(this.tooltipTimer)
+      this.tooltip?.remove()
+      this.tooltip = null
+      this.boxGeometry.dispose()
+      this.boxMaterial.dispose()
+    }, { once: true })
     domElement.addEventListener('pointerdown', this.onPointerDown, { signal })
     domElement.addEventListener('pointerenter', this.onPointerEnter, { signal })
     domElement.addEventListener('pointerleave', this.onPointerLeave, { signal })
@@ -203,7 +213,7 @@ export class RaycastPicker {
       box.matrixWorld.multiplyMatrices(mesh.matrixWorld, box.matrix)
     }
 
-    const [nearest] = this.raycaster.intersectObjects(this.pickObjects, false)
+    const nearest = pickNearest(this.raycaster, this.pickObjects)
     const object = nearest && this.targets.get(nearest.object)
     if (!nearest || !object) return null
     return {

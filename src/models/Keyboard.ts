@@ -895,7 +895,7 @@ async function printAtlas(layout: readonly KeyDef[]): Promise<Atlas> {
       }
     },
     // Tampografia de 1985 com 41 anos de dedo: falha, mas ainda legível.
-    { width: ATLAS_W, height: ATLAS_H, ink: INK, wear: 0.2, relief: 1.5, gloss: 0.5 },
+    { width: ATLAS_W, height: ATLAS_H, ink: INK, wear: 0.2, relief: 1.5 },
   )
   const cells = new Map<string, AtlasCell>()
   for (const { id, x, y, w, h } of placed) {
@@ -1333,7 +1333,7 @@ export class KeyboardModule implements SceneModule {
     await yieldToMain()
     this.buildWells(deck, black)
     await yieldToMain()
-    this.buildDetails(deck, silver, black)
+    this.buildDetails(deck, silver)
     await yieldToMain()
     await this.buildCaps(deck, materials)
     await yieldToMain()
@@ -1361,20 +1361,45 @@ export class KeyboardModule implements SceneModule {
     // vira um rolo suave e a borda de cada rebaixo some, inclusive a do entalhe diagonal, a
     // assinatura da peça (SPEC §3). Com 2, um chanfro plano de ~1,3 mm corre a diagonal
     // inteira e devolve o risco de especular que faz o entalhe existir em 3D.
-    const geometry = extrudeUp(outer, BOARD_H, SHELL_BEVEL, 2)
-    applyWedge(geometry)
-    const shell = new THREE.Mesh(geometry, silver)
+    const deckMatrix = new THREE.Matrix4().makeTranslation(0, DECK_Y, 0).multiply(new THREE.Matrix4().makeRotationX(DECK_TILT))
+    const shellGeometry = extrudeUp(outer, BOARD_H, SHELL_BEVEL, 2)
+    applyWedge(shellGeometry)
+    const shell = new THREE.Mesh(shellGeometry, silver)
     shell.name = 'teclado-casco'
     shell.castShadow = true
     shell.receiveShadow = true
 
-    // Fundo: fecha os furos por baixo e dá a face que apoia na mesa.
+    const inUse = new THREE.Mesh(
+      extrudeUp(rectShape(INUSE_SLOT, 0.0008), 0.004, 0.0003).translate(0, -0.0021 - 0.004, 0).applyMatrix4(deckMatrix),
+      silver,
+    )
+    inUse.name = 'teclado-inuse-rebaixo'
+    inUse.receiveShadow = true
+
+    // Fundo + detalhes pretos que recebem sombra (faixa superior, fundo de STOP..DELETE) numa só malha.
     const floorShape = rectShape([PHOTO_X0 + 6, PHOTO_Z0 + 6, PHOTO_X1 - 6, PHOTO_Z1 - 6], 0.005)
-    const floor = new THREE.Mesh(extrudeUp(floorShape, 0.0022, 0.0005), black)
+    const floorGeometry = extrudeUp(floorShape, 0.0022, 0.0005).translate(0, 0.0004, 0)
+    const stripGeometry = extrudeUp(rectShape(STRIP_SLOT, 0.0006), 0.004, 0.0002)
+      .translate(0, -0.0008 - 0.004, 0)
+      .applyMatrix4(deckMatrix)
+    const cmdGeometry = extrudeUp(rectShape(COMMAND_PLATE, 0.0006), 0.002, 0.0001)
+      .translate(0, 0.0002 - 0.002, 0)
+      .applyMatrix4(deckMatrix)
+    const floor = new THREE.Mesh(mergeGeometries([floorGeometry, stripGeometry, cmdGeometry]), black)
+    floorGeometry.dispose()
+    stripGeometry.dispose()
+    cmdGeometry.dispose()
     floor.name = 'teclado-fundo'
-    floor.position.y = 0.0004
     floor.receiveShadow = true
-    group.add(shell, floor)
+
+    const seam = new THREE.Mesh(
+      new THREE.BoxGeometry(0.0009, 0.0012, dz(PHOTO_Z1 - PHOTO_Z0 - 26))
+        .translate(mx(SEAM_X), 0.00005 - 0.0006, 0)
+        .applyMatrix4(deckMatrix),
+      black,
+    )
+    seam.name = 'teclado-sulco'
+    group.add(shell, inUse, floor, seam)
   }
 
   // ── Lajes pretas encaixadas ──────────────────────────────────────────────
@@ -1384,34 +1409,23 @@ export class KeyboardModule implements SceneModule {
     // Rasgo cego abaixo das teclas de função, presente na foto.
     panel.holes.push(rectShape(BLANK_SLOT, 0.0008))
 
-    for (const [name, shape, top] of [
-      ['painel-principal', panel, -PANEL_INSET],
-      ['poco-numerico', rectShape(PAD_WELL, 0.0015), -PANEL_INSET],
-      ['moldura-cursor', rectShape(CURSOR_WELL, 0.0015), CURSOR_FLOOR],
-      ['rasgo-cego', rectShape(BLANK_SLOT, 0.0008), -PANEL_INSET - 0.0027],
-    ] as const) {
-      const well = slab(name, shape, top, PANEL_THICK, SLAB_BEVEL, black)
-      well.castShadow = true
-      deck.add(well)
-    }
+    const parts = ([
+      [panel, -PANEL_INSET],
+      [rectShape(PAD_WELL, 0.0015), -PANEL_INSET],
+      [rectShape(CURSOR_WELL, 0.0015), CURSOR_FLOOR],
+      [rectShape(BLANK_SLOT, 0.0008), -PANEL_INSET - 0.0027],
+    ] as const).map(([shape, top]) => extrudeUp(shape, PANEL_THICK, SLAB_BEVEL).translate(0, top - PANEL_THICK, 0))
+    const wells = new THREE.Mesh(mergeGeometries(parts), black)
+    for (const part of parts) part.dispose()
+    wells.name = 'teclado-pocos'
+    wells.castShadow = true
+    wells.receiveShadow = true
+    deck.add(wells)
   }
 
-  // ── Detalhes: sulco, IN USE, LED, serigrafia ─────────────────────────────
+  // ── Detalhes: emblema MSX e LED IN USE ───────────────────────────────────
 
-  private buildDetails(deck: THREE.Group, silver: THREE.MeshPhysicalMaterial, black: THREE.Material): void {
-    // Linha de junção entre o bloco principal e o numérico. Um sulco de verdade exigiria um
-    // rasgo mais largo que o próprio filete de 1,8 mm, que engoliria a linha. Uma tira preta
-    // fosca quase rasante (0,05 mm) é indistinguível de um sulco à distância de leitura.
-    const seamGeometry = new THREE.BoxGeometry(0.0009, 0.0012, dz(PHOTO_Z1 - PHOTO_Z0 - 26))
-    seamGeometry.translate(mx(SEAM_X), 0.00005 - 0.0006, 0)
-    const seam = new THREE.Mesh(seamGeometry, black)
-    seam.name = 'teclado-sulco'
-    deck.add(seam)
-
-    // Barra escura acima do teclado numérico: na foto é um rebaixo de altura constante, com
-    // sombra na borda de cima.
-    deck.add(slab('faixa', rectShape(STRIP_SLOT, 0.0006), -0.0008, 0.004, 0.0002, black))
-
+  private buildDetails(deck: THREE.Group, silver: THREE.MeshPhysicalMaterial): void {
     // Emblema MSX: painel impresso rebaixado 0,4 mm, não um adesivo flutuando.
     const red = derive(silver, {
       name: 'teclado-msx',
@@ -1424,11 +1438,6 @@ export class KeyboardModule implements SceneModule {
       envMapIntensity: 0.25,
     })
     deck.add(slab('msx', rectShape(MSX_SLOT, 0.0006), -0.0004, 0.004, 0.0002, red))
-
-    deck.add(slab('comando', rectShape(COMMAND_PLATE, 0.0006), 0.0002, 0.002, 0.0001, black))
-
-    // Fundo prateado do rebaixo "IN USE" (o furo do casco dá as paredes).
-    deck.add(slab('in-use', rectShape(INUSE_SLOT, 0.0008), -0.0021, 0.004, 0.0003, silver))
 
     // Janela do LED: lente vermelha escura. Com a máquina desligada ela não
     // emite nada — na foto é um vidrinho apagado, não um ponto brilhante.
@@ -1537,7 +1546,7 @@ export class KeyboardModule implements SceneModule {
       name: 'teclado-serigrafia',
       ...maps,
       normalScale: new THREE.Vector2(0.6, 0.6),
-      roughness: 0.36,
+      roughness: 0.18,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,

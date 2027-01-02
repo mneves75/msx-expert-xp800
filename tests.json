@@ -1,7 +1,23 @@
 {
-  "version": "0.9.1",
-  "date": "2027-01-01",
-  "measured": "First visit, size, live and quick taps compare 0.6.0 with 0.7.0. Desk measurements are of 0.8.3. Depth maps and the power-off captures are from 0.8.4. Opening view and interaction checks cover the 0.9.0 code.",
+  "version": "0.9.2",
+  "date": "2027-01-02",
+  "measured": "First visit, size, live and quick taps compare 0.6.0 with 0.7.0. Desk measurements are of 0.8.3. Depth maps and the power-off captures are from 0.8.4. Opening view covers 0.9.0. Hot-path frame time, boot, VRAM and raycast audit compare 0.9.1 (05852bd) with 0.9.2.",
+  "hotPathAudit092": {
+    "unit": "0.9.1 (05852bd) then 0.9.2 candidate, Chrome 159 on Apple M5 Pro (ANGLE Metal), 1920x1080 DPR 1 tier 0 (boot at 1440x900). See docs/performance.md.",
+    "coldBootMsxReadyMedianMs": [1580.2, 754.0],
+    "smaaTablesNodeMedianMs": [162.1, 1.69],
+    "hoverPickMeanMs": [4.489, 0.020],
+    "poweredOnFrameMeanMs": [8.512, 5.098],
+    "poweredOnFrameP95Ms": [16.7, 9.8],
+    "stationaryBasicMeanMs": [6.764, 4.559],
+    "orbitBasicMeanMs": [9.268, 5.655],
+    "vramTotalMB": [564.58, 438.32],
+    "vramTexturesCount": [93, 81],
+    "sceneDrawCalls": [111, 93],
+    "frozenDrawCalls": [138, 115],
+    "fullDrawCalls": [237, 189],
+    "staticPoseVisualMaeOf255": "0.371-0.736 (film-grain noise floor)"
+  },
   "openingView": {
     "unit": "Local Chrome on 5b6cf2b, desktop and phone layouts, home and SPA fallback. See docs/performance.md for separate WebGL timings.",
     "visits": 8,
@@ -79,9 +95,10 @@
   },
   "checks": [
     { "command": "pnpm audit --audit-level moderate", "result": "pass", "vulnerabilities": 0 },
-    { "command": "pnpm test:release", "result": "pass", "passed": 126 },
-    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 58, "models": 6, "guards": 12, "keys": 89, "routeSteps": 12000, "textures": 8 },
+    { "command": "pnpm test:release", "result": "pass", "passed": 116 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:all", "result": "pass", "interactions": 60, "models": 6, "guards": 14, "keys": 89, "routeSteps": 12000, "textures": 8 },
     { "command": "MSX_BROWSER_CHANNEL=chrome pnpm verify:online", "result": "pass", "interactions": 60, "gameProbe": 11 },
+    { "command": "MSX_BROWSER_CHANNEL=chrome node tools/layout-audit.mjs", "result": "pass", "widths": [1440, 390, 320], "shifts": 0, "moves": 0 },
     { "command": "node tools/shoot.mjs --power off --width 1280 --height 720 --pose front,raking,cartridge,keyboard", "result": "pass", "poses": 4 },
     { "command": "node tools/shoot.mjs --power off --pose back-flat --hide monitor-crt,teclado,joystick --fov 16", "result": "pass", "poses": 1 },
     { "command": "scripts/release.sh and the live checks", "result": "in the release tags and the GitHub releases" }

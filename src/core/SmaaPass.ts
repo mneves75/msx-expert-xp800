@@ -1,4 +1,4 @@
-import { DataTexture, LinearFilter, type IUniform } from 'three'
+import { DataTexture, LinearFilter, RGFormat, UnsignedByteType, type IUniform } from 'three'
 import type { Compositor, Pass } from './Compositor'
 import { AREA_HEIGHT, AREA_WIDTH, buildSmaaAreaData, buildSmaaSearchData } from './smaaTables'
 
@@ -500,13 +500,16 @@ export function createSmaaTables(): Record<string, IUniform> {
   return { areaTexture: { value: area }, searchTexture: { value: search } }
 }
 
-/** SMAA 1x. Unlike the other passes it draws to the canvas, and `output` holds its edges. */
+/** SMAA 1x. Draws to the canvas using compact RG8 edges and RGBA8 weights. */
 export function createSmaaPass(
   compositor: Compositor,
   tables: Record<string, IUniform>,
   { edgeThreshold, searchSteps, diagonalSteps, cornerRounding }: SmaaSettings,
 ): Pass {
-  const weightMap = compositor.target()
+  // Edges hold binary (0/1) flags in RG; weights hold [0,1] area lookups from RGBA8 AreaTex.
+  // Packing them in RG8 (2 B/px) and RGBA8 (4 B/px) improves L2 cache density 4× / 2× over RGBA16F.
+  const edgesTarget = compositor.target(0, { format: RGFormat, type: UnsignedByteType })
+  const weightMap = compositor.target(0, { type: UnsignedByteType })
   const edges = compositor.material(EDGE_VERT, EDGE_FRAG, { edgeThreshold: { value: edgeThreshold } })
   const weights = compositor.material(WEIGHTS_VERT, WEIGHTS_FRAG, tables)
   weights.defines = {
@@ -528,9 +531,9 @@ export function createSmaaPass(
 
   return {
     enabled: true,
-    render(input, output) {
-      compositor.draw(edges, input, output)
-      compositor.draw(weights, output, weightMap)
+    render(input) {
+      compositor.draw(edges, input, edgesTarget)
+      compositor.draw(weights, edgesTarget, weightMap)
       compositor.draw(blend, input, null)
     },
   }

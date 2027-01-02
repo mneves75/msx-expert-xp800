@@ -1,7 +1,7 @@
-import { Color } from 'three'
+import { Color, DataTexture, LinearFilter, SRGBColorSpace } from 'three'
 import { evaluate, format, type BasicValue } from './Basic'
 import { matrixKeyFor } from './Keymap'
-import { signalTexture, type ScreenSource, type Slot } from './ScreenSource'
+import type { ScreenSource, Slot } from './ScreenSource'
 
 /**
  * The internal screen: what the tube shows with both cartridge slots empty, or when WebMSX cannot
@@ -164,9 +164,7 @@ export class ProceduralScreen implements ScreenSource {
   /** Taken from the frame itself: reading the canvas back would wait for the whole GPU queue. */
   readonly frameAverage = new Color(0)
 
-  private readonly ctx
-  private readonly image
-  private readonly pixels
+  private readonly pixels: Uint32Array
   /** The frame, in palette indices. */
   private readonly frame = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT)
 
@@ -194,13 +192,15 @@ export class ProceduralScreen implements ScreenSource {
 
   /** @param cartridges What is in the slots, read at every boot. */
   constructor(private readonly cartridges: ReadonlyMap<Slot, string>) {
-    const canvas = document.createElement('canvas')
-    canvas.width = CANVAS_WIDTH
-    canvas.height = CANVAS_HEIGHT
-    this.ctx = canvas.getContext('2d', { alpha: false })!
-    this.image = this.ctx.createImageData(CANVAS_WIDTH, CANVAS_HEIGHT)
-    this.pixels = new Uint32Array(this.image.data.buffer)
-    this.texture = signalTexture(canvas, 'msx-tela-procedural')
+    const rgba = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT * 4)
+    this.pixels = new Uint32Array(rgba.buffer)
+    const texture = new DataTexture(rgba, CANVAS_WIDTH, CANVAS_HEIGHT)
+    texture.name = 'msx-tela-procedural'
+    texture.colorSpace = SRGBColorSpace
+    texture.minFilter = texture.magFilter = LinearFilter
+    texture.flipY = true
+    texture.generateMipmaps = false
+    this.texture = texture
     this.present()
   }
 
@@ -273,8 +273,8 @@ export class ProceduralScreen implements ScreenSource {
     else if (this.mode === 'attract') this.drawDemo(this.modeTime)
     this.dirty = false
 
-    frame.forEach((colour, i) => { this.pixels[i] = PIXELS[colour]! })
-    this.ctx.putImageData(this.image, 0, 0)
+    const { pixels } = this
+    for (let i = 0, n = frame.length; i < n; i++) pixels[i] = PIXELS[frame[i]!]!
     this.texture.needsUpdate = true
 
     frameAverage.setRGB(0, 0, 0)

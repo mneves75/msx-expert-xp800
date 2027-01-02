@@ -93,8 +93,9 @@ export type MaterialLibrary = Awaited<ReturnType<typeof createMaterialLibrary>>
 
 /** Gera os mapas em fatias curtas e devolve as fábricas. Cada acabamento é um material só. */
 export async function createMaterialLibrary(renderer: WebGLRenderer) {
-  // Anisotropia alta é barata e é o que mantém o grão legível em ângulo rasante.
-  setAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()))
+  // Anisotropia alta é barata e é o que mantém o grão legível em ângulo rasante; alinhar
+  // com o máximo do hardware evita que `MainUnit.sharpen` crie cópias de textura na GPU.
+  setAnisotropy(Math.min(16, renderer.capabilities.getMaxAnisotropy()))
   const { shell, keycap } = await surfaceMaps(PLASTICS)
   const scratches = await scratchMaps()
 

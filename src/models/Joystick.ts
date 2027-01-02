@@ -9,6 +9,7 @@
  */
 
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { derive, PALETTE, spreadWear, type MaterialLibrary } from '../core/Materials'
 import type { InteractiveUserData, ModuleContext, SceneModule } from '../core/types'
 import { clamp, smoothstep } from '../core/util'
@@ -451,7 +452,6 @@ export class Joystick implements SceneModule {
       this.buildSuctionCups(mats),
       this.buildGaiter(mats),
       this.buildStick(mats),
-      this.buildStrainRelief(mats),
     )
 
     // O cabo é montado em coordenadas de mundo e depende da pose do grupo.
@@ -503,7 +503,7 @@ export class Joystick implements SceneModule {
     const body = part('joystick-corpo', extrudeY(bodyShape, BASE_TOP - BASE_BOTTOM, BASE_BEVEL), mats.shell)
     body.position.y = BASE_BOTTOM
 
-    // Meia-carcaça inferior, fechando a abertura por baixo.
+    // Meia-carcaça inferior, fechando a abertura por baixo sem projetar sombra.
     const floorShape = roundedRectForBevel(PLATE_W, PLATE_D, 0.008, 0.0006)
     const floor = part('joystick-fundo', extrudeY(floorShape, 0.0018, 0.0006, 1), mats.deck, false)
     floor.position.y = BASE_BOTTOM
@@ -565,13 +565,13 @@ export class Joystick implements SceneModule {
         }
       },
       // Tinta creme e bem gasta: pad print de 1985 não é branco de escritório.
-      { width, height, ink: '#DCD7CB', wear: 0.44, relief: 2.4, gloss: 0.5 },
+      { width, height, ink: '#DCD7CB', wear: 0.44, relief: 2.4 },
     )
     const material = new THREE.MeshPhysicalMaterial({
       name: 'joy-silkscreen',
       ...decal,
       normalScale: new THREE.Vector2(0.6, 0.6),
-      roughness: 0.35,
+      roughness: 0.175,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
@@ -717,25 +717,28 @@ export class Joystick implements SceneModule {
     const shaft = part('joystick-haste', new THREE.CylinderGeometry(0.0047, 0.0059, SHAFT_LEN, 18), mats.shaft)
     shaft.position.y = SHAFT_LEN / 2
 
-    const collar = part('joystick-colar', new THREE.CylinderGeometry(0.0082, 0.0068, 0.0055, 24), mats.ball)
-    collar.position.y = SHAFT_LEN - 0.0022
-
-    // Bola injetada real é levemente achatada e tem o pescoço cortado embaixo.
-    const ball = part('joystick-bola', new THREE.SphereGeometry(BALL_R, 34, 24).scale(1, 0.96, 1), mats.ball)
-    ball.position.y = SHAFT_LEN + BALL_R * 0.86
+    // Colar + bola dividem o mesmo ABS vermelho e giram juntos no pivô; a origem
+    // da malha fica no centro da bola (posição lida para mirar o arrasto do manche).
+    const ballY = SHAFT_LEN + BALL_R * 0.86
+    const collarGeo = new THREE.CylinderGeometry(0.0082, 0.0068, 0.0055, 24).translate(0, SHAFT_LEN - 0.0022 - ballY, 0)
+    const ballGeo = new THREE.SphereGeometry(BALL_R, 34, 24).scale(1, 0.96, 1)
+    const ball = part('joystick-bola', mergeGeometries([ballGeo, collarGeo]), mats.ball)
+    ballGeo.dispose()
+    collarGeo.dispose()
+    ball.position.y = ballY
     ball.userData = {
       partId: 'joystick-stick',
       label: 'Manche — arraste para inclinar',
       cursor: 'grab',
     } satisfies InteractiveUserData
 
-    pivot.add(shaft, collar, ball)
+    pivot.add(shaft, ball)
     return pivot
   }
 
-  /** Passa-cabo de borracha na traseira, onde o cabo sai da base. */
-  private buildStrainRelief(mats: JoystickMaterials): THREE.Mesh {
-    const geometry = lathe(20, [
+  /** Passa-cabo de borracha na traseira da base, pronto para fundir com o do plugue. */
+  private strainReliefGeometry(): THREE.BufferGeometry {
+    return lathe(20, [
       [0.0038, 0],
       [0.007, 0],
       [0.0071, 0.0035],
@@ -747,11 +750,9 @@ export class Joystick implements SceneModule {
       [0.0034, 0.0155],
       [0.0022, 0.0155],
     ])
-    const relief = part('joystick-passa-cabo', geometry, mats.boot)
-    relief.position.copy(CABLE_EXIT)
-    // Eixo do lathe (+y) apontado para −z: o cabo sai pela traseira.
-    relief.rotation.x = -Math.PI / 2
-    return relief
+      // Eixo do lathe (+y) apontado para −z: o cabo sai pela traseira.
+      .rotateX(-Math.PI / 2)
+      .translate(CABLE_EXIT.x, CABLE_EXIT.y, CABLE_EXIT.z)
   }
 
   /**
@@ -814,7 +815,13 @@ export class Joystick implements SceneModule {
 
     const cable = part('joystick-cabo-malha', sweepTube(coiled, frames, CABLE_R, 7), mats.cable)
     cable.frustumCulled = false
-    holder.add(cable, this.buildPlug(mats, group.worldToLocal(plugTail)))
+    const localTail = group.worldToLocal(plugTail)
+    const { plug, plugRelief } = this.buildPlug(mats, localTail)
+    const baseRelief = this.strainReliefGeometry()
+    const reliefs = part('joystick-passa-cabos', mergeGeometries([baseRelief, plugRelief]), mats.boot)
+    baseRelief.dispose()
+    plugRelief.dispose()
+    holder.add(cable, plug, reliefs)
     return holder
   }
 
@@ -823,7 +830,10 @@ export class Joystick implements SceneModule {
    * principal. A origem do grupo é a **ponta do passa-cabo**, exatamente onde o
    * tubo do cabo termina; o corpo cresce para −x (rumo à máquina).
    */
-  private buildPlug(mats: JoystickMaterials, tail: THREE.Vector3): THREE.Group {
+  private buildPlug(
+    mats: JoystickMaterials,
+    tail: THREE.Vector3,
+  ): { readonly plug: THREE.Group; readonly plugRelief: THREE.BufferGeometry } {
     const plug = new THREE.Group()
     plug.name = 'joystick-plugue'
     plug.position.copy(tail)
@@ -860,7 +870,7 @@ export class Joystick implements SceneModule {
     const shroud = part('joystick-plugue-capa', shroudGeometry, mats.shaft)
     shroud.position.x = -0.0437
 
-    // Passa-cabo traseiro: eixo do lathe girado de +y para +x.
+    // Passa-cabo traseiro transformado para o espaço do grupo, fundido com o da base.
     const reliefGeometry = lathe(18, [
       [0.0062, 0],
       [0.006, 0.004],
@@ -868,12 +878,13 @@ export class Joystick implements SceneModule {
       [0.0034, 0.0101],
       [0.0022, 0.0105],
     ])
-    const relief = part('joystick-plugue-passa-cabo', reliefGeometry, mats.boot)
-    relief.position.x = -0.0105
-    relief.rotation.z = -Math.PI / 2
+      .rotateZ(-Math.PI / 2)
+      .translate(-0.0105, 0, 0)
+      .rotateY(-ROTATION_Y)
+      .translate(tail.x, tail.y, tail.z)
 
-    plug.add(body, shroud, relief)
-    return plug
+    plug.add(body, shroud)
+    return { plug, plugRelief: reliefGeometry }
   }
 
   // ── Deflexão ───────────────────────────────────────────────────────────────────

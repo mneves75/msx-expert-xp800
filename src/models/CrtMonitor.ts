@@ -12,6 +12,7 @@
  */
 
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clamp, clamp01, smoothstep } from '../core/util'
 import { yieldToMain } from '../core/cooperative'
 import type { InteractiveUserData, ModuleContext, PartId, PowerState, SceneModule } from '../core/types'
@@ -772,7 +773,17 @@ function makeInstances(
   return mesh
 }
 
-function buildShell(material: THREE.Material): THREE.Group {
+/** Garante um buffer de índice em geometrias pequenas extrudadas para fundir com malhas indexadas. */
+function ensureIndexed(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (geometry.index !== null) return geometry
+  const count = geometry.getAttribute('position').count
+  const index = count > 65535 ? new Uint32Array(count) : new Uint16Array(count)
+  for (let i = 0; i < count; i++) index[i] = i
+  geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  return geometry
+}
+
+function buildShell(material: THREE.Material, extraShellParts: readonly THREE.BufferGeometry[]): THREE.Mesh {
   // Anéis a cada 14 mm, com refino onde a casca muda de direção depressa: as bordas da
   // bacia de ventilação e a fresta de 0,9 mm.
   const depths = new Set<number>()
@@ -783,13 +794,13 @@ function buildShell(material: THREE.Material): THREE.Group {
   for (const d of [-0.0011, -0.00055, -0.0002, 0, 0.0002, 0.00055, 0.0011]) depths.add(DIM.seam.z + d)
   const rings = [...depths].sort((a, b) => b - a).map(shellRing)
 
-  return namedGroup('monitor-carcaca').add(
-    makeMesh('monitor-carcaca-casca', loft(rings), material, 'both'),
-    makeMesh('monitor-carcaca-tampa', rearCap(rings.at(-1)!), material, 'both'),
-  )
+  const parts = [loft(rings), rearCap(rings.at(-1)!), ...extraShellParts]
+  const merged = mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  return makeMesh('monitor-carcaca', merged, material, 'both')
 }
 
-function buildBezel(material: THREE.Material): THREE.Mesh {
+function buildBezel(material: THREE.Material, extraBezelParts: readonly THREE.BufferGeometry[]): THREE.Mesh {
   const { halfW, halfH, corner, offsetY } = DIM.aperture
   const inner = roundedRectRing(halfW, halfH, corner, offsetY)
   const outer = roundedRectRing(DIM.front.halfW, DIM.front.halfH, DIM.front.corner)
@@ -814,7 +825,10 @@ function buildBezel(material: THREE.Material): THREE.Mesh {
   const position = geometry.getAttribute('position')
   const uv = geometry.getAttribute('uv')
   for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i), position.getY(i) + position.getZ(i))
-  return makeMesh('monitor-moldura', geometry, material, 'both')
+  const parts = [geometry, ...extraBezelParts]
+  const merged = mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  return makeMesh('monitor-moldura', merged, material, 'both')
 }
 
 function buildScreen(uniforms: Record<string, THREE.IUniform>): ScreenMesh {
@@ -914,44 +928,50 @@ async function buildGlass(): Promise<THREE.Group> {
   return namedGroup('monitor-vidro').add(faceplate, edge)
 }
 
-function buildVentRibs(material: THREE.Material): THREE.InstancedMesh {
+function ventRibGeometries(): THREE.BufferGeometry[] {
   const { zFront, zBack, ribs } = DIM.vent
   const pitch = (zBack - zFront) / ribs
-  const matrices = Array.from({ length: ribs }, (_, i) => {
+  const base = new THREE.BoxGeometry(1, 0.008, Math.abs(pitch) * 0.54)
+  const parts = Array.from({ length: ribs }, (_, i) => {
     const z = zFront + (i + 0.5) * pitch
     // Inclinação do tampo (dy/dz), para a aleta assentar rente à casca.
     const h = 0.002
     const slope = (shellTop(z - h) - shellTop(z + h)) / (2 * h)
-    return instanceMatrix(0, shellTop(z) - 0.004, z, Math.atan(slope), 2 * (ventHalfW(z) + 0.004))
+    return base.clone().applyMatrix4(instanceMatrix(0, shellTop(z) - 0.004, z, Math.atan(slope), 2 * (ventHalfW(z) + 0.004)))
   })
-  const rib = new THREE.BoxGeometry(1, 0.008, Math.abs(pitch) * 0.54)
-  const mesh = makeInstances('monitor-aletas-ventilacao', rib, material, matrices)
-  mesh.receiveShadow = true
-  return mesh
+  base.dispose()
+  return parts
 }
 
-function buildBase(shellMat: THREE.Material, darkMat: THREE.Material, rubber: THREE.Material): THREE.Group {
+function buildBase(
+  shellMat: THREE.Material,
+  rubber: THREE.Material,
+): { readonly group: THREE.Group; readonly puck: THREE.BufferGeometry } {
   const { halfW, halfD, corner, slab, footH, top } = DIM.base
   const z = DIM.pivot.z - 0.005
 
-  // Placa deitada no plano XZ, com a base em y = 0.
+  // Placa deitada no plano XZ, com a base em y = 0. Fica separada da casca porque o
+  // Desk lê sua pegada para a sombra de contato (y < 12 mm).
   const bevel = 0.0035
   const plate = extrude(roundedShape(halfW - bevel, halfD - bevel, corner), slab - 2 * bevel, bevel, 3, 16)
   plate.rotateX(-Math.PI / 2).translate(0, bevel, 0).computeVertexNormals()
 
-  // Prato giratório: some na sombra, mas é o que explica a fresta escura sob o monitor.
+  // Prato giratório (y > 30 mm): fundido nos detalhes escuros estáticos do gabinete.
   const puckH = top - footH - slab
   const puck = new THREE.CylinderGeometry(0.072, 0.082, puckH, 44)
+    .translate(0, footH + slab + puckH / 2, DIM.pivot.z)
 
   const foot = new THREE.CylinderGeometry(0.0105, 0.0115, footH, 20)
   const footX = halfW - 0.026
   const footZ = halfD - 0.026
   const feet = [[footX, footZ], [-footX, footZ], [footX, -footZ], [-footX, -footZ]] as const
-  return namedGroup('monitor-pedestal').add(
-    makeMesh('monitor-base', plate, shellMat, 'both', [0, footH, z]),
-    makeMesh('monitor-prato-giratorio', puck, darkMat, 'both', [0, footH + slab + puckH / 2, DIM.pivot.z]),
-    makeInstances('monitor-pes', foot, rubber, feet.map(([x, dz]) => instanceMatrix(x, footH / 2, z + dz, 0))),
-  )
+  return {
+    group: namedGroup('monitor-pedestal').add(
+      makeMesh('monitor-base', plate, shellMat, 'both', [0, footH, z]),
+      makeInstances('monitor-pes', foot, rubber, feet.map(([x, dz]) => instanceMatrix(x, footH / 2, z + dz, 0))),
+    ),
+    puck,
+  }
 }
 
 /** As peças do queixo que se movem ou acendem. */
@@ -964,9 +984,9 @@ interface Chin {
 }
 
 async function buildControls(
-  bezelMat: THREE.Material,
-  darkMat: THREE.Material,
   materials: MaterialLibrary,
+  bezelParts: THREE.BufferGeometry[],
+  darkReceiveParts: THREE.BufferGeometry[],
 ): Promise<{ readonly group: THREE.Group; readonly chin: Chin }> {
   const decal = await buildChinDecal()
 
@@ -974,7 +994,7 @@ async function buildControls(
   const pointerGeo = new THREE.BoxGeometry(0.0011, 0.0009, 0.0052)
   const pointerMat = materials.keycap(0xd8d5cc, true)
   const knobMat = materials.keycap(0x2a2825)
-  const collarGeo = new THREE.CylinderGeometry(0.0098, 0.0098, 0.0016, 28)
+  const collarBase = new THREE.CylinderGeometry(0.0098, 0.0098, 0.0016, 28).rotateX(Math.PI / 2)
   const knob = (x: number, name: string, partId: PartId, control: string): THREE.Group => {
     const pivot = namedGroup(name)
     pivot.position.set(x, KNOB_Y, 0.0004)
@@ -982,20 +1002,28 @@ async function buildControls(
     const body = makeMesh(`${name}-corpo`, knobGeo, knobMat, 'both')
     // A marca fica no topo da saia, apontando para fora do eixo do botão.
     const pointer = makeMesh(`${name}-indicador`, pointerGeo, pointerMat, 'none', [0, 0.0088, -0.0046])
-    const collar = makeMesh(`${name}-colar`, collarGeo, darkMat, 'receive', [0, 0.0008, 0])
+    // O colar pertence ao gabinete estático (não gira com o eixo do botão, não projeta sombra).
+    darkReceiveParts.push(collarBase.clone().translate(x, KNOB_Y, 0.0012))
     const label = `${control} — arraste na horizontal`
     for (const part of [body, pointer]) {
       part.userData = { partId, label, cursor: 'ew-resize' } satisfies InteractiveUserData
     }
-    return pivot.add(body, pointer, collar)
+    return pivot.add(body, pointer)
   }
   const brightness = knob(CHIN_X.brightness, 'crt-botao-brilho', 'crt-knob-brightness', 'Brilho')
   const contrast = knob(CHIN_X.contrast, 'crt-botao-contraste', 'crt-knob-contrast', 'Contraste')
+  collarBase.dispose()
 
-  const frameGeo = extrude(roundedShape(0.0125, 0.0085, 0.0015), 0.0022, 0.0006, 2, 8)
-  const frame = makeMesh('crt-moldura-energia', frameGeo, bezelMat, 'both', [CHIN_X.power, KNOB_Y, -0.0004])
-  const wellGeo = new THREE.BoxGeometry(0.0206, 0.0126, 0.0018)
-  const well = makeMesh('crt-poco-energia', wellGeo, darkMat, 'none', [CHIN_X.power, KNOB_Y, 0.0002])
+  const frameGeo = ensureIndexed(extrude(roundedShape(0.0125, 0.0085, 0.0015), 0.0022, 0.0006, 2, 8))
+    .translate(CHIN_X.power, KNOB_Y, -0.0004)
+  bezelParts.push(frameGeo)
+  const powerWell = makeMesh(
+    'crt-poco-energia',
+    new THREE.BoxGeometry(0.0206, 0.0126, 0.0018),
+    materials.keycap(0x141312),
+    'none',
+    [CHIN_X.power, KNOB_Y, 0.0002],
+  )
   const rockerGeo = new THREE.BoxGeometry(0.0186, 0.0108, 0.0042)
   const rockerMat = materials.keycap(0x36332f)
   const rocker = makeMesh('crt-tecla-energia', rockerGeo, rockerMat, 'both', [CHIN_X.power, KNOB_Y, 0.0018])
@@ -1022,7 +1050,7 @@ async function buildControls(
   ledLight.position.set(CHIN_X.led, KNOB_Y, 0.004)
 
   return {
-    group: namedGroup('monitor-controles').add(decal, brightness, contrast, frame, well, rocker, lens, ledLight),
+    group: namedGroup('monitor-controles').add(decal, brightness, contrast, powerWell, rocker, lens, ledLight),
     chin: { brightness, contrast, rocker, led, ledLight },
   }
 }
@@ -1074,14 +1102,14 @@ async function buildChinDecal(): Promise<THREE.Mesh> {
       c.letterSpacing = `${px(0.00055).toFixed(2)}px`
       c.fillText('MONITOR', ringX + ringR * 1.6, toV(KNOB_Y - 0.0058))
     },
-    { width: canvasW, height: canvasH, ink: '#dcd9d0', wear: 0.26, relief: 2.4, gloss: 0.5 },
+    { width: canvasW, height: canvasH, ink: '#dcd9d0', wear: 0.26, relief: 2.4 },
   )
 
   const material = new THREE.MeshPhysicalMaterial({
     name: 'crt-serigrafia-queixo',
     ...decal,
     normalScale: new THREE.Vector2(0.5, 0.5),
-    roughness: 0.62,
+    roughness: 0.31,
     transparent: true,
     alphaTest: 0.02,
     depthWrite: false,
@@ -1094,7 +1122,11 @@ async function buildChinDecal(): Promise<THREE.Mesh> {
   return makeMesh('crt-serigrafia-queixo', plane, material, 'receive', [0, centreY, 0.0006])
 }
 
-function buildRearPanel(shellMat: THREE.Material, darkMat: THREE.Material, materials: MaterialLibrary): THREE.Group {
+function buildRearPanel(
+  materials: MaterialLibrary,
+  shellParts: THREE.BufferGeometry[],
+  darkReceiveParts: THREE.BufferGeometry[],
+): THREE.Group {
   const z = -DIM.depth
   const plateY = REAR_CENTRE_Y - 0.01
   const jackY = REAR_CENTRE_Y - 0.008
@@ -1102,12 +1134,10 @@ function buildRearPanel(shellMat: THREE.Material, darkMat: THREE.Material, mater
 
   // Placa de conectores dentro de um friso moldado. Sem o friso ela lê como adesivo colado;
   // com ele, como rebaixo, e não é preciso furar a casca.
-  const plateGeo = new THREE.BoxGeometry(0.118, 0.052, 0.0016)
-  const plate = makeMesh('monitor-placa-conectores', plateGeo, darkMat, 'receive', [-0.02, plateY, z - 0.0008])
+  darkReceiveParts.push(new THREE.BoxGeometry(0.118, 0.052, 0.0016).translate(-0.02, plateY, z - 0.0008))
   const frameShape = roundedShape(0.066, 0.033, 0.004)
   frameShape.holes.push(roundedShape(0.059, 0.026, 0.003))
-  const frameGeo = extrude(frameShape, 0.0042, 0.0008, 2, 10)
-  const frame = makeMesh('monitor-friso-conectores', frameGeo, shellMat, 'both', [-0.02, plateY, z - 0.0042])
+  shellParts.push(ensureIndexed(extrude(frameShape, 0.0042, 0.0008, 2, 10)).translate(-0.02, plateY, z - 0.0042))
 
   // Jacks RCA: casquilho metálico e miolo colorido, amarelo para vídeo e branco para áudio.
   const jacks = makeInstances(
@@ -1116,20 +1146,39 @@ function buildRearPanel(shellMat: THREE.Material, darkMat: THREE.Material, mater
     materials.metal(0x8f9295, 0.34),
     [-0.052, -0.03].map((x) => instanceMatrix(x, jackY, jackZ, Math.PI / 2)),
   )
-  const coreGeo = new THREE.CylinderGeometry(0.0031, 0.0031, 0.0076, 16)
-  const video = makeMesh('monitor-jack-video', coreGeo, materials.keycap(0xd9b52c), 'none', [-0.052, jackY, jackZ])
-  const audio = makeMesh('monitor-jack-audio', coreGeo, materials.keycap(0xd6d2c8), 'none', [-0.03, jackY, jackZ])
-  video.rotation.x = audio.rotation.x = Math.PI / 2
+  const coreGeo = new THREE.CylinderGeometry(0.0031, 0.0031, 0.0076, 16).rotateX(Math.PI / 2)
+  const paintCore = (x: number, hex: number): THREE.BufferGeometry => {
+    const g = coreGeo.clone().translate(x, jackY, jackZ)
+    const c = new THREE.Color(hex)
+    const n = g.getAttribute('position').count
+    const colors = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      colors[i * 3] = c.r
+      colors[i * 3 + 1] = c.g
+      colors[i * 3 + 2] = c.b
+    }
+    return g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  }
+  const coreParts = [paintCore(-0.052, 0xd9b52c), paintCore(-0.03, 0xd6d2c8)]
+  coreGeo.dispose()
+  const coreMat = derive(materials.keycap(0xffffff), { name: 'monitor-jacks-miolo', vertexColors: true })
+  const cores = makeMesh('monitor-jacks-miolo', mergeGeometries(coreParts), coreMat, 'none')
+  for (const part of coreParts) part.dispose()
 
   // Volume traseiro, como nos monitores compostos da época.
   const volumeGeo = knobGeometry(0.0058, 0.0072, 18)
   const volume = makeMesh('monitor-volume', volumeGeo, materials.keycap(0x2a2825), 'cast', [0.006, jackY, z - 0.0016])
   volume.rotation.x = -Math.PI / 2
 
-  const inletGeo = new THREE.BoxGeometry(0.024, 0.017, 0.009)
-  const inlet = makeMesh('monitor-entrada-ac', inletGeo, darkMat, 'cast', [0.078, REAR_CENTRE_Y - 0.02, z - 0.004])
+  const acInlet = makeMesh(
+    'monitor-entrada-ac',
+    new THREE.BoxGeometry(0.024, 0.017, 0.009),
+    materials.keycap(0x141312),
+    'cast',
+    [0.078, REAR_CENTRE_Y - 0.02, z - 0.004],
+  )
 
-  return namedGroup('monitor-painel-traseiro').add(plate, frame, jacks, video, audio, volume, inlet)
+  return namedGroup('monitor-painel-traseiro').add(jacks, cores, volume, acInlet)
 }
 
 /**
@@ -1252,7 +1301,8 @@ export class CrtMonitorModule implements SceneModule {
     const darkMat = metric(materials.panelBlack())
 
     // O pedestal fica na mesa; o gabinete inclina sobre ele.
-    root.add(buildBase(shellMat, darkMat, materials.rubber()))
+    const base = buildBase(shellMat, materials.rubber())
+    root.add(base.group)
     const tilt = namedGroup('monitor-inclinacao')
     tilt.position.set(0, DIM.pivot.y, DIM.pivot.z)
     tilt.rotation.x = DIM.tilt
@@ -1263,15 +1313,28 @@ export class CrtMonitorModule implements SceneModule {
     shell.position.set(0, DIM.base.top + DIM.front.halfH - DIM.pivot.y, -DIM.pivot.z)
     tilt.add(shell)
 
-    shell.add(buildShell(shellMat))
+    // Transforma o prato giratório (no referencial da base) para o espaço estático de `shell`.
+    tilt.updateMatrix()
+    shell.updateMatrix()
+    const rootToShell = new THREE.Matrix4().multiplyMatrices(tilt.matrix, shell.matrix).invert()
+    base.puck.applyMatrix4(rootToShell)
+
+    const shellParts: THREE.BufferGeometry[] = ventRibGeometries()
+    const bezelParts: THREE.BufferGeometry[] = []
+    const darkReceiveParts: THREE.BufferGeometry[] = []
+
+    const controls = await buildControls(materials, bezelParts, darkReceiveParts)
+    const rear = buildRearPanel(materials, shellParts, darkReceiveParts)
+    shell.add(buildShell(shellMat, shellParts))
     await yieldToMain()
-    const bezel = buildBezel(bezelMat)
+    const bezel = buildBezel(bezelMat, bezelParts)
     const screen = buildScreen(this.uniforms)
-    shell.add(bezel, screen, buildShroud(), await buildGlass())
+    const puck = makeMesh('monitor-prato', base.puck, darkMat, 'both')
+    const darkReceivers = makeMesh('monitor-detalhes-escuros', mergeGeometries(darkReceiveParts), darkMat, 'receive')
+    for (const part of darkReceiveParts) part.dispose()
+    shell.add(bezel, screen, buildShroud(), await buildGlass(), puck, darkReceivers)
     await yieldToMain()
-    shell.add(buildVentRibs(shellMat))
-    const controls = await buildControls(bezelMat, darkMat, materials)
-    shell.add(controls.group, buildRearPanel(shellMat, darkMat, materials))
+    shell.add(controls.group, rear)
     // O cabo vive no referencial da mesa, não no gabinete inclinado: assim encosta no tampo
     // em vez de mergulhar 3° dentro dele.
     root.add(buildPowerCord(materials.rubber()))

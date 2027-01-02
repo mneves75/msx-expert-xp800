@@ -1836,12 +1836,13 @@ async function addDecal(
 ): Promise<THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>> {
   const { relief, normalScale = 0.85, wear = 0.16, seed = 0x2b71f5, ink = INK_WHITE } = spec
   const [width, height] = spec.px
-  const maps = await silkscreenDecal(spec.draw, { width, height, ink, relief, wear, gloss: 0.5, seed })
+  const maps = await silkscreenDecal(spec.draw, { width, height, ink, relief, wear, seed })
   const material = new THREE.MeshPhysicalMaterial({
     ...maps,
     name: `decal-${spec.name}`,
     normalScale: new THREE.Vector2(normalScale, normalScale),
-    roughness: spec.roughness,
+    // Silkscreen ink is ~50% smoother than the substrate; empty pixels are alpha=0.
+    roughness: spec.roughness * 0.5,
     ior: 1.52,
     transparent: true,
     depthWrite: false,
@@ -1983,9 +1984,55 @@ class MainUnitModule implements SceneModule {
     buttonCluster(bucket)
 
     // O merge dos buckets é o trecho de geometria mais caro do módulo: fatia própria.
+    // Agrupa somente buckets com a MESMA base de material e rugosidade exata (SPEC §4)
+    // via cor de vértice, cortando chamadas sem alterar nenhum acabamento especificado.
     await yieldToMain()
+    const mergedGroups: ReadonlyArray<{
+      readonly name: string
+      readonly keys: readonly MaterialKey[]
+    }> = [
+      { name: 'wires', keys: ['wireRed', 'wireGreen', 'wireYellow'] },
+      { name: 'rca', keys: ['rcaWhite', 'rcaYellow'] },
+      { name: 'dinPcb', keys: ['dinBody', 'pcb'] },
+    ]
+    const groupedKeys = new Set<MaterialKey>()
+    for (const group of mergedGroups) {
+      const tinted: THREE.BufferGeometry[] = []
+      let baseMat: THREE.MeshPhysicalMaterial | null = null
+      for (const key of group.keys) {
+        groupedKeys.add(key)
+        const parts = bucket.get(key)
+        if (!parts || parts.length === 0) continue
+        const mat = materials[key]
+        baseMat ??= mat
+        const { r, g, b } = mat.color
+        for (const part of parts) {
+          const count = part.getAttribute('position').count
+          const colors = new Float32Array(count * 3)
+          for (let i = 0; i < count; i++) {
+            const o = i * 3
+            colors[o] = r
+            colors[o + 1] = g
+            colors[o + 2] = b
+          }
+          part.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+          tinted.push(part)
+        }
+      }
+      if (tinted.length > 0 && baseMat !== null) {
+        const mergedMat = derive(baseMat, {
+          name: `unidade-${group.name}`,
+          color: 0xffffff,
+          vertexColors: true,
+        })
+        root.add(makeMesh(`unidade-${group.name}`, mergeGeometries(tinted), mergedMat, 'both'))
+        for (const part of tinted) part.dispose()
+      }
+    }
     for (const [key, parts] of bucket) {
+      if (groupedKeys.has(key)) continue
       root.add(makeMesh(`unidade-${key}`, mergeGeometries(parts), materials[key], 'both'))
+      for (const part of parts) part.dispose()
     }
 
     // ── Interactive hardware ──────────────────────────────────────────────

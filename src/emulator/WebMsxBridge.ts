@@ -97,6 +97,7 @@ export class WebMsxBridge implements ScreenSource {
   private readonly seated = new Map<Slot, Uint8Array>()
   private readonly keys = new Map<string, Key>()
   private readonly sample
+  private readonly sampleColor = new Color()
   private readonly gestures = new AbortController()
   private sinceSample = SAMPLE_PERIOD
 
@@ -254,13 +255,12 @@ export class WebMsxBridge implements ScreenSource {
     this.sinceSample += dt
     if (this.sinceSample < SAMPLE_PERIOD) return
     this.sinceSample = 0
-    const { frameAverage, sample } = this
+    const { frameAverage, sample, sampleColor } = this
     sample.drawImage(this.canvas, 0, 0, 6, 6)
     const { data } = sample.getImageData(0, 0, 6, 6)
-    const pixel = new Color()
     frameAverage.setRGB(0, 0, 0)
     for (let i = 0; i < data.length; i += 4) {
-      frameAverage.add(pixel.setRGB(data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255, SRGBColorSpace))
+      frameAverage.add(sampleColor.setRGB(data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255, SRGBColorSpace))
     }
     frameAverage.multiplyScalar(1 / 36)
   }

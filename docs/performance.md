@@ -1,5 +1,51 @@
 # Startup, transfer and frame pacing
 
+## Hot-path and hardware-limit audit in 0.9.2
+
+Measured on 2027-01-02 against `05852bd` (0.9.1) on Apple M5 Pro, Chrome 159 (WebGL2,
+ANGLE Metal), tier 0, presentation cap off (`1920 × 1080` DPR 1 for frame/VRAM/raycast;
+`1440 × 900` DPR 1 for `tools/bench-load.mjs --paths / --runs 5`).
+
+| Metric | 0.9.1 (`05852bd`) | 0.9.2 candidate | Delta |
+| --- | ---: | ---: | ---: |
+| Cold boot `__msxReady` (`bench-load` med) | 1,580.2 ms | 754.0 ms | −52.3% (2.10×) |
+| Procedural SMAA LUT build (Node med) | 162.1 ms | 1.69 ms | −99.0% (95.9×, exact SHA-256) |
+| Hover `Picker.pickAt` over CRT (200 picks mean) | 4.489 ms | 0.020 ms | −99.6% (224.5×) |
+| `profile.mjs` `power/on` (mean / p95 / fps) | 8.512 / 16.7 ms (117.5 fps) | 5.098 / 9.8 ms (196.1 fps) | −40.1% (1.67×) |
+| Stationary BASIC (300 frames mean / >16.67 ms) | 6.764 ms / 1 | 4.559 ms / 0 | −32.6% (0 over budget) |
+| Orbiting BASIC (300 frames mean / >16.67 ms) | 9.268 ms / 0 | 5.655 ms / 0 | −39.0% (1.64×) |
+| GPU VRAM total / textures (`1080p` DPR 1) | 564.58 / 465.79 MB (93 tex) | 438.32 / 339.52 MB (81 tex) | −126.26 MB (−22.4%) |
+| Draw calls (full / frozen / scene) | 237 / 138 / 111 | 189 / 115 / 93* | −48 / −23 / −18 |
+| Layout audit (`1440 / 390 / 320 px`, Slow-3G) | 0 shifts / 0 moves | 0 shifts / 0 moves | preserved |
+
+\*Four small meshes (`crt-poco-energia`, `monitor-entrada-ac`, `teclado-inuse-rebaixo`,
+`teclado-sulco`) were split back out in the final review pass to preserve exact per-mesh
+shadow flags (`+4` scene draws, still well below the `< 150` SPEC §10 budget).
+
+Root causes addressed:
+
+- **Hover picking (`src/interaction/raycastBvh.ts`):** Replaced brute-force mesh raycasts
+  (26k-tri monitor shell + 7k-tri bezel + 9.6k-tri screen) with a flat-array watertight
+  Woop/Benthin/Wald Triangle BVH, spatial-median Quickselect fallback on skewed nodes,
+  front-to-back AABB sorting, and `InstancedMesh` aggregate bounds, clearing candidate mesh
+  references after every pick.
+- **Depth-of-field (`src/core/DepthOfFieldPass.ts`):** Replaced six full-resolution passes
+  (160 taps/px across `RGBA16F` buffers) for a 0.3-texel bokeh radius with a single
+  premultiplied 3×3 sub-texel pass over `RG8` CoC targets, saving `51.4 MB` VRAM and
+  preserving exact `I41` stationary depth reuse.
+- **CRT composite & halation (`src/emulator/CrtShader.ts`):** Moved 32-tap halation and
+  10-tap normalized Gaussian composite chroma filtering into a 272×240 MRT prepass
+  (`count: 2`), cutting 1536×1152 tube fragment fetches from 47 to 3 per pixel.
+- **BASIC upload & desk reflection (`ProceduralScreen.ts`, `Desk.ts`):** Replaced 2D
+  canvas `putImageData` uploads with a direct `DataTexture` upload (`SRGBColorSpace`, no
+  mipmaps) and replaced `frame % 240` mirror polling with event-driven dirty tracking.
+- **Boot textures & VRAM (`procedural.ts`, `Materials.ts`, `smaaTables.ts`):** Closed-form
+  SMAA table generation, cell-column unrolled `worleyField`, sparse 256×256 tileable decal
+  wear grain without redundant `roughnessMap` allocations (`-30.7 MB`), and unified
+  anisotropy across materials (`-10.7 MB` duplicate textures). All 8 tracked texture hashes
+  and both SMAA table SHA-256 digests stay bit-exact; static-pose visual MAE against 0.9.1
+  is `0.371–0.736 / 255` (film-grain noise floor).
+
 ## Opening view
 
 The HTML contains a native power checkbox and one responsive image. The browser
