@@ -6,6 +6,19 @@ Since December 19, 2026, [msx.mvneves.dev](https://msx.mvneves.dev/) serves the 
 
 ## [Unreleased]
 
+## [0.9.2] — 2027-01-02
+
+### Added
+
+- Add static CSP-compliant privacy notice at `/privacidade.html` (`/privacidade.css`, zero inline styles or scripts) linked from the HUD Créditos section (`N-05`), disclosing cookieless Dataflare behavior, 90-day retention, D1 Time Travel restore handling, and non-GitHub erasure contact `contato@mvneves.dev`.
+- Add `Contact: mailto:contato@mvneves.dev` to `public/.well-known/security.txt` and document the channel across `SECURITY.md`, `public/llms.txt`, and `docs/MOBILE-PLAY.md`.
+- Add guard coverage for `/privacidade.html`, `/privacidade.css`, and `security.txt` in `tools/guards.test.mjs`.
+
+### Fixed
+
+- Switch `tools/verify-prod.mjs` Referer assertion from `req.headers().referer === null` to `req.allHeaders()` with a `/favicon.svg` positive control (`H-03`), log the live `/_glass/s.js` SHA-256 and `X-Content-Type-Options` header (`H-01`), and probe `/privacidade.html` directly.
+- Include `a[href]` in the mobile bottom sheet Tab focus trap in `src/ui/Hud.ts` so the privacy link is keyboard-reachable without breaking modal containment.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

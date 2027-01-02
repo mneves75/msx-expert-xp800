@@ -347,3 +347,18 @@ test('cookieless analytics stays inert off production and sanitizes events on pr
   assert.equal(prod.navigatorObj.sendBeacon('/other', 'x'), true)
   assert.deepEqual(prod.beaconCalls.at(-1), ['/other', 'x'])
 })
+
+test('privacy notice page and security contact satisfy CSP and disclosure contract', () => {
+  const html = readFileSync(new URL('../dist/privacidade.html', import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../dist/privacidade.css', import.meta.url), 'utf8')
+  const securityTxt = readFileSync(new URL('../public/.well-known/security.txt', import.meta.url), 'utf8')
+  assert.ok(css.length > 100)
+  assert.match(html, /<link rel="stylesheet" href="\/privacidade\.css"/)
+  assert.ok(!/<style\b/i.test(html), 'inline <style> violates style-src self')
+  assert.ok(!/\bstyle\s*=/i.test(html), 'inline style= violates style-src self')
+  assert.ok(!/<script\b/i.test(html), 'unexpected <script> on static privacy page')
+  assert.ok(html.includes('contato@mvneves.dev'))
+  assert.ok(html.includes('90 dias'))
+  assert.ok(html.includes('GLASS_SALT_SECRET'))
+  assert.match(securityTxt, /^Contact:\s*mailto:contato@mvneves\.dev$/m)
+})

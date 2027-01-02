@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Privacidade e medição — Gradiente Expert XP-800</title>
+    <meta
+      name="description"
+      content="Como funciona a medição sem cookies em msx.mvneves.dev, retenção de 90 dias e como pedir exclusão antecipada sem conta no GitHub."
+    />
+    <meta name="theme-color" content="#0a0a0b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/privacidade.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="head">
+        <a class="back" href="/">← Voltar ao Expert XP-800</a>
+        <h1>Privacidade e medição</h1>
+        <p class="lead">
+          O simulador roda inteiramente no seu navegador, sem contas, sem anúncios e sem envio das suas ROMs.
+        </p>
+      </header>
+
+      <section aria-labelledby="sec-local">
+        <h2 id="sec-local">O que fica só no seu dispositivo</h2>
+        <ul>
+          <li>Arquivos de cartucho (<code>.rom</code>, <code>.bin</code>, <code>.mx1</code>, <code>.mx2</code>) ficam apenas na memória do navegador e nunca são gravados nem enviados.</li>
+          <li>Não gravamos cookies, <code>localStorage</code> nem <code>sessionStorage</code>.</li>
+          <li>O emulador WebMSX com C-BIOS é carregado sob demanda da CDN jsDelivr, fixado por commit e verificado por SRI.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="sec-medicao">
+        <h2 id="sec-medicao">Medição própria sem cookies em produção</h2>
+        <p>
+          Apenas em <code>https://msx.mvneves.dev</code> ativamos medição própria via Dataflare (<code>/_glass/*</code>), servida na mesma origem. Em staging, endereços <code>workers.dev</code> e cópias locais o carregador não envia requisições nem altera <code>window.fetch</code>.
+        </p>
+        <ul>
+          <li><strong>Eventos coletados:</strong> somente visualizações de página e métricas Web Vitals. Cliques, captura de erros, replay de sessão e feature flags estão desativados.</li>
+          <li><strong>Limpeza no navegador:</strong> parâmetros de query e fragmentos (<code>#</code>) são removidos antes do envio; referrers de outros sites são reduzidos à origem; requisições de coleta usam <code>referrerPolicy: "no-referrer"</code>; identificadores de cliente são zerados.</li>
+          <li><strong>Processamento no servidor:</strong> o Worker próprio calcula um identificador pseudônimo diário (<code>SHA-256</code> sobre o segredo dedicado <code>GLASS_SALT_SECRET</code>, dia UTC, projeto, IP e User-Agent — o IP bruto não é armazenado) e um agrupamento de sessão de 30 minutos.</li>
+          <li><strong>Metadados gravados:</strong> URL sem query, caminho, título da página, referrer apenas de origem para domínios externos, localização aproximada pela borda da Cloudflare (país, região, cidade) e classe de dispositivo, navegador e sistema operacional.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="sec-retencao">
+        <h2 id="sec-retencao">Retenção de 90 dias e exclusão antecipada</h2>
+        <p>
+          Os registros de medição são apagados automaticamente após <strong>90 dias</strong> pela rotina horária do serviço (<code>GLASS_RETENTION_DAYS=90</code>).
+        </p>
+        <p>
+          Para pedir exclusão antecipada, não é necessário ter conta no GitHub. Escreva para
+          <a href="mailto:contato@mvneves.dev">contato@mvneves.dev</a>
+          (ou, se preferir para relatos técnicos, abra um aviso privado em
+          <a href="https://github.com/mneves75/msx-expert-xp800/security/advisories/new" rel="noopener">GitHub Security Advisories</a>).
+        </p>
+        <p>
+          Informar data(s) em UTC, endereço IP e User-Agent permite recalcular o identificador diário (<code>c_&lt;hash&gt;</code>) e remover os registros vinculados via <code>deletePerson</code>. Sem esses dados, aplicamos limpeza por janela de data.
+        </p>
+        <p>
+          Cópias pontuais do Cloudflare D1 Time Travel expiram automaticamente no prazo do provedor; qualquer restauração reaplica as exclusões registradas fora do banco e executa novamente o corte de 90 dias antes de atender tráfego.
+        </p>
+      </section>
+
+      <footer class="foot">
+        <a href="/">← Voltar ao Expert XP-800</a>
+        <span>Atualizado em 2027-01-02 · v0.9.2</span>
+      </footer>
+    </main>
+  </body>
+</html>
